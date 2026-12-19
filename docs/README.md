@@ -11,6 +11,7 @@ They are reviewed in pull requests like the code; there is no separate wiki.
   built UI.
 - [Logo and installable PWA](pwa.md): the logo proposals, the icons, the manifest and how to add anvil-ui to a
   Home Screen or the Dock.
+- [G1 app icon](g1-icon.md): the approved G1 icon, the maskable and favicon renders, and the `#152336` navy.
 
 ## Design files
 

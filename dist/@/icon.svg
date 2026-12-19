@@ -1,13 +1,17 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <title>anvil</title>
-  <clipPath id="tile"><rect width="512" height="512" rx="112"/></clipPath>
-  <g clip-path="url(#tile)">
-    <rect width="512" height="512" fill="#1e2939"/>
-    <g transform="translate(256 262) scale(1.25) translate(-244 -218)">
-      <path d="M64 206 L160 194 L424 194 L424 236 L404 250 L358 250 L330 306 L374 306 L400 354 L300 354 L292 338 L258 338 L250 354 L150 354 L176 306 L220 306 L192 250 L170 250 Q118 246 64 206 Z" fill="#9aa7b6"/>
-      <path d="M64 206 L160 194 L424 194 L424 210 L160 210 Z" fill="#dfe5ec"/>
-      <path d="M290 250 L358 250 L330 306 L290 306 Z M275 306 L374 306 L400 354 L300 354 L292 338 L275 338 Z M170 236 L424 236 L404 250 L170 250 Q130 248 96 230 Z" fill="#5f6c7d"/>
-      <path d="M352 82 L364 136 L412 148 L364 160 L352 210 L340 160 L292 148 L340 136 Z" fill="#f0a640"/>
-    </g>
-  </g>
+<title>Anvil</title>
+<clipPath id="tile"><rect width="512" height="512" rx="112"/></clipPath>
+<g clip-path="url(#tile)">
+<rect width="512" height="512" fill="#152336"/>
+<circle cx="256" cy="470" r="190" fill="#a53f30"/>
+<path d="M130,470 L170,380 L342,380 L382,470 Z" fill="#516276"/>
+<path d="M180,330 L332,330 L342,384 L170,384 Z" fill="#6b7e93"/>
+<path d="M8,268 Q90,346 172,346 L500,346 L500,252 L150,252 Z" fill="#8b9eb2"/>
+<path d="M150,236 L500,236 L500,270 L150,270 Z M8,268 L150,236 L150,270 Z" fill="#e8eff6"/>
+<path d="M196,92 L196,184" fill="none" stroke="#f3b242" stroke-width="40" stroke-linecap="round"/>
+<path d="M330,110 C330,170 280,180 196,186" fill="none" stroke="#f3b242" stroke-width="40" stroke-linecap="round"/>
+<circle cx="196" cy="76" r="34" fill="#152336" stroke="#f3b242" stroke-width="30"/>
+<circle cx="330" cy="96" r="34" fill="#152336" stroke="#f3b242" stroke-width="30"/>
+<circle cx="196" cy="190" r="34" fill="#f3b242"/>
+</g>
 </svg>

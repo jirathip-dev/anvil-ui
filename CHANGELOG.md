@@ -21,6 +21,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- The app icon is now G1, the approved full-bleed suite icon: new master logo, favicon and PWA PNGs, and the
+  `#152336` brand navy in the manifest and `theme-color` (#20).
 - anvil-ui is now dual-licensed `MIT OR Apache-2.0` (#14).
 
 ## [0.1.0]

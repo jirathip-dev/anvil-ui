@@ -1,5 +1,6 @@
 #!/bin/sh
-# Re-render the PWA PNG icons in dist/@/ from assets/logo/anvil.svg (dev-only, not part of the gate).
+# Re-render the PWA PNG icons in dist/@/ from assets/logo/anvil.svg, the G1 master (dev-only, not part of the gate).
+# The background (#152336) is G1's sky navy and must match the manifest and the theme-color meta.
 # The PNGs are full-bleed: the tile's rounded corners are removed, because iOS, macOS and Android
 # apply their own mask. The favicon (dist/@/icon.svg) is drawn by hand and is not touched here.
 #
@@ -21,15 +22,17 @@ trap 'rm -rf "$tmp"' EXIT
 # Full bleed: square tile, no clip radius.
 sed 's/rx="112"/rx="0"/' "$master" > "$tmp/square.svg"
 for n in 180 192 512; do
-    printf '<!doctype html><style>html,body{margin:0;background:#1e2939}img{display:block}</style><img src="square.svg" width="%s" height="%s">' "$n" "$n" > "$tmp/$n.html"
+    printf '<!doctype html><style>html,body{margin:0;background:#152336}img{display:block}</style><img src="square.svg" width="%s" height="%s">' "$n" "$n" > "$tmp/$n.html"
     perl -e 'alarm 50; exec @ARGV' "$CHROME" --headless --hide-scrollbars --force-device-scale-factor=1 \
         --allow-file-access-from-files --window-size="$n,$n" --virtual-time-budget=2000 \
         --screenshot="$tmp/$n.png" "file://$tmp/$n.html" >/dev/null 2>&1
     mv "$tmp/$n.png" "$out/icon-$n.png"
     echo "wrote dist/@/icon-$n.png"
 done
-# Maskable: the art at 80% on a full-bleed tile, so the corner embers stay inside the 80% safe circle.
-printf '<!doctype html><style>html,body{margin:0;background:#1e2939}img{display:block;margin:51px}</style><img src="square.svg" width="410" height="410">' > "$tmp/m.html"
+# Maskable: the art at 80% (offset 51, size 410), so the horn tip and the top merge ring stay inside
+# Android's 80% safe circle. The margin continues the art: sky navy down to the floor line
+# (51 + 424*0.8 = 390.2), the 8px floor edge (#3a4c61), then the floor (#253242), so no frame shows.
+printf '<!doctype html><style>html{height:512px;background:linear-gradient(#152336 0 390.2px,#3a4c61 390.2px 398.2px,#253242 398.2px)}body{margin:0}img{position:absolute;left:51px;top:51px}</style><img src="square.svg" width="410" height="410">' > "$tmp/m.html"
 perl -e 'alarm 50; exec @ARGV' "$CHROME" --headless --hide-scrollbars --force-device-scale-factor=1 \
     --allow-file-access-from-files --window-size=512,512 --virtual-time-budget=2000 \
     --screenshot="$tmp/m.png" "file://$tmp/m.html" >/dev/null 2>&1

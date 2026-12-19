@@ -1,6 +1,7 @@
 # anvil logo + installable PWA — Design (issue #13)
 
-Status: **implemented with proposal 1 as the default.** No owner pick yet. Target branch: `staging`.
+Status: **implemented; the logo is now G1** (issue #20, see [G1 app icon](g1-icon.md)). The five proposals below are
+kept as history. Brand navy is `#152336`; the manifest colours and `theme-color` below were changed to it in #20.
 
 To switch logos: put the chosen SVG in `assets/logo/anvil.svg`, redraw `dist/@/icon.svg` (the simplified favicon), then run `scripts/icons.sh`.
 

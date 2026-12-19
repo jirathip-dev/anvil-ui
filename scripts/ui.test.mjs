@@ -5,6 +5,7 @@ import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import zlib from "node:zlib";
 
 import { esc, html, join, isSafe } from "../dist/@/lib/html.js";
 import { md, safeUrl } from "../dist/@/lib/md.js";
@@ -1955,6 +1956,43 @@ test("pwa: the shipped manifest, icons and head tags pass", () => {
   for (const n of [180, 192, 512]) assert.deepEqual(pngSize(fs.readFileSync(path.join(REPO, `dist/@/icon-${n}.png`))), { width: n, height: n });
   // Shortcuts open real views.
   assert.deepEqual(m.shortcuts.map((s) => { const u = new URL(s.url, "http://x"); return match(u.pathname, u.search).view; }), ["repos", "events"]);
+});
+
+// The top-left pixel of an 8-bit RGB/RGBA PNG as "#rrggbb" plus alpha. For the first pixel of the
+// first row every PNG filter predicts 0, so the raw bytes are the colour.
+function pngCorner(buf) {
+  const type = buf[25];
+  assert.ok(buf[24] === 8 && (type === 2 || type === 6), "8-bit RGB or RGBA");
+  const idat = [];
+  for (let at = 8; at < buf.length; ) {
+    const len = buf.readUInt32BE(at);
+    if (buf.toString("latin1", at + 4, at + 8) === "IDAT") idat.push(buf.subarray(at + 8, at + 8 + len));
+    at += 12 + len;
+  }
+  const px = zlib.inflateSync(Buffer.concat(idat)).subarray(1, type === 6 ? 5 : 4);
+  return { hex: "#" + [...px.subarray(0, 3)].map((b) => b.toString(16).padStart(2, "0")).join(""), alpha: type === 6 ? px[3] : 255 };
+}
+
+test("pwa: one brand navy across the master, manifest, theme-color and icons.sh", () => {
+  const read = (f) => fs.readFileSync(path.join(REPO, f), "utf8");
+  const master = read("assets/logo/anvil.svg");
+  const navy = master.match(/<rect width="512" height="512" fill="(#[0-9a-f]{6})"\/>/)[1];
+  assert.equal(navy, "#152336");
+  const m = JSON.parse(read("dist/@/manifest.webmanifest"));
+  assert.equal(m.theme_color, navy);
+  assert.equal(m.background_color, navy);
+  assert.match(read("dist/index.html"), new RegExp(`<meta name="theme-color" content="${navy}">`));
+  const sh = read("scripts/icons.sh");
+  assert.ok(sh.includes(`background:${navy}`) && sh.includes(`linear-gradient(${navy} `), "icons.sh paints the same navy");
+  assert.doesNotMatch(sh, /#1e2939/);
+  // icons.sh squares the tile with sed 's/rx="112"/rx="0"/': it must match exactly once, or the PNGs keep rounded corners.
+  assert.equal(master.split('rx="112"').length - 1, 1);
+});
+
+test("pwa: the PNG icons are full-bleed renders on the brand navy", () => {
+  for (const f of ["icon-180.png", "icon-192.png", "icon-512.png", "icon-maskable-512.png"]) {
+    assert.deepEqual(pngCorner(fs.readFileSync(path.join(REPO, "dist/@", f))), { hex: "#152336", alpha: 255 }, f);
+  }
 });
 
 test("pwa: pngSize reads IHDR and rejects non-PNGs", () => {
