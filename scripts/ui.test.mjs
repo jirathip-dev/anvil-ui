@@ -17,7 +17,9 @@ import { ago, shortSha, size } from "../dist/@/lib/fmt.js";
 import { TOKENS, CHOICES, source, pick, decls, next } from "../dist/@/lib/scheme.js";
 import { createClient, ApiError } from "../dist/@/api/client.js";
 import { createAnvil } from "../dist/@/api/anvil.js";
-import { createCaps, detect, BASE } from "../dist/@/api/caps.js";
+import { createCaps, detect, detectStats, BASE } from "../dist/@/api/caps.js";
+import { slots, pct, languages, split, normalize as statsNormalize, segments as statsSegments, SLOTS } from "../dist/@/lib/stats.js";
+import { strip } from "../dist/@/views/stats.js";
 import { createAnchor } from "../dist/@/lib/anchor.js";
 import { normalize, byFile, segments } from "../dist/@/lib/search.js";
 import { createCache } from "../dist/@/store/cache.js";
@@ -49,8 +51,8 @@ const XSS = [
 ];
 const H = XSS.join(" ");
 
-const TAGS = new Set("mark a b br code del div em h1 h2 h3 h4 h5 h6 hr input kbd li main nav ol option p pre section select span strong table tbody td th thead tr ul blockquote button colgroup col header aside textarea label h1".split(" "));
-const ATTR = /^(data-[a-z-]+|aria-[a-z-]+|href|rel|class|id|title|value|placeholder|role|type|colspan|start|disabled|checked|selected|hidden|tabindex|autocomplete|autocapitalize|autocorrect|spellcheck|min|step)$/;
+const TAGS = new Set("mark a b br code del div em h1 h2 h3 h4 h5 h6 hr input kbd li main nav ol option p pre section select span strong table tbody td th thead tr ul blockquote button colgroup col header aside textarea label h1 i svg rect title".split(" "));
+const ATTR = /^(data-[a-z-]+|aria-[a-z-]+|href|rel|class|id|title|value|placeholder|role|type|colspan|start|disabled|checked|selected|hidden|tabindex|autocomplete|autocapitalize|autocorrect|spellcheck|min|step|viewBox|preserveAspectRatio|x|width|height)$/;
 const unent = (s) => s.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&#96;/g, "`").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 
 // Every tag and attribute in the markup is on the allowlist and every href is safe.
@@ -242,6 +244,8 @@ test("route table matches every view", () => {
     ["/anvil/commit/abc1234", "", "commit", { repo: "anvil", sha: "abc1234" }],
     ["/anvil/compare/main...staging", "", "compare", { repo: "anvil", spec: "main...staging", base: "main", head: "staging", threeDot: true }],
     ["/anvil/compare/main..drover/x", "", "compare", { repo: "anvil", spec: "main..drover/x", base: "main", head: "drover/x", threeDot: false }],
+    ["/anvil/stats", "", "stats", { repo: "anvil", ref: "" }],
+    ["/anvil/stats/drover/issue-8", "", "stats", { repo: "anvil", ref: "drover/issue-8" }],
   ];
   for (const [p, q, view, params] of cases) assert.deepEqual(match(p, q), { view, params }, p + q);
 });
@@ -264,6 +268,8 @@ test("href builders round-trip through match", () => {
   assert.equal(rt(href.blob(r, "main", "a/#b?.md")).params.rest, "main/a/#b?.md");
   assert.deepEqual(rt(href.commits(r, "feat/x", 100)).params, { repo: r, ref: "feat/x", skip: 100 });
   assert.equal(rt(href.compare(r, "main", "drover/x")).params.head, "drover/x");
+  assert.equal(rt(href.stats(r, "drover/x y")).params.ref, "drover/x y");
+  assert.equal(href.stats(r), "/my.repo/stats");
   assert.equal(href.events(), "/?view=events");
   assert.deepEqual(rt(href.search(r, "a&b #c")).params, { repo: r, q: "a&b #c" });
   assert.deepEqual(rt(href.search("", "x/y?")), { view: "search", params: { q: "x/y?" } });
@@ -378,6 +384,7 @@ test("api functions hit the right method, path and body", async () => {
   await a.commits("r", "feat/x", 50, 50);
   await a.commit("r", "abc");
   await a.compare("r", "main", "drover/x");
+  await a.stats("r", "drover/x");
   await a.merge("r", 3, mergeBody({ base: "main", typed: "main", actor: "me" }));
   await a.search("r", "fn main()&x=1");
   await a.search("", "todo");
@@ -403,6 +410,7 @@ test("api functions hit the right method, path and body", async () => {
     ["GET", "/api/v1/repos/r/commits/feat/x?limit=50&skip=50", undefined],
     ["GET", "/api/v1/repos/r/commit/abc", undefined],
     ["GET", "/api/v1/repos/r/compare/main...drover/x", undefined],
+    ["GET", "/api/v1/repos/r/stats/drover/x", undefined],
     ["POST", "/api/v1/repos/r/prs/3/merge", { allow_main: true, actor: "me" }],
     ["GET", "/api/v1/repos/r/search?q=fn+main%28%29%26x%3D1", undefined],
     ["GET", "/api/v1/search?q=todo", undefined],
@@ -906,7 +914,7 @@ function ctxFor(route, data = {}, opts = {}) {
     ui: { open: new Map(), mdMode: {}, sheet: null, typed: "", busy: null, err: null, q: "", search: { text: "", q: "" }, ...opts.ui },
     target: opts.target ?? null,
     prefs: { ...Object.fromEntries(Object.entries(SCHEMA).map(([k, v]) => [k, v.def])), ...opts.prefs },
-    caps: createCaps(opts.browse ? [...BASE, "browse"] : BASE),
+    caps: createCaps([...BASE, ...(opts.browse ? ["browse"] : []), ...(opts.stats ? ["stats"] : [])]),
     drafts: createDrafts(memStorage(opts.drafts || {})),
     now: NOW,
     wide: opts.wide ?? false,
@@ -964,6 +972,19 @@ const DATA = {
   "commits:r:main:0": browse.log,
   [`commit:r:${SHA}`]: browse.commit,
   "compare:r:main...staging": browse.compare,
+  "stats:r:main": {
+    ref: "main",
+    commit: SHA,
+    languages: [{ name: H, loc: 50, bytes: 900, files: 2 }, { name: "Rust", loc: 900, bytes: 9000, files: 12 }, ...["a", "b", "c", "d", "e", "f"].map((n) => ({ name: n, loc: 1, files: 1 }))],
+    prod_loc: 700,
+    test_loc: 300,
+    docs_loc: 40,
+    config_loc: 10,
+    total_loc: 1050,
+    largest_files: [{ path: `src/${H}.rs`, language: H, loc: 400, prod_loc: 300, test_loc: 100 }],
+    hotspots_14d: [{ path: H, commits: 7 }],
+    gatekeeper: { duplication_ceiling: 0, test_ratio_ceiling: 1, complexity_baseline: H, dead_code_baseline: 4 },
+  },
   "search:r:x": { files: [`x/${H}.rs`, { path: H }], matches: [{ path: `x/${H}.rs`, line: 2, text: H }, { path: H, line: 1, text: `x${H}x` }] },
   "search::x": { files: [{ repo: "r", path: H }], matches: [{ repo: "r", ref: H, path: H, line: 3, text: H }] },
 };
@@ -984,6 +1005,7 @@ const ROUTES = [
   "/r/commits",
   `/r/commit/${SHA}`,
   "/r/compare/main...staging",
+  "/r/stats",
   "/r/search?q=x",
   "/?view=search&q=x",
   "/r/nope",
@@ -997,7 +1019,7 @@ test("every view renders hostile data inert, phone and desktop, with and without
   for (const p of ROUTES) {
     const u = new URL(p, "http://x");
     const route = match(u.pathname, u.search);
-    for (const opts of [{}, { browse: true, wide: true, prefs: { diff: "split" } }, { browse: true, ui: { sheet: "merge", typed: "main" } }, { ui: { sheet: "settings" } }, { ui: { sheet: "help" } }, { browse: true, ui: { sheet: "search", search: { text: H, q: "x" } } }, { browse: true, target: "L2" }]) {
+    for (const opts of [{}, { stats: true }, { browse: true, stats: true, wide: true, prefs: { diff: "split" } }, { browse: true, ui: { sheet: "merge", typed: "main" } }, { ui: { sheet: "settings" } }, { ui: { sheet: "help" } }, { browse: true, ui: { sheet: "search", search: { text: H, q: "x" } } }, { browse: true, target: "L2" }]) {
       const ctx = ctxFor(route, DATA, opts);
       const page = VIEWS[route.view](ctx);
       assert.ok(isSafe(page.body), `${p} body is html\`\``);
@@ -1338,6 +1360,115 @@ test("serve: upstream down is a 502 with a JSON error", async () => {
   } finally {
     srv.close();
   }
+});
+
+// ---------- stats ----------
+
+test("stats: languages normalise from a list or a map, largest first, each in its own colour slot", () => {
+  const fromList = languages([{ name: "JavaScript", loc: 30, files: 3 }, { language: "Rust", lines: 70 }, { name: "", loc: 5 }, { name: "Empty", loc: 0 }]);
+  assert.deepEqual(fromList.map((l) => [l.name, l.loc, Math.round(l.pct), l.cls]), [["Rust", 70, 70, "a"], ["JavaScript", 30, 30, "g"]]);
+  const fromMap = languages({ CSS: { loc: 10, files: 1 }, Shell: 30 });
+  assert.deepEqual(fromMap.map((l) => [l.name, l.loc, l.files]), [["Shell", 30, 0], ["CSS", 10, 1]]);
+  assert.deepEqual(languages(null), []);
+  assert.deepEqual(languages("junk"), []);
+  // Preferred slot taken: the next free one; all taken: shared "o".
+  const s = slots(["Rust", "rust", "x", "y", "z", "w", "v", "u"]);
+  assert.equal(new Set(s.slice(0, SLOTS.length)).size, SLOTS.length);
+  assert.deepEqual(s.slice(0, 2), ["a", "link"]);
+  assert.deepEqual(s.slice(SLOTS.length), ["o", "o"]);
+});
+
+test("stats: test % is test / (prod + test) from the counts; the server value only without counts", () => {
+  const sp = split({ prod_loc: 600, test_loc: 200, docs_loc: 150, config_loc: 50, test_pct: 99 });
+  assert.equal(sp.testPct, 25);
+  assert.equal(sp.total, 1000);
+  assert.deepEqual(sp.parts.map((p) => [p.name, p.pct]), [["prod", 60], ["test", 20], ["docs", 15], ["config", 5]]);
+  assert.equal(split({ test_pct: 12.5 }).testPct, 12.5);
+  assert.equal(split({}).testPct, null);
+  assert.equal(split({ prod_loc: -5, test_loc: "x" }).prod, 0);
+});
+
+test("stats: pct, segments and missing fields", () => {
+  assert.deepEqual([0, 0.05, 3.24, 3, 62.4, 100, NaN].map(pct), ["0%", "<0.1%", "3.2%", "3%", "62%", "100%", "0%"]);
+  const segs = statsSegments([{ name: "a", pct: 50, cls: "a" }, { name: "b", pct: 0, cls: "g" }, { name: "c", pct: 30, cls: "o" }, { name: "d", pct: 20, cls: "o" }]);
+  assert.deepEqual(segs.map((x) => [x.cls, x.x, x.w]), [["a", 0, 50], ["o", 50, 50]]);
+  assert.equal(segs[1].label, "other 50%");
+  const n = statsNormalize({});
+  assert.deepEqual(n.quality, { duplication: null, testRatio: null, complexity: null, deadCode: null }, "absent baselines stay null, not 0");
+  assert.deepEqual([n.languages, n.largest, n.hotspots], [[], [], []]);
+  const many = statsNormalize({ largest_files: Array.from({ length: 15 }, (_, i) => ({ path: `f${i}`, lines: i })), hotspots: [{ path: "h", changes: 3 }, { path: "" }] });
+  assert.equal(many.largest.length, 10);
+  assert.equal(many.largest[3].loc, 3);
+  assert.deepEqual(many.hotspots.map((h) => [h.path, h.changes]), [["h", 3]]);
+  assert.equal(statsNormalize({ gatekeeper: { duplication_ceiling: 0, test_ratio_ceiling: "1.00" } }).quality.testRatio, 1);
+});
+
+test("caps: stats is probed per repo, a 404 tries the next repo, a listed server isn't probed", async () => {
+  const calls = [];
+  const api = (byRepo) => ({
+    stats: async (r, ref) => {
+      calls.push(`${r}@${ref}`);
+      const v = byRepo[r];
+      if (v instanceof Error) throw v;
+      return v;
+    },
+    prs: async () => [],
+  });
+  const repos = [{ name: "empty", default_branch: "main" }, { name: "full", default_branch: "staging" }];
+  assert.equal(await detectStats(api({ empty: new ApiError(404, "no commits"), full: { languages: [] } }), repos, createCaps()), true);
+  assert.deepEqual(calls, ["empty@main", "full@staging"]);
+  const all404 = api({ empty: new ApiError(404, "nope"), full: new ApiError(404, "nope") });
+  assert.equal(await detectStats(all404, repos, createCaps()), false);
+  assert.equal(await detectStats(api({ empty: new ApiError(500, "boom") }), repos, createCaps()), true, "a 500 is still the route");
+  assert.equal(await detectStats(api({ empty: new ApiError(0, "down") }), repos, createCaps()), false, "no answer is no evidence");
+  assert.equal(await detectStats(api({}), [], createCaps()), false);
+  calls.length = 0;
+  const listed = await detect({ health: async () => ({ features: ["browse"] }) }, repos);
+  assert.equal(await detectStats(api({ empty: {} }), repos, listed), false);
+  assert.equal(await detectStats(api({ empty: {} }), repos, listed.with("stats")), true);
+  assert.deepEqual(calls, [], "health listed the features: no probe");
+  assert.ok(createCaps().with("stats").has("stats"));
+});
+
+test("stats tab, strip and page appear only when the server has stats", () => {
+  const route = match("/r/pulls");
+  const off = shell(ctxFor(route, DATA), VIEWS.prs(ctxFor(route, DATA))).html;
+  assert.ok(!off.includes(">stats<") && !off.includes('class="strip"'));
+  const ctx = ctxFor(route, DATA, { stats: true });
+  const on = shell(ctx, VIEWS.prs(ctx)).html;
+  assert.ok(on.includes(">stats<"));
+  assert.match(on, /<a class="strip" href="\/r\/stats">/);
+  assert.match(on, /prod 70% \/ test 30%/);
+  assert.ok(ctx.read.includes("stats:r:main"), "strip reads the default branch's stats");
+  assert.match(VIEWS.stats(ctxFor(match("/r/stats"), DATA)).body.html, /stats not available on this server/);
+  // No strip on the stats page itself, nor while loading or when there are no languages.
+  const sctx = ctxFor(match("/r/stats"), DATA, { stats: true });
+  assert.ok(!shell(sctx, VIEWS.stats(sctx)).html.includes('class="strip"'));
+  assert.equal(strip(ctxFor(route, { repos: DATA.repos }, { stats: true })).html, "");
+  assert.equal(strip(ctxFor(route, { repos: DATA.repos, "stats:r:main": { languages: [] } }, { stats: true })).html, "");
+  assert.equal(strip(ctxFor(match("/"), DATA, { stats: true })).html, "");
+});
+
+test("stats page: language table, split, quality cards, files link to blobs on the ref", () => {
+  const data = { ...DATA, "stats:r:staging": { ...DATA["stats:r:main"], ref: "staging", gatekeeper: { duplication_ceiling: 0, test_ratio_ceiling: 1.5 } } };
+  const out = VIEWS.stats(ctxFor(match("/r/stats/staging"), data, { stats: true, browse: true })).body.html;
+  assert.match(out, /<option value="\/r\/stats\/staging" selected>\* staging<\/option>/);
+  assert.match(out, /<td><i class="sd k-a"><\/i>Rust<\/td><td>94%<\/td><td>900<\/td><td>12<\/td>/);
+  assert.match(out, /<rect class="k-o" /, "languages past the colour slots share 'other'");
+  assert.match(out, /lines <span class="fg">1,050<\/span>/);
+  assert.match(out, /test 30% of code/);
+  assert.match(out, /duplication ceiling<\/div><b class="">0<\/b>/, "a 0 ceiling is shown, not dropped");
+  assert.match(out, /test ratio ceiling<\/div><b class="">1.50<\/b>/);
+  const one = VIEWS.stats(ctxFor(match("/r/stats"), DATA, { stats: true })).body.html;
+  assert.match(one, /test ratio ceiling<\/div><b class="">1.00<\/b>/, "ratios keep two decimals like the ratchet file");
+  assert.match(out, /complexity baseline<\/div><b class="">—<\/b>/);
+  assert.match(out, /failing 1\/2/, "checks for the stats commit");
+  assert.ok(out.includes(`href="${esc(href.blob("r", "staging", `src/${H}.rs`))}"`), "largest file opens the blob on the same ref");
+  assert.match(out, /7 commits/);
+  const noBrowse = VIEWS.stats(ctxFor(match("/r/stats"), DATA, { stats: true })).body.html;
+  assert.ok(!noBrowse.includes("/blob/"), "no blob links without git browse");
+  assert.match(VIEWS.stats(ctxFor(match("/r/stats"), { repos: DATA.repos }, { stats: true })).body.html, /aria-busy="true"/);
+  assert.match(VIEWS.stats(ctxFor(match("/r/stats"), { repos: DATA.repos, "stats:r:main": {} }, { stats: true })).body.html, /no source files/);
 });
 
 // ---------- search ----------
