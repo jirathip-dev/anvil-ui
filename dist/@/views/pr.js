@@ -180,7 +180,7 @@ export function render(ctx) {
         placeholder: `comment on #${issueN}  (⌘↵ to send)`,
         busy: ctx.ui.busy === "comment",
         err: ctx.ui.err?.act === "comment" ? ctx.ui.err : null,
-        buttons: btn("comment", "comment", { "data-repo": repo, "data-n": issueN, "data-dk": key, "data-submit": true }),
+        buttons: btn("comment", "comment", { "data-repo": repo, "data-n": issueN, "data-dk": key, "data-submit": true, disabled: ctx.ui.busy === "comment" }),
       });
     }
     const rail = html`<aside class="rail"><div><b>state</b>${p.state}</div><div><b>branches</b>${p.head_branch} → ${p.base_branch}</div><div><b>head</b><span class="sha">${shortSha(

@@ -18,6 +18,7 @@ import { TOKENS, CHOICES, source, pick, decls, next } from "../dist/@/lib/scheme
 import { createClient, ApiError } from "../dist/@/api/client.js";
 import { createAnvil } from "../dist/@/api/anvil.js";
 import { createCaps, detect, BASE } from "../dist/@/api/caps.js";
+import { createAnchor } from "../dist/@/lib/anchor.js";
 import { createCache } from "../dist/@/store/cache.js";
 import { createLive } from "../dist/@/store/live.js";
 import { createPrefs, SCHEMA } from "../dist/@/store/prefs.js";
@@ -169,6 +170,41 @@ test("md rel() rewrites relative links and its output is re-checked", () => {
   assert.ok(md("[d](src/)", { rel: dirRel }).html.includes('href="/r/tree/main/src"'), "trailing slash");
   assert.ok(md("[d](docs/x.md)", { rel: dirRel }).html.includes('href="/r/blob/main/docs/x.md"'));
   assert.ok(!md("[x](y)", { rel: () => "javascript:alert(1)" }).html.includes("href"));
+});
+
+test("README links are URLs: percent-escapes are decoded once, not encoded twice", () => {
+  const rel = resolver("r", "main", "docs");
+  assert.equal(rel("my%20guide.md"), "/r/blob/main/docs/my%20guide.md");
+  assert.equal(rel("caf%C3%A9.md#x"), "/r/blob/main/docs/caf%C3%A9.md#x");
+  assert.equal(rel("café.md"), "/r/blob/main/docs/caf%C3%A9.md", "raw non-ASCII encoded once");
+  assert.equal(rel("100%.md"), "/r/blob/main/docs/100%25.md", "a bad escape is kept as written");
+  for (const u of ["my%20guide.md", "caf%C3%A9.md"]) {
+    const m = match(rel(u));
+    assert.equal(m.view, "blob");
+    assert.equal(m.params.rest, `main/docs/${decodeURIComponent(u)}`, "round-trips to the real file name");
+  }
+});
+
+// ---------- lib/anchor ----------
+
+test("anchor: a deep link scrolls once its element appears, then never again", () => {
+  const a = createAnchor();
+  const seen = [];
+  let dom = {};
+  const find = (id) => (seen.push(id), dom[id] || null);
+  a.set("L42");
+  assert.equal(a.take(find), null, "first render: data not loaded yet");
+  assert.equal(a.pending(), "L42", "still waiting");
+  dom = { L42: "el" };
+  assert.equal(a.take(find), "el", "data arrived: scroll now");
+  assert.equal(a.take(find), null, "a later render (live tick) doesn't scroll again");
+  assert.deepEqual(seen, ["L42", "L42"]);
+  a.set("f3");
+  a.cancel();
+  dom = { f3: "el" };
+  assert.equal(a.take(find), null, "the user scrolled first: leave the page alone");
+  a.set(null);
+  assert.equal(a.pending(), null);
 });
 
 // ---------- lib/route ----------
@@ -380,11 +416,32 @@ test("caps: health features win, else browse is probed via /branches", async () 
   const api = (health, branches) => ({ health: async () => health, branches: async () => branches() });
   assert.ok((await detect(api({ features: ["browse"] }, () => []), [])).has("browse"));
   assert.ok((await detect(api({ ok: true }, () => []), [{ name: "r" }])).has("browse"));
-  const no = await detect(api({ ok: true }, () => Promise.reject(new ApiError(404, "404"))), [{ name: "r" }]);
+  const no = await detect({ ...api({ ok: true }, () => Promise.reject(new ApiError(404, "404"))), prs: async () => [] }, [{ name: "r" }]);
   assert.equal(no.has("browse"), false);
   assert.ok(no.has("prs"));
   const flaky = await detect(api({ ok: true }, () => Promise.reject(new ApiError(0, "network error"))), [{ name: "r" }]);
-  assert.ok(flaky.has("browse"), "only a 404 hides browse");
+  assert.equal(flaky.has("browse"), false, "no answer is no evidence of browse");
+  const broken = await detect(api({ ok: true }, () => Promise.reject(new ApiError(500, "git failed"))), [{ name: "r" }]);
+  assert.ok(broken.has("browse"), "a 500 still comes from the browse route");
+  // A 404 from a repo that is gone too (its /prs 404s) says nothing about the route: try the next.
+  const calls = [];
+  const gone = {
+    health: async () => ({ ok: true }),
+    branches: async (r) => {
+      calls.push(`b:${r}`);
+      if (r === "gone") throw new ApiError(404, "repo not found");
+      return [];
+    },
+    prs: async (r) => {
+      calls.push(`p:${r}`);
+      if (r === "gone") throw new ApiError(404, "repo not found");
+      return [];
+    },
+  };
+  assert.ok((await detect(gone, [{ name: "gone" }, { name: "ok" }])).has("browse"), "first repo missing doesn't hide browse");
+  assert.deepEqual(calls, ["b:gone", "p:gone", "b:ok"]);
+  const noRoute = { ...gone, branches: async () => Promise.reject(new ApiError(404, "not found")) };
+  assert.equal((await detect(noRoute, [{ name: "ok" }])).has("browse"), false, "404 on a repo that exists: no browse route");
   assert.equal((await detect(api({ ok: true }, () => []), [])).has("browse"), false);
   assert.deepEqual(createCaps().list(), BASE);
 });
@@ -468,6 +525,19 @@ test("parseDiff handles content, rename, binary, delete, mode, CRLF and '---' co
   assert.deepEqual(totals(files), { add: 2, del: 3 });
   assert.deepEqual(parseDiff(""), []);
   assert.deepEqual(parseDiff(null), []);
+});
+
+test("parseDiff decodes C-quoted rename and copy paths", () => {
+  const d = ['diff --git "a/caf\\303\\251.md" "b/th\\303\\251.md"', "similarity index 100%", 'rename from "caf\\303\\251.md"', 'rename to "th\\303\\251.md"', 'diff --git a/x "b/x \\"q\\""', 'copy from x', 'copy to "x \\"q\\""', ""].join("\n");
+  const [ren, cp] = parseDiff(d);
+  assert.deepEqual([ren.oldPath, ren.newPath, ren.status], ["café.md", "thé.md", "renamed"]);
+  assert.deepEqual([cp.oldPath, cp.newPath, cp.status], ["x", 'x "q"', "copied"]);
+});
+
+test("splitRows keeps the no-newline marker after a run of deletions", () => {
+  const [f] = parseDiff("diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n\\ No newline at end of file\n+new\n");
+  const rows = splitRows(f.hunks[0]);
+  assert.deepEqual(rows.map((r) => (r.meta !== undefined ? r.meta : [r.l?.text ?? null, r.r?.text ?? null])), [["old", "new"], "No newline at end of file"]);
 });
 
 test("splitRows pairs deletions with additions and keeps context on both sides", () => {
@@ -972,6 +1042,7 @@ function fakeDom() {
       attrs,
       type: attrs.get("type"),
       value: tag === "textarea" ? text : attrs.get("value") ?? "",
+      defaultValue: tag === "textarea" ? text : attrs.get("value") ?? "",
       selectionStart: 0,
       selectionEnd: 0,
       getAttribute: (n) => attrs.get(n) ?? null,
@@ -1035,6 +1106,35 @@ test("mount keeps focus on any element, plus uncommitted text and selection", ()
   mount(root, page(2));
   assert.equal(doc.activeElement, at('a[href="/r/pulls/9"]'), "found by href even when rows change");
   assert.throws(() => mount(root, { html: "<b>" }), TypeError);
+});
+
+test("mount: a sent comment's cleared draft is not put back from the old textarea", () => {
+  const { root, doc } = fakeDom();
+  const page = (text) => html`<textarea data-draft="k" data-key="ta:k" data-composer>${text}</textarea><button type="button" data-act="comment" data-submit>c</button>`;
+  const ta = () => root.querySelectorAll('[data-key="ta:k"]')[0];
+  mount(root, page(""));
+  ta().focus();
+  ta().value = "hello"; // typed; the draft store has it too
+  mount(root, page("hello")); // write() renders "busy" with the draft still there
+  assert.equal(ta().value, "hello");
+  assert.equal(doc.activeElement, ta());
+  mount(root, page("")); // sent: draft cleared, view renders an empty box
+  assert.equal(ta().value, "", "sent text doesn't come back for a second Cmd+Enter");
+  assert.equal(doc.activeElement, ta(), "focus stays in the composer");
+});
+
+test("comment buttons are disabled while a write is in flight, so a second click or Cmd+Enter does nothing", () => {
+  const off = (out, act) => [...out.matchAll(new RegExp(`<button[^>]*data-act="${act}"[^>]*>`, "g"))].map((m) => / disabled[ >]/.test(m[0]));
+  for (const busy of ["comment", "issue-state"]) {
+    const pr = VIEWS.pr(ctxFor(match("/r/pulls/2"), DATA, { ui: { busy } })).body.html;
+    if (busy === "comment") assert.deepEqual(off(pr, "comment"), [true], "PR composer button");
+    const issue = VIEWS.issue(ctxFor(match("/r/issues/1"), DATA, { ui: { busy } })).body.html;
+    assert.deepEqual(off(issue, "comment"), [true, true], `issue composer buttons while ${busy}`);
+    assert.deepEqual(off(issue, "issue-state"), [true], `issue close/reopen while ${busy}`);
+  }
+  const idle = VIEWS.pr(ctxFor(match("/r/pulls/2"), DATA)).body.html;
+  assert.deepEqual(off(idle, "comment"), [false]);
+  assert.deepEqual(off(VIEWS.issue(ctxFor(match("/r/issues/1"), DATA)).body.html, "issue-state"), [false]);
 });
 
 test("files named like Object.prototype members collapse like any other", () => {

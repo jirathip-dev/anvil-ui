@@ -4,6 +4,7 @@ import { html } from "./lib/html.js";
 import { match, href, hashId } from "./lib/route.js";
 import { step, initial as keysInitial } from "./lib/keys.js";
 import { mergeBody } from "./lib/merge.js";
+import { createAnchor } from "./lib/anchor.js";
 import { TOKENS, source, pick, decls, next as nextScheme } from "./lib/scheme.js";
 import { createClient } from "./api/client.js";
 import { createAnvil } from "./api/anvil.js";
@@ -32,6 +33,7 @@ let routeKey = null;
 let liveState = "off";
 let keyState = keysInitial();
 let pending = false;
+const anchor = createAnchor();
 
 const freshUi = () => ({ sheet: null, typed: "", open: new Map(), mdMode: {}, editing: false, busy: null, err: null, q: "", src: false });
 let ui = freshUi();
@@ -79,6 +81,7 @@ function render() {
   mount(root, shell(ctx, page));
   document.title = page.title ? `${page.title} · anvil` : "anvil";
   applyFilter();
+  anchor.take((id) => document.getElementById(id))?.scrollIntoView({ block: "center" });
 }
 
 function applyFilter() {
@@ -102,10 +105,9 @@ function onRoute(scrollTop) {
     routeKey = key;
   }
   route = r;
+  anchor.set(location.hash ? hashId(location.hash) : null);
+  if (!anchor.pending() && scrollTop) window.scrollTo(0, 0);
   render();
-  const anchor = location.hash ? hashId(location.hash) : null;
-  if (anchor) document.getElementById(anchor)?.scrollIntoView({ block: "center" });
-  else if (scrollTop) window.scrollTo(0, 0);
 }
 
 function navigate(url, replace = false) {
@@ -115,16 +117,20 @@ function navigate(url, replace = false) {
 
 // ---------- schemes ----------
 
+// Loaded scheme files. A failed load isn't kept, so the next apply (pref change, OS theme
+// change) tries again.
 const schemeFiles = new Map();
 let schemeSeq = 0;
 function loadScheme(name) {
   if (!schemeFiles.has(name)) {
-    schemeFiles.set(
-      name,
-      fetch(`/@/schemes/${encodeURIComponent(name)}.json`)
-        .then((r) => (r.ok ? r.json() : null))
-        .catch(() => null),
-    );
+    const p = fetch(`/@/schemes/${encodeURIComponent(name)}.json`)
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null)
+      .then((json) => {
+        if (json === null && schemeFiles.get(name) === p) schemeFiles.delete(name);
+        return json;
+      });
+    schemeFiles.set(name, p);
   }
   return schemeFiles.get(name);
 }
@@ -137,15 +143,20 @@ async function applyScheme() {
   if (!s || seq !== schemeSeq) return;
   const style = document.documentElement.style;
   for (const k of ["color-scheme", ...TOKENS]) style.removeProperty(k);
-  for (const [k, v] of decls(s)) style.setProperty(k, v);
+  const props = decls(s);
+  for (const [k, v] of props) style.setProperty(k, v);
   document.documentElement.dataset.scheme = choice;
-  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", s.tokens["--bg"]);
+  // Only a valid --bg; without one the meta keeps its value from index.html.
+  const bg = new Map(props).get("--bg");
+  if (bg) document.querySelector('meta[name="theme-color"]')?.setAttribute("content", bg);
 }
 
 // ---------- writes ----------
 
+// One write at a time per page: a second click or Cmd+Enter while one is in flight is ignored.
 async function write(name, fn) {
   const mine = ui;
+  if (mine.busy) return;
   mine.busy = name;
   mine.err = null;
   render();
@@ -453,6 +464,8 @@ document.addEventListener("keydown", (ev) => {
 });
 
 window.addEventListener("popstate", () => onRoute(false));
+// Once the user scrolls or acts, a deep link still loading must not yank the page.
+for (const t of ["wheel", "touchmove", "keydown", "pointerdown"]) window.addEventListener(t, () => anchor.cancel(), { passive: true, capture: true });
 darkMq.addEventListener("change", applyScheme);
 wideMq.addEventListener("change", schedule);
 

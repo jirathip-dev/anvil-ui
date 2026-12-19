@@ -146,16 +146,16 @@ export function parseDiff(text) {
     } else if (line.startsWith("old mode ")) f.oldMode = line.slice(9);
     else if (line.startsWith("new mode ")) f.newMode = line.slice(9);
     else if (line.startsWith("rename from ")) {
-      f.oldPath = line.slice(12);
+      f.oldPath = unquote(line.slice(12));
       f.status = "renamed";
     } else if (line.startsWith("rename to ")) {
-      f.newPath = line.slice(10);
+      f.newPath = unquote(line.slice(10));
       f.status = "renamed";
     } else if (line.startsWith("copy from ")) {
-      f.oldPath = line.slice(10);
+      f.oldPath = unquote(line.slice(10));
       f.status = "copied";
     } else if (line.startsWith("copy to ")) {
-      f.newPath = line.slice(8);
+      f.newPath = unquote(line.slice(8));
       f.status = "copied";
     } else if (line.startsWith("Binary files ") || line === "GIT binary patch") f.binary = true;
   }
@@ -219,10 +219,13 @@ export function splitRows(hunk) {
     } else {
       const dels = [];
       const adds = [];
+      const metas = [];
       while (i < lines.length && lines[i].t === "-") dels.push(lines[i++]);
-      while (i < lines.length && lines[i].t === "\\") i++;
+      // "\ No newline at end of file" after the old side's last line: shown after the pairs.
+      while (i < lines.length && lines[i].t === "\\") metas.push(lines[i++]);
       while (i < lines.length && lines[i].t === "+") adds.push(lines[i++]);
       for (let k = 0; k < Math.max(dels.length, adds.length); k++) rows.push({ l: dels[k] ?? null, r: adds[k] ?? null });
+      for (const m of metas) rows.push({ meta: m.text });
     }
   }
   return rows;

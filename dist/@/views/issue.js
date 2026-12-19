@@ -38,7 +38,7 @@ export function render(ctx) {
     it.closed_at ? html`<span>closed ${ago(it.closed_at, ctx.now)}</span>` : EMPTY
   }</div>`;
   if (ctx.ui.editing) return { title: `${it.title} · ${repo} #${n}`, body: html`${head}${editForm(ctx, it, keys)}` };
-  const stateAct = { "data-repo": repo, "data-n": n, "data-val": open ? "closed" : "open" };
+  const stateAct = { "data-repo": repo, "data-n": n, "data-val": open ? "closed" : "open", disabled: Boolean(ctx.ui.busy) };
   const thread = cs.has
     ? cs.data.map(
         (c) => html`<div class="cm"><div class="who"><b>${c.author}</b> · ${ago(c.created_at, ctx.now)}</div><div class="md">${md(c.body, mdctx)}</div></div>`,

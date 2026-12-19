@@ -10,12 +10,22 @@ export const unavailable = (what) => ({ title: what, body: empty(`${what} not av
 
 // Resolve a relative markdown link against the directory of the file it is in. A target ending
 // in "/" (or ".", "..") or listed in dirs (known directory paths) is a tree link, else a blob link.
+// Link targets are URLs, so "my%20guide.md" names "my guide.md": segments are decoded here and
+// encoded once by href.*. A segment that isn't valid percent-encoding is kept as written.
+const decodeSeg = (s) => {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+};
+
 export function resolver(repo, ref, dir, dirs = new Set()) {
   return (url) => {
     if (/^[a-z][a-z0-9+.-]*:/i.test(url) || url.startsWith("/") || url.startsWith("#") || url.startsWith("?")) return url;
     const [pathPart, frag = ""] = url.split("#");
     const parts = dir ? dir.split("/") : [];
-    const segs = pathPart.split("/");
+    const segs = pathPart.split("/").map(decodeSeg);
     for (const p of segs) {
       if (p === "..") parts.pop();
       else if (p && p !== ".") parts.push(p);
