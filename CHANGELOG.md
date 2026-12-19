@@ -1,0 +1,41 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- A README in the style of the sibling tools, `CONTRIBUTING.md`, `SECURITY.md`, this changelog and a docs index
+  (#14).
+- The anvil logo and installable PWA support: a manifest, app icons for iOS, Android and desktop, and Home Screen
+  shortcuts for Repos and Activity (#13).
+- Inline line comments on pull request diffs and a side-by-side split diff on wide screens (#10).
+- Code stats at `/{repo}/stats` (languages, prod vs test vs docs lines, Gatekeeper baselines, largest files,
+  hotspots) and a language bar on every repo page (#8).
+- Code and file search: a `/` or `⌘K` modal, `/{repo}/search?q=` and search across all repos (#9).
+- CI on every push and PR, and a release workflow that publishes `anvil-ui-dist.tar.gz` with `SHA256SUMS` as
+  `build-<sha7>` releases for `anvil self-update --ui-dir` (#4).
+
+### Changed
+
+- anvil-ui is now dual-licensed `MIT OR Apache-2.0` (#14).
+
+## [0.1.0]
+
+The first version: a zero-build web UI for anvil, served by `anvil serve --ui-dir`.
+
+### Added
+
+- Repos dashboard and activity feed, live over anvil's event stream.
+- Pull requests: conversation, unified diff, checks and a merge sheet that asks for the branch name before merging
+  into a protected base.
+- Issues: filters, markdown, comment thread, new, edit and close.
+- Code browser with rendered `README.md`, commits, commit detail, compares and branches, shown when the server has
+  anvil's read-only browse API.
+- Colour schemes `clean` (dark, light or following the OS), `github-dark` and `paper`, and keyboard shortcuts
+  (`?` lists them).
+- Layers enforced on the import graph (`.drover/arch.toml`), an HTML-escaping lint and unit tests that render
+  every view from hostile data.
