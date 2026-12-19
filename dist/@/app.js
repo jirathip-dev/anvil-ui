@@ -8,7 +8,7 @@ import { createAnchor } from "./lib/anchor.js";
 import { TOKENS, source, pick, decls, next as nextScheme } from "./lib/scheme.js";
 import { createClient } from "./api/client.js";
 import { createAnvil } from "./api/anvil.js";
-import { createCaps, detect } from "./api/caps.js";
+import { createCaps, detect, detectStats } from "./api/caps.js";
 import { createCache } from "./store/cache.js";
 import { createLive } from "./store/live.js";
 import { createPrefs } from "./store/prefs.js";
@@ -80,8 +80,9 @@ function render() {
     console.error(err);
     page = { title: "error", body: errLine(err) };
   }
+  const tree = shell(ctx, page);
   cache.end();
-  mount(root, shell(ctx, page));
+  mount(root, tree);
   document.title = page.title ? `${page.title} · anvil` : "anvil";
   applyFilter();
   anchor.take((id) => document.getElementById(id))?.scrollIntoView({ block: "center" });
@@ -368,6 +369,7 @@ const GO = {
   branches: (r) => r && href.branches(r),
   code: (r) => r && caps.has("browse") && href.tree(r),
   commits: (r) => r && caps.has("browse") && href.commits(r),
+  stats: (r) => r && caps.has("stats") && href.stats(r),
 };
 
 function onKeyAction(a, typing) {
@@ -622,13 +624,24 @@ document.addEventListener("visibilitychange", () => {
 async function boot() {
   applyScheme();
   mount(root, html`<div class="empty">…</div>`);
+  let repos = [];
   try {
-    caps = await detect(anvil, await anvil.repos());
+    repos = await anvil.repos();
+    caps = await detect(anvil, repos);
   } catch {
     caps = createCaps();
   }
   onRoute(false);
   live.start();
+  // Stats can be slow to compute, so it is probed after the first render, not before.
+  detectStats(anvil, repos, caps)
+    .then((ok) => {
+      if (ok && !caps.has("stats")) {
+        caps = caps.with("stats");
+        schedule();
+      }
+    })
+    .catch(() => {});
   // Keep relative times fresh, but not while hidden or typing (visibilitychange catches up).
   setInterval(() => {
     if (!document.hidden && !document.activeElement?.matches?.("input, textarea, select")) schedule();

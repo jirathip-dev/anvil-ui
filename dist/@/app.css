@@ -140,6 +140,23 @@ h3.hits{margin:var(--s3) 0 0;font-size:var(--fs-meta);color:var(--mute);font-wei
 .row.hit code{font:inherit;font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere}
 mark{background:color-mix(in srgb,var(--a) 35%,transparent);color:inherit}
 .readme{margin-top:var(--s3)}
+/* stats: bars are SVG rects coloured by scheme token; .k-* also colours legend dots */
+svg.sb{display:block;width:100%;height:8px;border-radius:4px;overflow:hidden;background:var(--line);margin:var(--s2) 0}
+.k-a{fill:var(--a);background:var(--a)}.k-link{fill:var(--link);background:var(--link)}.k-g{fill:var(--g);background:var(--g)}
+.k-p{fill:var(--p);background:var(--p)}.k-c{fill:var(--c);background:var(--c)}.k-r{fill:var(--r);background:var(--r)}.k-o{fill:var(--mute);background:var(--mute)}
+i.sd{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:var(--s1)}
+.sl{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s1) var(--s3);font-size:var(--fs-meta);color:var(--mute);padding-bottom:var(--s1)}
+a.strip{display:block;color:var(--mute);border-bottom:1px solid var(--line);padding-bottom:var(--s1)}
+a.strip:hover{text-decoration:none}
+a.strip svg.sb{height:6px;margin:var(--s2) 0 var(--s1)}
+h2.day{margin:0;font-weight:400}
+table.st{border-collapse:collapse;width:100%;max-width:640px;font-size:12px}
+table.st th{font-weight:400;color:var(--mute);text-align:right;padding:2px var(--s2) 2px 0}
+table.st td{text-align:right;padding:2px var(--s2) 2px 0;border-bottom:1px solid var(--line)}
+table.st th:first-child,table.st td:first-child{text-align:left}
+.qc{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:var(--s2);margin:var(--s2) 0}
+.qc .card{margin:0}.qc b{display:block;font-size:15px}
+@media (max-width:420px){nav{font-size:12px}nav a{padding:0}}
 .wrap{display:block}
 .rail{display:none}
 @media (min-width:900px){
