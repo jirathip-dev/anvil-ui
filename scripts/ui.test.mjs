@@ -1754,6 +1754,7 @@ test("pwa: checkPwa catches a broken manifest, icons or head", () => {
     [(f) => f.edit((m) => ({ ...m, display: "browser" })), /display must be "standalone"/],
     [(f) => f.edit((m) => ({ ...m, start_url: "/x" })), /start_url and scope/],
     [(f) => f.edit((m) => ({ ...m, icons: m.icons.filter((i) => i.purpose !== "maskable") })), /maskable/],
+    [(f) => f.edit((m) => ({ ...m, icons: m.icons.map((i) => (i.purpose === "maskable" ? { ...i, src: "/@/icon-512.png" } : i)) })), /padded render/],
     [(f) => f.edit((m) => ({ ...m, icons: m.icons.map((i) => (i.sizes === "192x192" ? { ...i, sizes: "196x196" } : i)) })), /icon-192.png is 192x192, manifest says 196x196/],
     [(f) => f.edit((m) => ({ ...m, icons: [...m.icons, { src: "/icon.png", sizes: "48x48", type: "image/png" }] })), /\/icon.png must live under \/@\//],
     [(f) => f.edit((m) => ({ ...m, shortcuts: [{ name: "x", url: "https://evil.example/" }] })), /same-origin url/],
@@ -1765,6 +1766,7 @@ test("pwa: checkPwa catches a broken manifest, icons or head", () => {
     [(f) => f.html((h) => h.replace(/<link rel="icon" href="[^"]*\.svg"[^>]*>/, "")), /SVG <link rel="icon">/],
     [(f) => f.html((h) => h.replace(/<meta name="apple-mobile-web-app-capable"[^>]*>/, "")), /apple-mobile-web-app-capable/],
     [(f) => f.html((h) => h.replace(/<meta name="theme-color"[^>]*>/, "")), /theme-color/],
+    [(f) => f.html((h) => h.replace('status-bar-style" content="default"', 'status-bar-style" content="black-translucent"')), /status-bar-style/],
     [(f) => fs.rmSync(path.join(f.root, "assets/logo/anvil.svg")), /master logo missing/],
   ];
   for (const [breakIt, want] of cases) {
@@ -1783,7 +1785,14 @@ test("pwa: checkPwa catches a broken manifest, icons or head", () => {
 test("pwa: the header and the bars stuck under it clear the iOS status bar", () => {
   const css = fs.readFileSync(path.join(REPO, "dist/@/app.css"), "utf8");
   assert.match(css, /header\{[^}]*padding-top:env\(safe-area-inset-top\)/);
-  for (const [, sel, top] of css.matchAll(/([\w.#-]+)\{[^}]*position:sticky;top:([^;]*);/g)) {
-    if (sel !== "header") assert.match(top, /safe-area-inset-top/, `${sel} sticks under the header`);
+  // Every rule that sets top: on a sticky selector, media-query overrides included, must add the inset.
+  const sticky = new Set([...css.matchAll(/([\w.#-]+)\{[^}]*position:sticky/g)].map(([, sel]) => sel).filter((sel) => sel !== "header"));
+  assert.ok(sticky.has(".fh") && sticky.has("nav"), "found the sticky bars");
+  let seen = 0;
+  for (const [, sel, top] of css.matchAll(/([\w.#-]+)\{(?:[^}]*;)?top:([^;}]*)/g)) {
+    if (!sticky.has(sel)) continue;
+    seen++;
+    assert.match(top, /safe-area-inset-top/, `${sel}{top:${top}} sticks under the header`);
   }
+  assert.ok(seen >= 3, `checked the base and wide-screen top: rules (${seen})`);
 });

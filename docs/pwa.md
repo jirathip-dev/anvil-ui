@@ -1,4 +1,4 @@
-# anvil logo + installable PWA — Design (issue #13, design stage)
+# anvil logo + installable PWA — Design (issue #13)
 
 Status: **implemented with proposal 1 as the default.** No owner pick yet. Target branch: `staging`.
 
@@ -20,11 +20,11 @@ Sources: `docs/design/logos/*.svg`. Sheet source: `docs/design/logo-proposals.ht
 
 **My pick: 1.** It's closest to the drover horse: one object, flat facets, one warm accent. It also reads at every size. Close second: **4** if favicon crispness matters most.
 
-All five use drover's exact tile from drover-ui (its drover.svg logo): `#1e2939` slate (between the issue's `#1c2b39` and `#1f2a38`), 512 viewBox, `rx=112`. They also share drover's warm accents (`#e6dcbf` cream, `#c8995a` tan) plus amber `#f0a640` for sparks. The artwork stays inside the centre 80% circle, so it survives Android's maskable crop.
+All five use drover's exact tile from drover-ui (its drover.svg logo): `#1e2939` slate (between the issue's `#1c2b39` and `#1f2a38`), 512 viewBox, `rx=112`. They also share drover's warm accents (`#e6dcbf` cream, `#c8995a` tan) plus amber `#f0a640` for sparks. Corner details such as proposal 1's embers reach past the centre 80% circle, so the maskable icon is a separate render with the art scaled to 80%.
 
 ## What the user gets
 
-- **iPhone/iPad:** Safari → Share → Add to Home Screen gives an `anvil` icon. It opens full screen with no Safari bars, and the dark status bar sits over the app header.
+- **iPhone/iPad:** Safari → Share → Add to Home Screen gives an `anvil` icon. It opens full screen with no Safari bars. iOS draws its own status bar above the app header.
 - **macOS:** Safari → File → Add to Dock, or Chrome's install button, gives a Dock app with its own window.
 - **Android/desktop Chrome:** an install prompt. Long-pressing the icon shows two shortcuts: **Repos** (`/`) and **Activity** (`/?view=events`).
 - **Browser tab:** the logo appears as the favicon. It is an SVG, so it stays sharp on any display.
@@ -37,15 +37,16 @@ All five use drover's exact tile from drover-ui (its drover.svg logo): `#1e2939`
 | File | What |
 |---|---|
 | `assets/logo/anvil.svg` | master, rounded tile, same layout as drover-ui's drover.svg logo |
-| `dist/@/icon.svg` | copy of the master, used as the favicon |
+| `dist/@/icon.svg` | favicon: a hand-drawn crop of the master, with the anvil scaled up and the highlight and embers removed so it reads at 16px |
 | `dist/@/icon-180.png` | apple-touch-icon |
 | `dist/@/icon-192.png`, `dist/@/icon-512.png` | manifest icons |
+| `dist/@/icon-maskable-512.png` | manifest maskable icon: the art at 80% on a full-bleed tile |
 | `dist/@/manifest.webmanifest` | manifest |
 | icons.sh in `scripts/` (new) | re-renders the PNGs from the master with the local headless Chrome. Dev-only, not part of the gate |
 
 **Everything lives under `/@/`, not at the `dist/` root as the issue text says.** Anvil's `--ui-dir` serves real files before client routes. `@` can't appear in a repo name, but `.` and `-` can, so a repo named icon-180.png or manifest.webmanifest would be shadowed by a root-level file. `check-ui.mjs` already fails any `index.html` asset outside `/@/` (architecture.md §2, "Asset prefix"). I decided this myself because it's an in-scope detail.
 
-**PNGs are full-bleed** (square, no rounded corners). iOS, macOS Safari, Android and Chrome on macOS each apply their own squircle mask. If the PNG were already rounded, iOS would show black corners. Only the SVG favicon keeps the rounded tile. The 512 PNG is listed twice in the manifest, once as `purpose: "any"` and once as `"maskable"`.
+**PNGs are full-bleed** (square, no rounded corners). iOS, macOS Safari, Android and Chrome on macOS each apply their own squircle mask. If the PNG were already rounded, iOS would show black corners. Only the SVG favicon keeps the rounded tile. Android's maskable crop can be a circle as small as the centre 80%, so `"maskable"` gets its own padded 512 PNG rather than reusing the `"any"` one. The gate rejects a maskable entry that shares a file with an `"any"` icon.
 
 **Favicon at 16px:** if 1, 2, 3 or 5 is picked, `icon.svg` becomes a simplified crop with the anvil scaled up and small details removed. The master stays as drawn. Proposal 4 needs no crop.
 
@@ -59,7 +60,7 @@ All five use drover's exact tile from drover-ui (its drover.svg logo): `#1e2939`
   "icons": [
     {"src": "/@/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
     {"src": "/@/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
-    {"src": "/@/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"},
+    {"src": "/@/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"},
     {"src": "/@/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"}
   ],
   "shortcuts": [
@@ -77,14 +78,14 @@ All five use drover's exact tile from drover-ui (its drover.svg logo): `#1e2939`
 <link rel="manifest" href="/@/manifest.webmanifest">
 <link rel="icon" href="/@/icon.svg" type="image/svg+xml">
 <link rel="icon" href="/@/icon-192.png" type="image/png" sizes="192x192">
-<link rel="apple-touch-icon" href="/@/icon-180.png">
+<link rel="apple-touch-icon" href="/@/icon-180.png" sizes="180x180">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="anvil">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 ```
 
-`black-translucent` lets the page draw under the iOS status bar. So `header` in `app.css` gets `padding-top: env(safe-area-inset-top)`. Today only the bottom inset is handled.
+**Status bar is `default`, not `black-translucent`.** `black-translucent` draws white status-bar text over the page, which is unreadable on the light schemes (`paper`, `clean` in light mode), and iOS fixes the style at install, so it can't follow the scheme. The gate requires `default`. The header and the bars stuck under it (`nav` and `.fh`, on phone and wide layouts) still add `env(safe-area-inset-top)`, which is 0 when nothing draws under a bar. A test checks every sticky `top:` rule, including media-query overrides.
 
 **Dev server:** `scripts/serve.mjs` adds `.webmanifest → application/manifest+json`. Anvil's `ui.rs` on `staging` already maps it, so no anvil change is needed.
 

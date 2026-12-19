@@ -28,3 +28,10 @@ for n in 180 192 512; do
     mv "$tmp/$n.png" "$out/icon-$n.png"
     echo "wrote dist/@/icon-$n.png"
 done
+# Maskable: the art at 80% on a full-bleed tile, so the corner embers stay inside the 80% safe circle.
+printf '<!doctype html><style>html,body{margin:0;background:#1e2939}img{display:block;margin:51px}</style><img src="square.svg" width="410" height="410">' > "$tmp/m.html"
+perl -e 'alarm 50; exec @ARGV' "$CHROME" --headless --hide-scrollbars --force-device-scale-factor=1 \
+    --allow-file-access-from-files --window-size=512,512 --virtual-time-budget=2000 \
+    --screenshot="$tmp/m.png" "file://$tmp/m.html" >/dev/null 2>&1
+mv "$tmp/m.png" "$out/icon-maskable-512.png"
+echo "wrote dist/@/icon-maskable-512.png"

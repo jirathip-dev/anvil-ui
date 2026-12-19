@@ -122,6 +122,8 @@ export function checkPwa(root) {
   }
   if (meta("apple-mobile-web-app-capable") !== "yes") out.push('dist/index.html: missing <meta name="apple-mobile-web-app-capable" content="yes">');
   if (!/^#[0-9a-fA-F]{3,8}$/.test(meta("theme-color") ?? "")) out.push('dist/index.html: missing <meta name="theme-color">');
+  // black-translucent draws white status-bar text over the page; light schemes make it unreadable, and iOS fixes it at install.
+  if (meta("apple-mobile-web-app-status-bar-style") !== "default") out.push('dist/index.html: apple-mobile-web-app-status-bar-style must be "default" (light schemes)');
   if (!mf || !fs.existsSync(file(mf))) return out;
 
   const where = `dist${mf}`;
@@ -155,6 +157,9 @@ export function checkPwa(root) {
   const has = (n, purpose = "any") => (m.icons || []).some((i) => i.sizes === `${n}x${n}` && i.type === "image/png" && (i.purpose || "any").split(" ").includes(purpose));
   if (!has(192) || !has(512)) out.push(`${where}: needs 192x192 and 512x512 PNG icons`);
   if (!has(512, "maskable")) out.push(`${where}: needs a 512x512 maskable PNG icon`);
+  // A maskable icon needs its own padded render: reusing a full-bleed "any" PNG lets the mask clip the art.
+  const anySrc = new Set((m.icons || []).filter((i) => (i.purpose || "any").split(" ").includes("any")).map((i) => i.src));
+  for (const i of m.icons || []) if ((i.purpose || "").split(" ").includes("maskable") && anySrc.has(i.src)) out.push(`${where}: maskable icon ${i.src} is also an "any" icon; give it a padded render`);
   return out;
 }
 
