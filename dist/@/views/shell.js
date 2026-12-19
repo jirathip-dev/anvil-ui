@@ -26,7 +26,7 @@ function tabs(ctx) {
     "issues",
     href.issues(r),
     info?.open_issues,
-  )}${browse ? tab("commits", href.commits(r)) : EMPTY}${tab("branches", href.branches(r))}${ctx.caps.has("stats") ? tab("stats", href.stats(r)) : EMPTY}</nav>`;
+  )}${browse ? tab("commits", href.commits(r)) : EMPTY}${tab("branches", href.branches(r))}${ctx.caps.has("stats") ? tab("stats", href.stats(r)) : EMPTY}${tab("settings", href.settings(r))}</nav>`;
 }
 
 function helpSheet() {

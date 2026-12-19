@@ -1,7 +1,7 @@
 // What the connected Anvil can do. Features missing from the server are hidden from the UI.
 // Anvil has no feature list yet, so routes are detected by asking a listed repo:
-// "browse" (branches, tree, blob, commits, commit, compare) via its branches at boot, and
-// "stats" via its default branch's stats after boot (computing stats can be slow).
+// "browse" (branches, tree, blob, commits, commit, compare) via its branches and "protection"
+// (GET/PATCH /protection) at boot, and "stats" via its default branch's stats after boot (computing stats can be slow).
 
 export const BASE = ["repos", "issues", "prs", "checks", "events", "stream"];
 
@@ -19,7 +19,13 @@ export async function detect(api, repos) {
   } catch {
     // fall through to probing
   }
-  if (await probe(api, repos || [], (r) => api.branches(r.name), Array.isArray)) features.push("browse");
+  const isObj = (d) => d !== null && typeof d === "object";
+  const [browse, protection] = await Promise.all([
+    probe(api, repos || [], (r) => api.branches(r.name), Array.isArray),
+    probe(api, repos || [], (r) => api.protection(r.name), isObj),
+  ]);
+  if (browse) features.push("browse");
+  if (protection) features.push("protection");
   return createCaps(features);
 }
 

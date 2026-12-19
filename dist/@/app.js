@@ -8,6 +8,9 @@ import { createAnchor } from "./lib/anchor.js";
 import { TOKENS, source, pick, decls, next as nextScheme } from "./lib/scheme.js";
 import { createClient } from "./api/client.js";
 import { createAnvil } from "./api/anvil.js";
+import { promote } from "./api/promote.js";
+import { promotionPair } from "./lib/promote.js";
+import { parseList } from "./lib/settings.js";
 import { createCaps, detect, detectStats } from "./api/caps.js";
 import { createCache } from "./store/cache.js";
 import { createLive } from "./store/live.js";
@@ -20,6 +23,7 @@ import { matches, errLine } from "./views/parts.js";
 import { draftKeys, parseLabels } from "./views/issue.js";
 import { newKeys } from "./views/issuenew.js";
 import { draftKey } from "./lib/comments.js";
+import { settingKeys } from "./views/settings.js";
 
 const root = document.getElementById("app");
 const prefs = createPrefs(window.localStorage);
@@ -36,7 +40,7 @@ let keyState = keysInitial();
 let pending = false;
 const anchor = createAnchor();
 
-const freshUi = () => ({ sheet: null, typed: "", open: new Map(), mdMode: {}, editing: false, busy: null, err: null, q: "", src: false, line: null, search: { text: "", q: "" } });
+const freshUi = () => ({ sheet: null, typed: "", open: new Map(), mdMode: {}, editing: false, busy: null, err: null, done: null, promote: null, q: "", src: false, line: null, search: { text: "", q: "" } });
 let ui = freshUi();
 
 const schedule = () => {
@@ -165,6 +169,7 @@ async function write(name, fn) {
   if (mine.busy) return;
   mine.busy = name;
   mine.err = null;
+  mine.done = null;
   render();
   try {
     await fn(mine);
@@ -186,7 +191,8 @@ const ACTIONS = {
   sheet(d) {
     ui.sheet = d.arg;
     ui.typed = "";
-    if (ui.err?.act === "merge") ui.err = null;
+    if (ui.err?.act === "merge" || ui.err?.act === "promote") ui.err = null;
+    if (d.arg === "promote") ui.promote = null;
     render();
     (root.querySelector(".sheet input") || root.querySelector(".sheet button"))?.focus();
   },
@@ -325,6 +331,51 @@ const ACTIONS = {
       mine.sheet = null;
       mine.typed = "";
       cache.tick();
+    });
+  },
+  // Open (or reuse) the staging -> main PR and merge it. The sheet stays open to show each step.
+  "promote-confirm"() {
+    if (route.view !== "compare") return undefined;
+    const { repo, base, head, threeDot } = route.params;
+    const pair = promotionPair(base, head);
+    if (!pair) return undefined;
+    const body = mergeBody({ base: pair.to, typed: ui.typed, actor: prefs.get("actor") });
+    if (!body) return undefined;
+    const cmp = cache.peek(`compare:${repo}:${base}${threeDot ? "..." : ".."}${head}`);
+    return write("promote", async (mine) => {
+      const onStep = (s) => {
+        mine.promote = s;
+        if (ui === mine) render();
+      };
+      try {
+        await promote(anvil, repo, { merge: body, commits: cmp?.commits, pair, onStep });
+        mine.typed = "";
+      } finally {
+        cache.tick();
+      }
+    });
+  },
+  "protection-save"(d) {
+    const k = settingKeys(d.repo);
+    return write("protection-save", async (mine) => {
+      const protected_branches = parseList(draftValue(k.branches));
+      const require_checks = parseList(draftValue(k.checks));
+      await anvil.setProtection(d.repo, { protected_branches, require_checks });
+      drafts.clear(k.branches);
+      drafts.clear(k.checks);
+      mine.done = { act: "protection-save" };
+      cache.tick();
+    });
+  },
+  "mirror-push"(d) {
+    const k = settingKeys(d.repo);
+    return write("mirror-push", async (mine) => {
+      const remote_url = draftValue(k.url).trim();
+      if (!remote_url) throw new Error("remote URL is required");
+      const def = cache.peek("repos")?.find((r) => r.name === d.repo)?.default_branch || "main";
+      const branch = draftValue(k.branch).trim() || def;
+      const res = await anvil.mirror(d.repo, { remote_url, branch });
+      mine.done = { act: "mirror-push", branch, sha: res?.sha || "" };
     });
   },
 };
@@ -543,7 +594,7 @@ root.addEventListener("input", (ev) => {
     // Update the button in place: re-rendering would close the phone keyboard.
     ui.typed = el.value;
     const b = root.querySelector("[data-confirm]");
-    if (b) b.disabled = el.value !== b.dataset.base || ui.busy === "merge";
+    if (b) b.disabled = el.value !== b.dataset.base || Boolean(ui.busy);
   }
 });
 

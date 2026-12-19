@@ -184,7 +184,7 @@ History API with clean paths (the README's URL scheme). This needs Anvil to serv
 | `events({repo, limit})` | `GET /events?repo=&limit=` | — | `ForgeEvent[]` `{seq, ts, repo, kind, actor, data}` |
 | `stream()` | `GET /stream` (EventSource) | — | `update` events, data `init` \| `tick` |
 
-The UI does not use create-repo, create-PR, set-check, mirror-push or webhooks in v0.1. Those are agent and CLI operations, and leaving them out keeps the surface small.
+The UI does not use create-repo, set-check or webhooks. Those are agent and CLI operations. Since #11 it uses create-PR and merge only for the one-click `staging → main` promotion on Compare (after the base name is typed), `GET`/`PATCH /protection` and `POST /mirror` (leak check always on) on `/{repo}/settings`.
 
 ### 4.2 Proposed: contracts for missing endpoints (input to Anvil issues)
 

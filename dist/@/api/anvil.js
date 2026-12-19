@@ -26,6 +26,8 @@ export function createAnvil(request, { actor = () => "ui" } = {}) {
     comment: (repo, n, body) => request("POST", `${r(repo)}/issues/${n}/comments`, { body, author: actor() }),
     prs: (repo, open, o) => get(`${r(repo)}/prs?open=${open ? "true" : "false"}`, o),
     pr: (repo, n, o) => get(`${r(repo)}/prs/${n}`, o),
+    createPr: (repo, { head_branch, base_branch, title, body = "" }) =>
+      request("POST", `${r(repo)}/prs`, { head_branch, base_branch, title, body, actor: actor() }),
     prDiff: (repo, n, o) => get(`${r(repo)}/prs/${n}/diff`, o),
     // PR comments (anvil #13). An inline one carries { file_path, line, side: "old"|"new" }.
     prComments: (repo, n, o) => get(`${r(repo)}/prs/${n}/comments`, o),
@@ -35,6 +37,12 @@ export function createAnvil(request, { actor = () => "ui" } = {}) {
       if (!isMergeBody(body)) return Promise.reject(new TypeError("merge body must come from mergeBody()"));
       return request("POST", `${r(repo)}/prs/${n}/merge`, { ...body });
     },
+    // Branch protection: patterns that refuse direct pushes, and checks a merge needs passing.
+    protection: (repo, o) => get(`${r(repo)}/protection`, o),
+    setProtection: (repo, { protected_branches, require_checks }) =>
+      request("PATCH", `${r(repo)}/protection`, { protected_branches, require_checks, actor: actor() }),
+    // Push one branch to an external remote. The UI never turns the server's leak check off.
+    mirror: (repo, { remote_url, branch }) => request("POST", `${r(repo)}/mirror`, { remote_url, branch, leak_check: true, actor: actor() }),
     checks: (repo, sha, o) => get(`${r(repo)}/checks/${e(sha)}`, o),
     events: (repo, limit = 100, o) => {
       const q = new URLSearchParams({ limit: String(limit) });

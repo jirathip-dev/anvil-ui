@@ -49,6 +49,8 @@ export function match(pathname, search = "") {
       return rest.length ? NOT_FOUND : p("branches");
     case "stats":
       return p("stats", { ref: rest.join("/") });
+    case "settings":
+      return rest.length ? NOT_FOUND : p("settings");
     case "search":
       return rest.length ? NOT_FOUND : p("search", { q: q.get("q") || "" });
     case "tree":
@@ -125,6 +127,7 @@ export const href = {
     const t = encPath(ref);
     return `/${e(r)}/stats${t ? `/${t}` : ""}`;
   },
+  settings: (r) => `/${e(r)}/settings`,
 };
 
 // Which bottom-bar tab a view belongs to.
@@ -143,5 +146,6 @@ export const SECTION = {
   commit: "commits",
   compare: "branches",
   stats: "stats",
+  settings: "settings",
   search: "code",
 };

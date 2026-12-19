@@ -139,25 +139,31 @@ function mergeBox(pr, s) {
   })}</div></div>`;
 }
 
+// Checks that aren't passing by name, then a count of the passing ones. Also the promote sheet.
+export function checksMeta(runs) {
+  const bad = sorted(runs).filter((c) => classify(c.state) !== "ok");
+  const okN = runs.length - bad.length;
+  return html`<div class="meta">${bad.map((c) => html`<span class="${classify(c.state) === "bad" ? "ba" : "wa"}">${classify(c.state) === "bad" ? "✕" : "○"} ${c.name}</span>`)}${
+    okN ? html`<span class="ok">✓ ${plural(okN, "check")} pass</span>` : EMPTY
+  }${runs.length ? EMPTY : html`<span class="m">no checks</span>`}</div>`;
+}
+
+// The type-the-name input of a protected merge; app.js enables [data-confirm] as it is typed.
+export function typeToConfirm(base, typed) {
+  return html`<div class="m small">protected branch · type <b class="fg">${base}</b> to confirm</div><input class="filter" type="text" data-ui="typed" data-key="typed" value="${typed}" aria-label="type ${base} to confirm" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">`;
+}
+
 // The merge sheet. A protected base needs its name typed; only then is the button enabled.
 export function mergeSheet(pr, runs, ui) {
   const prot = isProtected(pr.base_branch);
   const typed = ui.typed || "";
   const ready = !prot || typed === pr.base_branch;
-  const bad = sorted(runs).filter((c) => classify(c.state) !== "ok");
-  const okN = runs.length - bad.length;
   const label = prot ? `merge into ${pr.base_branch}` : "merge";
   return sheet(
     html`<h3>merge #${pr.number} into <span class="${prot ? "wa" : "sha"}">${pr.base_branch}${prot ? " ⛨" : ""}</span></h3>
-<div class="meta">${bad.map((c) => html`<span class="${classify(c.state) === "bad" ? "ba" : "wa"}">${classify(c.state) === "bad" ? "✕" : "○"} ${c.name}</span>`)}${
-      okN ? html`<span class="ok">✓ ${plural(okN, "check")} pass</span>` : EMPTY
-    }${runs.length ? EMPTY : html`<span class="m">no checks</span>`}</div>
+${checksMeta(runs)}
 <div class="m small"><span class="sha">${pr.head_branch}</span> → <span class="sha">${pr.base_branch}</span></div>
-${
-  prot
-    ? html`<div class="m small">protected branch · type <b class="fg">${pr.base_branch}</b> to confirm</div><input class="filter" type="text" data-ui="typed" data-key="typed" value="${typed}" aria-label="type ${pr.base_branch} to confirm" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">`
-    : EMPTY
-}
+${prot ? typeToConfirm(pr.base_branch, typed) : EMPTY}
 ${ui.err?.act === "merge" ? errLine(ui.err) : EMPTY}
 <div class="acts">${ui.busy === "merge" ? html`<span class="m">…</span>` : EMPTY}${btn("cancel", "close-sheet")}${btn(label, "merge-confirm", {
       class: prot ? "warn" : "",

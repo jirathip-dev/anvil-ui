@@ -97,9 +97,10 @@ nav a.on .t{background:var(--l);color:var(--bg)}
 nav .n{color:var(--r);font-weight:700}
 .scrim{position:fixed;inset:0;background:var(--scrim);z-index:5}
 .sheet{position:fixed;left:0;right:0;bottom:0;max-height:85vh;overflow:auto;background:var(--card);border-top:1px solid var(--edge);border-radius:12px 12px 0 0;padding:var(--s4) var(--s3) calc(var(--s4) + var(--s3) + env(safe-area-inset-bottom));z-index:6}
-.sheet h3{margin:0 0 var(--s2);font-size:14px}
-.sheet .set{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2);padding:var(--s1) 0;border-bottom:1px solid var(--line)}
-.sheet .set>.m:first-child{min-width:18ch}
+.sheet h3,.settings h3{margin:0 0 var(--s2);font-size:14px}
+.settings{padding:var(--s3)}.settings h3:not(:first-child){margin-top:var(--s4)}.settings .num.wide{width:min(40ch,100%)}
+.sheet .set,.settings .set{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2);padding:var(--s1) 0;border-bottom:1px solid var(--line)}
+.sheet .set>.m:first-child,.settings .set>.m:first-child{min-width:18ch}
 table.keys td{padding:2px var(--s2) 2px 0}
 kbd{font:inherit;color:var(--c)}
 /* diff */
