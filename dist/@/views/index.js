@@ -13,6 +13,7 @@ import * as branches from "./branches.js";
 import * as code from "./code.js";
 import * as commits from "./commits.js";
 import * as stats from "./stats.js";
+import * as search from "./search.js";
 
 export const VIEWS = {
   repos: repos.render,
@@ -29,6 +30,7 @@ export const VIEWS = {
   commit: commits.renderCommit,
   compare: commits.renderCompare,
   stats: stats.render,
+  search: search.render,
   // "repo" redirects in app.js before rendering; this is only a fallback.
   repo: () => ({ title: "", body: html`` }),
   notfound: () => ({ title: "not found", body: empty("not found") }),

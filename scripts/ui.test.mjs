@@ -18,9 +18,10 @@ import { TOKENS, CHOICES, source, pick, decls, next } from "../dist/@/lib/scheme
 import { createClient, ApiError } from "../dist/@/api/client.js";
 import { createAnvil } from "../dist/@/api/anvil.js";
 import { createCaps, detect, detectStats, BASE } from "../dist/@/api/caps.js";
-import { slots, pct, languages, split, normalize, segments, SLOTS } from "../dist/@/lib/stats.js";
+import { slots, pct, languages, split, normalize as statsNormalize, segments as statsSegments, SLOTS } from "../dist/@/lib/stats.js";
 import { strip } from "../dist/@/views/stats.js";
 import { createAnchor } from "../dist/@/lib/anchor.js";
+import { normalize, byFile, segments } from "../dist/@/lib/search.js";
 import { createCache } from "../dist/@/store/cache.js";
 import { createLive } from "../dist/@/store/live.js";
 import { createPrefs, SCHEMA } from "../dist/@/store/prefs.js";
@@ -29,6 +30,7 @@ import { VIEWS } from "../dist/@/views/index.js";
 import { shell } from "../dist/@/views/shell.js";
 import { mergeSheet } from "../dist/@/views/pr.js";
 import { resolver } from "../dist/@/views/code.js";
+import { searchSheet, searchKey, SHEET_FILES, SHEET_LINES } from "../dist/@/views/search.js";
 import { mount } from "../dist/@/views/dom.js";
 import { parseLabels } from "../dist/@/views/issue.js";
 import { createServer, assetPath, isBackend, isOriginForm, proxyTarget } from "./serve.mjs";
@@ -49,7 +51,7 @@ const XSS = [
 ];
 const H = XSS.join(" ");
 
-const TAGS = new Set("a b br code del div em h1 h2 h3 h4 h5 h6 hr input kbd li main nav ol option p pre section select span strong table tbody td th thead tr ul blockquote button colgroup col header aside textarea label h1 i svg rect title".split(" "));
+const TAGS = new Set("mark a b br code del div em h1 h2 h3 h4 h5 h6 hr input kbd li main nav ol option p pre section select span strong table tbody td th thead tr ul blockquote button colgroup col header aside textarea label h1 i svg rect title".split(" "));
 const ATTR = /^(data-[a-z-]+|aria-[a-z-]+|href|rel|class|id|title|value|placeholder|role|type|colspan|start|disabled|checked|selected|hidden|tabindex|autocomplete|autocapitalize|autocorrect|spellcheck|min|step|viewBox|preserveAspectRatio|x|width|height)$/;
 const unent = (s) => s.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&#96;/g, "`").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 
@@ -232,6 +234,9 @@ test("route table matches every view", () => {
     ["/anvil/issues/new", "", "issuenew", { repo: "anvil" }],
     ["/anvil/issues/7", "", "issue", { repo: "anvil", n: 7 }],
     ["/anvil/branches", "", "branches", { repo: "anvil" }],
+    ["/anvil/search", "?q=fn%20main", "search", { repo: "anvil", q: "fn main" }],
+    ["/anvil/search", "", "search", { repo: "anvil", q: "" }],
+    ["/", "?view=search&q=todo", "search", { q: "todo" }],
     ["/anvil/tree", "", "tree", { repo: "anvil", rest: "" }],
     ["/anvil/tree/drover/issue-1/src/a%20b.rs", "", "tree", { repo: "anvil", rest: "drover/issue-1/src/a b.rs" }],
     ["/anvil/blob/main/README.md", "", "blob", { repo: "anvil", rest: "main/README.md" }],
@@ -246,7 +251,7 @@ test("route table matches every view", () => {
 });
 
 test("route rejects bad input", () => {
-  for (const p of ["/anvil/pulls/0", "/anvil/pulls/x", "/anvil/pulls/3/nope", "/anvil/issues/1/2", "/api/x", "/git/x", "/mcp", "/.hidden", "/a..b", "/anvil/nope", "/anvil/commit/zzz", "/anvil/compare/main", "/%E0%A4%A", "/anvil/blob/main"])
+  for (const p of ["/anvil/pulls/0", "/anvil/pulls/x", "/anvil/pulls/3/nope", "/anvil/issues/1/2", "/api/x", "/git/x", "/mcp", "/.hidden", "/a..b", "/anvil/nope", "/anvil/commit/zzz", "/anvil/compare/main", "/%E0%A4%A", "/anvil/blob/main", "/anvil/search/x"])
     assert.equal(match(p).view, "notfound", p);
 });
 
@@ -266,6 +271,10 @@ test("href builders round-trip through match", () => {
   assert.equal(rt(href.stats(r, "drover/x y")).params.ref, "drover/x y");
   assert.equal(href.stats(r), "/my.repo/stats");
   assert.equal(href.events(), "/?view=events");
+  assert.deepEqual(rt(href.search(r, "a&b #c")).params, { repo: r, q: "a&b #c" });
+  assert.deepEqual(rt(href.search("", "x/y?")), { view: "search", params: { q: "x/y?" } });
+  assert.equal(href.search("", ""), "/?view=search");
+  assert.equal(href.search(r), "/my.repo/search");
   assert.equal(encPath("/a b/c/"), "a%20b/c");
 });
 
@@ -295,6 +304,19 @@ test("keys are ignored while typing or with modifiers, except Esc and Ctrl/Cmd+E
   assert.deepEqual(run(key("Enter", { typing: true, meta: true }))[0], { type: "submit" });
   assert.deepEqual(run(key("Enter", { typing: true, ctrl: true }))[0], { type: "submit" });
   assert.equal(run(key("Enter", { typing: true }))[0], null);
+});
+
+test("search opens from / and Cmd/Ctrl+K, never while typing; f is filter", () => {
+  assert.deepEqual(run(key("/"))[0], { type: "search" });
+  assert.deepEqual(run(key("k", { meta: true }))[0], { type: "search" });
+  assert.deepEqual(run(key("K", { ctrl: true }))[0], { type: "search" });
+  assert.deepEqual(run(key("f"))[0], { type: "filter" });
+  assert.deepEqual(run(key("k"))[0], { type: "prev" });
+  for (const ev of [key("/", { typing: true }), key("k", { meta: true, typing: true }), key("k", { ctrl: true, typing: true }), key("k", { meta: true, alt: true })])
+    assert.equal(run(ev)[0], null, JSON.stringify(ev));
+  // A pending g is dropped by Cmd+K rather than turned into a go.
+  assert.deepEqual(run(key("g"), key("k", { meta: true }), key("p")), [null, { type: "search" }, { type: "file", dir: -1 }]);
+  assert.ok(HELP.some(([k]) => k.includes("/") && k.includes("k")));
 });
 
 test("no key merges: m only opens the sheet", () => {
@@ -364,6 +386,8 @@ test("api functions hit the right method, path and body", async () => {
   await a.compare("r", "main", "drover/x");
   await a.stats("r", "drover/x");
   await a.merge("r", 3, mergeBody({ base: "main", typed: "main", actor: "me" }));
+  await a.search("r", "fn main()&x=1");
+  await a.search("", "todo");
   const got = calls.map((c) => [c.method, c.url, c.body]);
   assert.deepEqual(got, [
     ["GET", "/api/v1/repos", undefined],
@@ -388,6 +412,8 @@ test("api functions hit the right method, path and body", async () => {
     ["GET", "/api/v1/repos/r/compare/main...drover/x", undefined],
     ["GET", "/api/v1/repos/r/stats/drover/x", undefined],
     ["POST", "/api/v1/repos/r/prs/3/merge", { allow_main: true, actor: "me" }],
+    ["GET", "/api/v1/repos/r/search?q=fn+main%28%29%26x%3D1", undefined],
+    ["GET", "/api/v1/search?q=todo", undefined],
   ]);
   assert.equal(calls[4].headers["Content-Type"], "application/json");
 });
@@ -845,6 +871,8 @@ test("prefs: defaults, corrupt values fall back, invalid sets refused, no allow_
   assert.equal(p.set("collapse", 1000), true);
   assert.equal(p.get("collapse"), 1000);
   assert.equal(p.set("actor", "<script>"), false);
+  assert.equal(p.get("searchDelay"), 200);
+  assert.equal(p.set("searchDelay", -1), false);
   assert.throws(() => p.set("allow_main", true));
   assert.ok(!Object.keys(SCHEMA).some((k) => /main|merge/.test(k)));
   const broken = createPrefs({ getItem: () => { throw new Error("denied"); }, setItem: () => { throw new Error("denied"); } });
@@ -883,7 +911,8 @@ function ctxFor(route, data = {}, opts = {}) {
   const repos = data.repos;
   return {
     route,
-    ui: { open: new Map(), mdMode: {}, sheet: null, typed: "", busy: null, err: null, q: "", ...opts.ui },
+    ui: { open: new Map(), mdMode: {}, sheet: null, typed: "", busy: null, err: null, q: "", search: { text: "", q: "" }, ...opts.ui },
+    target: opts.target ?? null,
     prefs: { ...Object.fromEntries(Object.entries(SCHEMA).map(([k, v]) => [k, v.def])), ...opts.prefs },
     caps: createCaps([...BASE, ...(opts.browse ? ["browse"] : []), ...(opts.stats ? ["stats"] : [])]),
     drafts: createDrafts(memStorage(opts.drafts || {})),
@@ -956,6 +985,8 @@ const DATA = {
     hotspots_14d: [{ path: H, commits: 7 }],
     gatekeeper: { duplication_ceiling: 0, test_ratio_ceiling: 1, complexity_baseline: H, dead_code_baseline: 4 },
   },
+  "search:r:x": { files: [`x/${H}.rs`, { path: H }], matches: [{ path: `x/${H}.rs`, line: 2, text: H }, { path: H, line: 1, text: `x${H}x` }] },
+  "search::x": { files: [{ repo: "r", path: H }], matches: [{ repo: "r", ref: H, path: H, line: 3, text: H }] },
 };
 
 const ROUTES = [
@@ -975,6 +1006,8 @@ const ROUTES = [
   `/r/commit/${SHA}`,
   "/r/compare/main...staging",
   "/r/stats",
+  "/r/search?q=x",
+  "/?view=search&q=x",
   "/r/nope",
 ];
 
@@ -986,7 +1019,7 @@ test("every view renders hostile data inert, phone and desktop, with and without
   for (const p of ROUTES) {
     const u = new URL(p, "http://x");
     const route = match(u.pathname, u.search);
-    for (const opts of [{}, { stats: true }, { browse: true, stats: true, wide: true, prefs: { diff: "split" } }, { browse: true, ui: { sheet: "merge", typed: "main" } }, { ui: { sheet: "settings" } }, { ui: { sheet: "help" } }]) {
+    for (const opts of [{}, { stats: true }, { browse: true, stats: true, wide: true, prefs: { diff: "split" } }, { browse: true, ui: { sheet: "merge", typed: "main" } }, { ui: { sheet: "settings" } }, { ui: { sheet: "help" } }, { browse: true, ui: { sheet: "search", search: { text: H, q: "x" } } }, { browse: true, target: "L2" }]) {
       const ctx = ctxFor(route, DATA, opts);
       const page = VIEWS[route.view](ctx);
       assert.ok(isSafe(page.body), `${p} body is html\`\``);
@@ -1357,17 +1390,17 @@ test("stats: test % is test / (prod + test) from the counts; the server value on
 
 test("stats: pct, segments and missing fields", () => {
   assert.deepEqual([0, 0.05, 3.24, 3, 62.4, 100, NaN].map(pct), ["0%", "<0.1%", "3.2%", "3%", "62%", "100%", "0%"]);
-  const segs = segments([{ name: "a", pct: 50, cls: "a" }, { name: "b", pct: 0, cls: "g" }, { name: "c", pct: 30, cls: "o" }, { name: "d", pct: 20, cls: "o" }]);
+  const segs = statsSegments([{ name: "a", pct: 50, cls: "a" }, { name: "b", pct: 0, cls: "g" }, { name: "c", pct: 30, cls: "o" }, { name: "d", pct: 20, cls: "o" }]);
   assert.deepEqual(segs.map((x) => [x.cls, x.x, x.w]), [["a", 0, 50], ["o", 50, 50]]);
   assert.equal(segs[1].label, "other 50%");
-  const n = normalize({});
+  const n = statsNormalize({});
   assert.deepEqual(n.quality, { duplication: null, testRatio: null, complexity: null, deadCode: null }, "absent baselines stay null, not 0");
   assert.deepEqual([n.languages, n.largest, n.hotspots], [[], [], []]);
-  const many = normalize({ largest_files: Array.from({ length: 15 }, (_, i) => ({ path: `f${i}`, lines: i })), hotspots: [{ path: "h", changes: 3 }, { path: "" }] });
+  const many = statsNormalize({ largest_files: Array.from({ length: 15 }, (_, i) => ({ path: `f${i}`, lines: i })), hotspots: [{ path: "h", changes: 3 }, { path: "" }] });
   assert.equal(many.largest.length, 10);
   assert.equal(many.largest[3].loc, 3);
   assert.deepEqual(many.hotspots.map((h) => [h.path, h.changes]), [["h", 3]]);
-  assert.equal(normalize({ gatekeeper: { duplication_ceiling: 0, test_ratio_ceiling: "1.00" } }).quality.testRatio, 1);
+  assert.equal(statsNormalize({ gatekeeper: { duplication_ceiling: 0, test_ratio_ceiling: "1.00" } }).quality.testRatio, 1);
 });
 
 test("caps: stats is probed per repo, a 404 tries the next repo, a listed server isn't probed", async () => {
@@ -1436,4 +1469,113 @@ test("stats page: language table, split, quality cards, files link to blobs on t
   assert.ok(!noBrowse.includes("/blob/"), "no blob links without git browse");
   assert.match(VIEWS.stats(ctxFor(match("/r/stats"), { repos: DATA.repos }, { stats: true })).body.html, /aria-busy="true"/);
   assert.match(VIEWS.stats(ctxFor(match("/r/stats"), { repos: DATA.repos, "stats:r:main": {} }, { stats: true })).body.html, /no source files/);
+});
+
+// ---------- search ----------
+
+test("search normalize: paths or objects, per-item repo/ref, default ref, bad rows dropped", () => {
+  const refOf = (r) => ({ r: "main", s: "trunk" })[r] || "";
+  const one = normalize(
+    { files: ["a.rs", { path: "b/c.rs", ref: "dev" }, "", 3, null], matches: [{ path: "a.rs", line: 4, text: "x" }, { path: "a.rs", line: 0 }, { path: "", line: 1 }, { line: 2 }, { path: "q", line: "7" }] },
+    { repo: "r", refOf },
+  );
+  assert.deepEqual(one.files, [
+    { repo: "r", ref: "main", path: "a.rs" },
+    { repo: "r", ref: "dev", path: "b/c.rs" },
+  ]);
+  assert.deepEqual(one.matches, [
+    { repo: "r", ref: "main", path: "a.rs", line: 4, text: "x" },
+    { repo: "r", ref: "main", path: "q", line: 7, text: "" },
+  ]);
+  // Cross-repo: items without a repo can't be linked, so they're dropped.
+  const all = normalize({ files: ["orphan", { repo: "s", path: "x" }], matches: [{ repo: "r", path: "y", line: 1, text: "t" }, { path: "z", line: 1 }] }, { refOf });
+  assert.deepEqual(all, { files: [{ repo: "s", ref: "trunk", path: "x" }], matches: [{ repo: "r", ref: "main", path: "y", line: 1, text: "t" }] });
+  const grouped = normalize({ results: [{ repo: "s", ref: "v1", files: ["f"], matches: [{ path: "f", line: 2, text: "" }] }, null] }, { refOf });
+  assert.deepEqual(grouped.files, [{ repo: "s", ref: "v1", path: "f" }]);
+  assert.equal(grouped.matches[0].ref, "v1");
+  assert.deepEqual(normalize({ ref: "dev", files: ["f"] }, { repo: "r" }).files, [{ repo: "r", ref: "dev", path: "f" }]);
+  assert.deepEqual(normalize(null), { files: [], matches: [] });
+  assert.deepEqual(normalize({ files: ["f"] }, { repo: "r" }).files[0].ref, "HEAD");
+});
+
+test("search byFile groups lines in first-seen order", () => {
+  const m = (path, line, repo = "r") => ({ repo, ref: "main", path, line, text: "" });
+  const g = byFile([m("a", 1), m("b", 5), m("a", 9), m("a", 2, "s")]);
+  assert.deepEqual(g.map((x) => [x.repo, x.path, x.lines.map((l) => l.line)]), [["r", "a", [1, 9]], ["r", "b", [5]], ["s", "a", [2]]]);
+});
+
+test("search segments mark every case-insensitive hit and keep the text", () => {
+  assert.deepEqual(segments("Foo foo bar", "foo"), [["Foo", true], [" ", false], ["foo", true], [" bar", false]]);
+  assert.deepEqual(segments("abc", ""), [["abc", false]]);
+  assert.deepEqual(segments("abc", "  "), [["abc", false]]);
+  assert.deepEqual(segments("", "x"), [["", false]]);
+  assert.deepEqual(segments("aaa", "aa"), [["aa", true], ["a", false]]);
+  assert.deepEqual(segments(" x ", " x "), [[" ", false], ["x", true], [" ", false]]);
+  for (const [t, q] of [[H, "script"], ["İstanbul", "i"], ["x".repeat(50), "xx"]]) assert.equal(segments(t, q).map(([s]) => s).join(""), t);
+});
+
+test("search results link to the blob line, highlight the query and stay inert", () => {
+  const data = { ...DATA, "search:r:fn": { files: ["src/a b.rs"], matches: [{ path: "src/a b.rs", line: 12, text: "pub fn main() <b>" }] } };
+  const ctx = ctxFor(match("/r/search", "?q=fn"), data, { browse: true });
+  const out = VIEWS.search(ctx).body.html;
+  assertInert(out);
+  assert.ok(out.includes('href="/r/blob/main/src/a%20b.rs#L12"'), out);
+  assert.ok(out.includes('href="/r/blob/main/src/a%20b.rs"'));
+  assert.ok(out.includes('<span class="ln">12</span>'));
+  assert.ok(out.includes("pub <mark>fn</mark> main() &lt;b&gt;"));
+  assert.deepEqual(ctx.read, ["search:r:fn"]);
+  // Cross-repo results name the repo and link into it.
+  const g = ctxFor(match("/", "?view=search&q=x"), DATA, { browse: true });
+  const gout = VIEWS.search(g).body.html;
+  assert.deepEqual(g.read, ["search::x"]);
+  assert.ok(gout.includes('href="/r/blob/'));
+  assert.ok(gout.includes('<span class="m">r / </span>'));
+});
+
+test("search page: empty query fetches nothing; 404, errors, loading, no matches and no browse", () => {
+  const ctx = ctxFor(match("/r/search", "?q=%20%20"), {}, { browse: true });
+  VIEWS.search(ctx);
+  assert.deepEqual(ctx.read, []);
+  const at = (entry) => {
+    const c = ctxFor(match("/r/search", "?q=x"), {}, { browse: true });
+    c.data = () => entry;
+    return VIEWS.search(c).body.html;
+  };
+  assert.ok(at({ has: false, error: Object.assign(new Error("nope"), { status: 404 }) }).includes("search not available on this server"));
+  assert.ok(at({ has: false, error: Object.assign(new Error("<b>boom</b>"), { status: 500 }) }).includes("&lt;b&gt;boom"));
+  assert.ok(at({ has: false, error: null }).includes('aria-busy="true"'));
+  assert.ok(at({ has: true, data: { files: [], matches: [] } }).includes("no matches"));
+  assert.ok(VIEWS.search(ctxFor(match("/r/search", "?q=x"), DATA)).body.html.includes("not available on this server"));
+  assert.equal(searchKey("r", " x "), "search:r:x");
+});
+
+test("search modal: caps rows, offers all results, scoped to the repo or all repos", () => {
+  const files = Array.from({ length: SHEET_FILES + 3 }, (_, i) => `f${i}.rs`);
+  const matches = Array.from({ length: SHEET_LINES + 5 }, (_, i) => ({ path: `m${i % 3}.rs`, line: i + 1, text: "x" }));
+  const ctx = ctxFor(match("/r/pulls"), { ...DATA, "search:r:x": { files, matches } }, { browse: true, ui: { sheet: "search", search: { text: "x ", q: "x " } } });
+  const out = shell(ctx, VIEWS.prs(ctx)).html;
+  assertInert(out);
+  assert.ok(out.includes('class="sheet find"'));
+  assert.equal((out.match(/data-hit href="\/r\/blob\/main\/f/g) || []).length, SHEET_FILES);
+  assert.equal((out.match(/#L\d+"/g) || []).length, SHEET_LINES);
+  assert.ok(out.includes(`all ${files.length + matches.length} results`));
+  assert.ok(out.includes('href="/r/search?q=x"'));
+  assert.ok(out.includes('placeholder="search r"'));
+  assert.ok(out.includes('data-search="sheet"') && out.includes('value="x "'));
+  const home = ctxFor(match("/"), DATA, { browse: true, ui: { sheet: "search", search: { text: "", q: "" } } });
+  const hout = searchSheet(home).html;
+  assert.ok(hout.includes('placeholder="search all repos"'));
+  assert.deepEqual(home.read, [], "an empty modal fetches nothing");
+});
+
+test("header search button and modal only with browse; blob highlights the #L line", () => {
+  const route = match("/r/pulls");
+  const withB = shell(ctxFor(route, DATA, { browse: true }), VIEWS.prs(ctxFor(route, DATA, { browse: true }))).html;
+  const without = shell(ctxFor(route, DATA, { ui: { sheet: "search" } }), VIEWS.prs(ctxFor(route, DATA))).html;
+  assert.match(withB, /data-act="search-open"[^>]*aria-label="search"/);
+  assert.ok(!without.includes("search-open") && !without.includes("sheet find"));
+  const blob = (target) => VIEWS.blob(ctxFor(match("/r/blob/main/x.rs"), DATA, { browse: true, target })).body.html;
+  assert.ok(blob("L2").includes('<tr id="L2" class="hl">'));
+  assert.ok(!blob("L2").includes('<tr id="L1" class="hl">'));
+  assert.ok(!blob(null).includes('class="hl"'));
 });

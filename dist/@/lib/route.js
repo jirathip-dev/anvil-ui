@@ -23,7 +23,11 @@ export function match(pathname, search = "") {
   const q = search instanceof URLSearchParams ? search : new URLSearchParams(search);
   const segs = String(pathname).split("/").filter(Boolean).map(decode);
   if (segs.includes(null)) return NOT_FOUND;
-  if (segs.length === 0) return { view: q.get("view") === "events" ? "events" : "repos", params: {} };
+  if (segs.length === 0) {
+    const v = q.get("view");
+    if (v === "search") return { view: "search", params: { q: q.get("q") || "" } };
+    return { view: v === "events" ? "events" : "repos", params: {} };
+  }
   const [repo, section, ...rest] = segs;
   if (!validRepo(repo)) return NOT_FOUND;
   const all = q.get("state") === "all";
@@ -45,6 +49,8 @@ export function match(pathname, search = "") {
       return rest.length ? NOT_FOUND : p("branches");
     case "stats":
       return p("stats", { ref: rest.join("/") });
+    case "search":
+      return rest.length ? NOT_FOUND : p("search", { q: q.get("q") || "" });
     case "tree":
       return p("tree", { rest: rest.join("/") });
     case "blob":
@@ -99,6 +105,11 @@ export const href = {
   issue: (r, n) => `/${e(r)}/issues/${n}`,
   issueNew: (r) => `/${e(r)}/issues/new`,
   branches: (r) => `/${e(r)}/branches`,
+  // Code search in one repo, or across all repos when r is empty.
+  search: (r, q = "") => {
+    const qs = q ? `q=${e(q)}` : "";
+    return r ? `/${e(r)}/search${qs ? `?${qs}` : ""}` : `/?view=search${qs ? `&${qs}` : ""}`;
+  },
   tree: (r, ref = "", path = "") => {
     const t = tail(ref, path);
     return `/${e(r)}/tree${t ? `/${t}` : ""}`;
@@ -132,4 +143,5 @@ export const SECTION = {
   commit: "commits",
   compare: "branches",
   stats: "stats",
+  search: "code",
 };

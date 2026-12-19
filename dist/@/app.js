@@ -35,7 +35,7 @@ let keyState = keysInitial();
 let pending = false;
 const anchor = createAnchor();
 
-const freshUi = () => ({ sheet: null, typed: "", open: new Map(), mdMode: {}, editing: false, busy: null, err: null, q: "", src: false });
+const freshUi = () => ({ sheet: null, typed: "", open: new Map(), mdMode: {}, editing: false, busy: null, err: null, q: "", src: false, search: { text: "", q: "" } });
 let ui = freshUi();
 
 const schedule = () => {
@@ -56,6 +56,8 @@ function makeCtx() {
     caps,
     drafts,
     now: Date.now() / 1000,
+    // The URL fragment's element id (a blob line "L12" is highlighted).
+    target: location.hash ? hashId(location.hash) : null,
     wide: wideMq.matches,
     live: liveState,
     repos: reposEntry.data,
@@ -106,6 +108,8 @@ function onRoute(scrollTop) {
     routeKey = key;
   }
   route = r;
+  // Following a search result closes the modal, even when it opens the page already shown.
+  if (ui.sheet === "search") ui.sheet = null;
   anchor.set(location.hash ? hashId(location.hash) : null);
   if (!anchor.pending() && scrollTop) window.scrollTo(0, 0);
   render();
@@ -188,6 +192,21 @@ const ACTIONS = {
   "close-sheet"() {
     ui.sheet = null;
     render();
+  },
+  "search-open"() {
+    if (!caps.has("browse")) return;
+    // On the results page the page's own box is the search box.
+    const own = root.querySelector('[data-search="page"]');
+    if (own) {
+      own.focus();
+      own.select();
+      return;
+    }
+    ui.sheet = "search";
+    render();
+    const el = root.querySelector('[data-search="sheet"]');
+    el?.focus();
+    el?.select();
   },
   pref(d) {
     prefs.set(d.pref, d.val);
@@ -344,6 +363,9 @@ function onKeyAction(a, typing) {
     case "open":
       if (document.activeElement?.hasAttribute("data-row")) document.activeElement.click();
       return true;
+    case "search":
+      ACTIONS["search-open"]();
+      return caps.has("browse");
     case "filter": {
       const f = root.querySelector("[data-filter]");
       f?.focus();
@@ -406,6 +428,54 @@ function onKeyAction(a, typing) {
   }
 }
 
+// ---------- search ----------
+
+// Search waits for a pause in typing (pref searchDelay). In the modal the query is ui state; on
+// the results page it is the URL (replaced, so typing doesn't fill the history).
+let searchTimer = null;
+function searchInput(mode, value) {
+  const mine = ui;
+  if (mode === "sheet") mine.search.text = value;
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => {
+    if (ui !== mine) return;
+    if (mode === "sheet") {
+      mine.search.q = value;
+      render();
+    } else navigate(href.search(route.params.repo || "", value), true);
+  }, prefs.get("searchDelay"));
+}
+
+// Enter in the box opens the first result (or the results page while results are still for an
+// older query); arrows move between the box and the results. Returns true when handled.
+function searchKeys(ev) {
+  const t = ev.target;
+  const box = t.dataset?.search ? t : null;
+  if (!box && !t.hasAttribute?.("data-hit")) return false;
+  const scope = box ? box.closest(".sheet") || root.querySelector("main") : t.closest(".sheet") || root.querySelector("main");
+  const hits = [...scope.querySelectorAll("[data-hit]")];
+  if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+    const i = box ? -1 : hits.indexOf(t);
+    const j = i + (ev.key === "ArrowDown" ? 1 : -1);
+    const to = j < 0 ? scope.querySelector("[data-search]") : hits[Math.min(j, hits.length - 1)];
+    if (!to) return false;
+    ev.preventDefault();
+    to.focus();
+    to.scrollIntoView?.({ block: "nearest" });
+    return true;
+  }
+  if (ev.key === "Enter" && box && !ev.isComposing) {
+    ev.preventDefault();
+    clearTimeout(searchTimer);
+    const repo = route.params.repo || "";
+    const fresh = box.dataset.search === "sheet" ? ui.search.q === box.value : (route.params.q || "") === box.value;
+    if (fresh && hits[0]) hits[0].click();
+    else if (box.value.trim()) navigate(href.search(repo, box.value), box.dataset.search === "page");
+    return true;
+  }
+  return false;
+}
+
 // ---------- events ----------
 
 document.addEventListener("click", (ev) => {
@@ -419,7 +489,17 @@ document.addEventListener("click", (ev) => {
   if (!a || ev.defaultPrevented || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || a.target || a.hasAttribute("download")) return;
   const url = new URL(a.href, location.href);
   if (url.origin !== location.origin || /^\/(api|git|mcp)(\/|$)/.test(url.pathname)) return;
-  if (url.pathname === location.pathname && url.search === location.search && url.hash) return;
+  if (url.pathname === location.pathname && url.search === location.search && url.hash) {
+    // A hit in the open file: close the modal, then jump (hashchange re-renders the highlight).
+    if (ui.sheet === "search") {
+      ev.preventDefault();
+      ui.sheet = null;
+      if (location.hash === url.hash) render();
+      else location.hash = url.hash;
+      document.getElementById(hashId(url.hash))?.scrollIntoView({ block: "center" });
+    }
+    return;
+  }
   ev.preventDefault();
   navigate(url.pathname + url.search + url.hash);
 });
@@ -431,6 +511,7 @@ root.addEventListener("input", (ev) => {
     ui.q = el.value;
     applyFilter();
   }
+  if (el.dataset.search) searchInput(el.dataset.search, el.value);
   if (el.dataset.ui === "typed") {
     // Update the button in place: re-rendering would close the phone keyboard.
     ui.typed = el.value;
@@ -449,6 +530,7 @@ root.addEventListener("change", (ev) => {
 });
 
 root.addEventListener("keydown", (ev) => {
+  if (searchKeys(ev)) return;
   if (ev.key === "Enter" && ev.target.dataset?.ui === "typed") {
     ev.preventDefault();
     const b = root.querySelector("[data-confirm]");
@@ -466,6 +548,11 @@ document.addEventListener("keydown", (ev) => {
 });
 
 window.addEventListener("popstate", () => onRoute(false));
+// A same-page #L12 link (line number, or a search hit in the open file) keeps the route.
+window.addEventListener("hashchange", () => {
+  if (ui.sheet === "search") ui.sheet = null;
+  render();
+});
 // Once the user scrolls or acts, a deep link still loading must not yank the page.
 for (const t of ["wheel", "touchmove", "keydown", "pointerdown"]) window.addEventListener(t, () => anchor.cancel(), { passive: true, capture: true });
 darkMq.addEventListener("change", applyScheme);
