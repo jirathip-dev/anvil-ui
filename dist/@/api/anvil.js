@@ -1,5 +1,5 @@
 // One function per Anvil endpoint. Shapes follow anvil crates/core/src/model.rs (and browse.rs for
-// branches/tree/blob/commits/commit/compare).
+// branches/tree/blob/commits/commit/compare; stats is anvil issue #12).
 
 import { encPath } from "../lib/route.js";
 import { isMergeBody } from "../lib/merge.js";
@@ -45,5 +45,7 @@ export function createAnvil(request, { actor = () => "ui" } = {}) {
     commit: (repo, sha, o) => get(`${r(repo)}/commit/${e(sha)}`, o),
     compare: (repo, base, head, threeDot = true, o) =>
       get(`${r(repo)}/compare/${encPath(base)}${threeDot ? "..." : ".."}${encPath(head)}`, o),
+    // Code stats (anvil issue #12). Only called when caps.has("stats").
+    stats: (repo, ref, o) => get(`${r(repo)}/stats/${encPath(ref)}`, o),
   };
 }

@@ -1,7 +1,7 @@
 // Keyboard shortcuts as a pure reducer: step(state, event) -> { state, action }.
 // No shortcut ever merges: `m` only opens the merge sheet.
 
-export const GO = { r: "repos", e: "events", p: "prs", i: "issues", c: "code", m: "commits", b: "branches" };
+export const GO = { r: "repos", e: "events", p: "prs", i: "issues", c: "code", m: "commits", b: "branches", s: "stats" };
 
 const SINGLE = {
   "?": { type: "help" },
@@ -24,7 +24,7 @@ const SINGLE = {
 export const HELP = [
   ["?", "help"],
   ["g r / g e", "repos / events"],
-  ["g p / g i / g c / g m / g b", "prs / issues / code / commits / branches"],
+  ["g p / g i / g c / g m / g b / g s", "prs / issues / code / commits / branches / stats"],
   ["j / k", "next / previous row"],
   ["o / enter", "open row"],
   ["/", "filter"],

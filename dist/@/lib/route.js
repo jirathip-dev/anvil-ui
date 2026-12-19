@@ -43,6 +43,8 @@ export function match(pathname, search = "") {
       return NOT_FOUND;
     case "branches":
       return rest.length ? NOT_FOUND : p("branches");
+    case "stats":
+      return p("stats", { ref: rest.join("/") });
     case "tree":
       return p("tree", { rest: rest.join("/") });
     case "blob":
@@ -108,6 +110,10 @@ export const href = {
   },
   commit: (r, sha) => `/${e(r)}/commit/${e(sha)}`,
   compare: (r, base, head, threeDot = true) => `/${e(r)}/compare/${encPath(base)}${threeDot ? "..." : ".."}${encPath(head)}`,
+  stats: (r, ref = "") => {
+    const t = encPath(ref);
+    return `/${e(r)}/stats${t ? `/${t}` : ""}`;
+  },
 };
 
 // Which bottom-bar tab a view belongs to.
@@ -125,4 +131,5 @@ export const SECTION = {
   commits: "commits",
   commit: "commits",
   compare: "branches",
+  stats: "stats",
 };

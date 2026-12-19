@@ -1,10 +1,12 @@
-// Page chrome: header with breadcrumb and live dot, section tab bar, help and settings sheets.
+// Page chrome: header with breadcrumb and live dot, section tab bar, language strip, help and
+// settings sheets. Call it between cache begin() and end(): the strip reads stats.
 
 import { html, EMPTY } from "../lib/html.js";
 import { href, SECTION } from "../lib/route.js";
 import { HELP } from "../lib/keys.js";
 import { CHOICES } from "../lib/scheme.js";
 import { btn } from "./parts.js";
+import { strip } from "./stats.js";
 
 const DOT = { live: "live", retry: "reconnecting", down: "offline", off: "paused" };
 
@@ -23,7 +25,7 @@ function tabs(ctx) {
     "issues",
     href.issues(r),
     info?.open_issues,
-  )}${browse ? tab("commits", href.commits(r)) : EMPTY}${tab("branches", href.branches(r))}</nav>`;
+  )}${browse ? tab("commits", href.commits(r)) : EMPTY}${tab("branches", href.branches(r))}${ctx.caps.has("stats") ? tab("stats", href.stats(r)) : EMPTY}</nav>`;
 }
 
 function helpSheet() {
@@ -60,5 +62,5 @@ export function shell(ctx, page) {
     "?",
     "sheet",
     { "data-arg": "help", "aria-label": "keys" },
-  )}${btn("⚙", "sheet", { "data-arg": "settings", "aria-label": "settings" })}</header>${tabs(ctx)}<main>${page.body}</main>${s}`;
+  )}${btn("⚙", "sheet", { "data-arg": "settings", "aria-label": "settings" })}</header>${tabs(ctx)}<main>${strip(ctx)}${page.body}</main>${s}`;
 }

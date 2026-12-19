@@ -48,10 +48,11 @@ export function crumbs(repo, ref, path, leafIsFile) {
   return html`<div class="crumbs">${out}</div>`;
 }
 
-function refPicker(repo, ref, path, info, kind) {
+// Branch <select>; urlFor(branch) is where picking it goes.
+export function refPicker(ref, info, urlFor) {
   const names = info?.branches?.length ? info.branches : [ref];
   const opts = (names.includes(ref) ? names : [ref, ...names]).map(
-    (b) => html`<option value="${kind === "blob" ? href.blob(repo, b, path) : href.tree(repo, b, path)}"${b === ref ? html` selected` : EMPTY}>${b === ref ? "* " : ""}${b}</option>`,
+    (b) => html`<option value="${urlFor(b)}"${b === ref ? html` selected` : EMPTY}>${b === ref ? "* " : ""}${b}</option>`,
   );
   return html`<select class="ref" data-nav aria-label="branch">${opts}</select>`;
 }
@@ -90,7 +91,7 @@ export function renderTree(ctx) {
     : EMPTY;
   return {
     title: `${t.path || repo} · ${t.ref}`,
-    body: html`<div class="bar">${refPicker(repo, t.ref, t.path, info, "tree")}<span class="sha small">${shortSha(t.commit)}</span><span class="grow"></span><a class="btn" href="${href.commits(
+    body: html`<div class="bar">${refPicker(t.ref, info, (x) => href.tree(repo, x, t.path))}<span class="sha small">${shortSha(t.commit)}</span><span class="grow"></span><a class="btn" href="${href.commits(
       repo,
       t.ref,
     )}">log</a></div>${crumbs(repo, t.ref, t.path, false)}${rows.length ? rows : empty("empty directory")}${readme}`,
@@ -122,7 +123,7 @@ export function renderBlob(ctx) {
   }
   return {
     title: `${b.path} · ${b.ref}`,
-    body: html`<div class="bar">${refPicker(repo, b.ref, b.path, info, "blob")}<span class="m small">${b.lines !== null && b.lines !== undefined ? `${count(b.lines)} lines · ` : ""}${size(
+    body: html`<div class="bar">${refPicker(b.ref, info, (x) => href.blob(repo, x, b.path))}<span class="m small">${b.lines !== null && b.lines !== undefined ? `${count(b.lines)} lines · ` : ""}${size(
       b.size,
     )}</span><span class="grow"></span>${isMarkdown(b.name) && !b.binary ? btn(rendered ? "source" : "rendered", "toggle-src") : EMPTY}</div>${crumbs(
       repo,

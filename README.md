@@ -9,8 +9,9 @@ Fast, minimal local Git forge web UI served by `anvil serve --ui-dir ./dist`.
 - Code browser (`/{repo}/tree/{ref}/{path}`, `/{repo}/blob/{ref}/{path}`, rendered `README.md`)
 - Commits & Compare (`/{repo}/commits/{ref}`, `/{repo}/commit/{sha}`, `/{repo}/compare/{base}...{head}`)
 - Branches (`/{repo}/branches`)
+- Code stats (`/{repo}/stats`: languages, prod vs test vs docs/config lines, Gatekeeper baselines, largest files, 14-day hotspots) and a language bar on every repo page
 
-Code, Commits, Compare and branch details need Anvil's read-only git-browse API (anvil PR #6). The UI detects it at load and hides those views when the server doesn't have it. Mirror status waits on Anvil too.
+Code, Commits, Compare and branch details need Anvil's read-only git-browse API (anvil PR #6). The UI detects it at load and hides those views when the server doesn't have it. Mirror status waits on Anvil too. Code stats need `GET /api/v1/repos/{repo}/stats/{ref}` (anvil issue #12); without it the Stats tab and language bar stay hidden.
 
 ## Run
 ```sh
