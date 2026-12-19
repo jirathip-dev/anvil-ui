@@ -1,22 +1,23 @@
 // Unsent text (comments, new issues, edits), kept in sessionStorage so a re-render or reload
-// never loses it. A memory copy covers storage that is full or disabled.
+// never loses it. The memory copy is always the latest text (storage may be full, disabled or
+// fail to remove), so it wins; storage only fills in after a reload.
 
 export function createDrafts(storage) {
   const mem = new Map();
   const k = (key) => `anvil.draft.${key}`;
   return {
     get(key) {
+      if (mem.has(key)) return mem.get(key);
       try {
         const v = storage?.getItem(k(key));
         if (v !== null && v !== undefined) return v;
       } catch {
-        // fall back to memory
+        // no storage: nothing saved before this page load
       }
-      return mem.get(key) ?? "";
+      return "";
     },
     set(key, text) {
-      if (text) mem.set(key, text);
-      else mem.delete(key);
+      mem.set(key, text || "");
       try {
         if (text) storage?.setItem(k(key), text);
         else storage?.removeItem(k(key));

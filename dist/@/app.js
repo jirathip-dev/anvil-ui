@@ -1,10 +1,10 @@
 // Entry: wires prefs, scheme, API, cache, live stream, router, keyboard and actions.
 
 import { html } from "./lib/html.js";
-import { match, href } from "./lib/route.js";
+import { match, href, hashId } from "./lib/route.js";
 import { step, initial as keysInitial } from "./lib/keys.js";
 import { mergeBody } from "./lib/merge.js";
-import { source, pick, css, next as nextScheme } from "./lib/scheme.js";
+import { TOKENS, source, pick, decls, next as nextScheme } from "./lib/scheme.js";
 import { createClient } from "./api/client.js";
 import { createAnvil } from "./api/anvil.js";
 import { createCaps, detect } from "./api/caps.js";
@@ -59,6 +59,8 @@ function makeCtx() {
     repos: reposEntry.data,
     reposEntry,
     data: (key, load, opts) => cache.read(key, (signal) => load(anvil, signal), opts),
+    // Cached data without fetching it or keeping it on screen.
+    peek: (key) => cache.peek(key),
   };
 }
 
@@ -101,7 +103,8 @@ function onRoute(scrollTop) {
   }
   route = r;
   render();
-  if (location.hash) document.getElementById(decodeURIComponent(location.hash.slice(1)))?.scrollIntoView({ block: "center" });
+  const anchor = location.hash ? hashId(location.hash) : null;
+  if (anchor) document.getElementById(anchor)?.scrollIntoView({ block: "center" });
   else if (scrollTop) window.scrollTo(0, 0);
 }
 
@@ -132,7 +135,9 @@ async function applyScheme() {
   const [file, variant] = source(choice, darkMq.matches);
   const s = pick(await loadScheme(file), variant);
   if (!s || seq !== schemeSeq) return;
-  document.getElementById("sch").textContent = css(s);
+  const style = document.documentElement.style;
+  for (const k of ["color-scheme", ...TOKENS]) style.removeProperty(k);
+  for (const [k, v] of decls(s)) style.setProperty(k, v);
   document.documentElement.dataset.scheme = choice;
   document.querySelector('meta[name="theme-color"]')?.setAttribute("content", s.tokens["--bg"]);
 }

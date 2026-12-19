@@ -200,7 +200,10 @@ function blocks(lines, ctx, depth) {
       out.push(ordered ? html`<ol${start !== 1 ? html` start="${start}"` : EMPTY}>${lis}</ol>` : html`<ul>${lis}</ul>`);
       continue;
     }
-    if (line.includes("|") && TABLE_SEP.test(lines[i + 1] ?? "") && (lines[i + 1] ?? "").includes("-")) {
+    // GFM: the delimiter row needs a pipe and one cell per header cell, so "a | b" then "---"
+    // stays a paragraph and a rule.
+    const sep = lines[i + 1] ?? "";
+    if (line.includes("|") && sep.includes("|") && TABLE_SEP.test(sep) && cells(sep).length === cells(line).length) {
       const head = cells(line);
       i += 2;
       const rows = [];

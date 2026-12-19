@@ -82,7 +82,7 @@ Views do not import `api` directly; they go through `store`. That way every read
 
 ```
 dist/
-  index.html          shell: <meta theme-color>, <style id="sch">, #app, <script type=module src="/@/app.js">
+  index.html          shell: <meta theme-color>, #app, <script type=module src="/@/app.js">
   @/                  all static assets live under /@/ (see "Asset prefix" below)
     app.js            entry: boot prefs + scheme, start router + live stream, global key handler
     app.css           tokens, layout, rows, tags, sheets, diff, markdown (one file)
@@ -110,7 +110,7 @@ dist/
       dom.js          mount(root, Safe), event delegation via data-act, focus/scroll keep
       shell.js        header, breadcrumb, live dot, tab bar (phone bottom / desktop top)
       repos.js  events.js
-      prs.js  pr.js  diffview.js  checksview.js  mergesheet.js
+      prs.js  pr.js (detail, checks tab, merge sheet)  diffview.js
       issues.js  issue.js  composer.js
       branches.js  help.js  settings.js
       (later, when Anvil has the endpoints: code.js  blob.js  commits.js  commit.js  compare.js)
@@ -120,7 +120,7 @@ The bootstrap placeholder app.js at the top of dist moved to `dist/@/app.js`.
 
 **Asset prefix `/@/`.** With history routing and an SPA fallback, `/lib/pulls` must mean "repo `lib`, PR list" and never a static folder. `@` can't appear in a repo name, so nothing under `/@/` can collide with a repo URL. In the shell it is an ordinary folder name with no quoting needed, unlike `~`. `index.html` uses absolute `/@/...` URLs so deep links work. Modules import each other relatively (`./lib/html.js`).
 
-**One CSS file.** Tokens and component rules share a single `app.css`. The scheme JSON is applied by rewriting `<style id="sch">` the drover-ui way (design §1).
+**One CSS file.** Tokens and component rules share a single `app.css`. The scheme JSON is applied as custom properties on `<html>`'s style via CSSOM (`style.setProperty`), not an inline `<style>`, so it still works under Anvil's CSP `default-src 'self'` (design §1).
 
 ---
 
@@ -145,8 +145,8 @@ History API with clean paths (the README's URL scheme). This needs Anvil to serv
 
 `lib/route.js` details, all unit-tested:
 
-- `match(pathname, search, branchesOf)` is pure and returns `{view, params}` or `{view:'notfound'}`.
-- **Refs with slashes** (`drover/issue-1`) in `tree/{ref}/{path}`: take the longest prefix that is a known branch of the repo (`RepoInfo.branches`). If none match, use the first segment, which covers a SHA.
+- `match(pathname, search)` is pure and returns `{view, params}` or `{view:'notfound'}`.
+- **Refs with slashes** (`drover/issue-1`) in `tree/{ref}/{path}` and `blob/{ref}/{path}`: `match()` doesn't split them. It passes everything after `tree/` or `blob/` through as `params.rest`, and Anvil's git-browse endpoints resolve the ref (`views/code.js` → `api.tree(repo, rest)`).
 - Each path segment is decoded with `decodeURIComponent`, and builders encode with `encodeURIComponent`. `{n}` must be digits, or the result is not found.
 - `href.*()` builders are the only way views build links. No hand-concatenated URLs.
 - Navigation: one delegated `click` handler on `a[href^="/"]` (skipped when a modifier key is held, for `target=_blank`, or for `/api/` and `/git/` links), then `pushState` and render. `popstate` triggers a render. Each navigation gets a route token, so a late response for an old route is dropped.
@@ -217,7 +217,7 @@ mergeBody({base, typed, actor})
   // protected, typed === base -> {allow_main: true, actor}
 ```
 
-`api.merge()` accepts only an object produced by `mergeBody`; it's a frozen object tagged with a module-private symbol, so a view can't hand-build `{allow_main:true}`. `views/mergesheet.js` is the only caller. No pref, URL parameter or key sends it. The `m` key opens the sheet and nothing else. All of this is unit-tested (§7).
+`api.merge()` accepts only an object produced by `mergeBody`; it's a frozen object tagged with a module-private symbol, so a view can't hand-build `{allow_main:true}`. The only caller is the `merge-confirm` action in `app.js`, which builds the body from the sheet that `mergeSheet()` in `views/pr.js` renders. No pref, URL parameter or key sends it. The `m` key opens the sheet and nothing else. All of this is unit-tested (§7).
 
 ---
 
@@ -284,7 +284,7 @@ Each step lands with its tests and keeps `./.gatekeeper/run check` green. Everyt
 | 1 | **Skeleton.** `.drover/arch.toml`; move the placeholder app.js to `dist/@/app.js`; folders from §2; index.html absolute `/@/` URLs. Add `.drover/**` to the `ui-checks` gate paths. | `check-ui.mjs`: `node --check` every `dist/**/*.js`; index.html references resolve; import graph obeys arch.toml (minimal parser for this file's `[[layer]] name/paths/may_use` shape only); relative-`.js`-only imports; no `package.json` `dependencies`; `lib/**` has no DOM or network globals |
 | 2 | **`lib/html.js`.** `esc` (`& < > " '`), `html\`\`` auto-escapes every interpolation unless it's a `Safe`; `Safe` only comes from `html` and `md`; attribute values are always quoted by the template. `views/dom.js` `mount()` throws on non-`Safe`. | XSS corpus (`<script>`, `<img src=x onerror>`, `"><svg onload>`, `javascript:`, `&#106;avascript:`, backticks, ` `) through `esc` and `html` comes out inert. `check-ui.mjs` lint: `innerHTML`/`outerHTML`/`insertAdjacentHTML`/`document.write`/`eval`/`new Function`/string `setTimeout` are banned outside `views/dom.js`; no inline `on…=` attributes in templates |
 | 3 | **`lib/md.js`.** Paragraphs, headings, lists, task lists (read-only), code spans and fences, blockquotes, links, `#123` and short-SHA autolinks. Escape first, then structure. Raw HTML stays text. Links allow only `http:`, `https:`, `mailto:` and same-origin relative; anything else is plain text. | golden in→out table; XSS corpus inside every construct (link text, URL, fence info string, heading); `[x](javascript:…)`, protocol-relative links (`//host`), `<a href>` stays escaped; nested emphasis edge cases |
-| 4 | **`lib/route.js` + `lib/keys.js`.** | every route in §3 matches and round-trips with `href.*`; slash refs pick the longest known branch; non-numeric `{n}` → notfound; encoded segments; key reducer: `g` then `p` → go prs, a timeout resets, keys ignored while typing except `Esc`, modifiers ignored except Ctrl/⌘+Enter, `m` → `open-merge-sheet`, never `merge` |
+| 4 | **`lib/route.js` + `lib/keys.js`.** | every route in §3 matches and round-trips with `href.*`; slash refs pass through as `rest`; non-numeric `{n}` → notfound; encoded segments; key reducer: `g` then `p` → go prs, a timeout resets, keys ignored while typing except `Esc`, modifiers ignored except Ctrl/⌘+Enter, `m` → `open-merge-sheet`, never `merge` |
 | 5 | **`api/client.js`, `api/anvil.js`, `api/caps.js`.** | stubbed fetch: each function's method, URL, encoding and body matches §4.1; `{error}` → `ApiError` with status and verbatim message; network failure → status 0; `merge()` rejects any body not made by `mergeBody` |
 | 6 | **`lib/merge.js`.** | `{}`-style (no `allow_main` key) for `staging`, `drover/x`, `Main`, `main2`; `null` for `main`/`master` without the typed name or with the wrong case or trailing space; `{allow_main:true}` only for an exact match |
 | 7 | **`store/cache.js`, `store/live.js`, `store/prefs.js`, `store/drafts.js`.** Clock, storage and EventSource are injected. | SWR: cached value served then refreshed; inflight dedupe; LRU eviction at the configured cap; tick → only current keys refetched, debounced; a `diff@sha` key survives ticks; a write invalidates the right keys; abort on navigation; live state machine live→retry→down→backoff; corrupt prefs → defaults; drafts survive a re-render |

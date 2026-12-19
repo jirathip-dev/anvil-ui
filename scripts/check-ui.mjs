@@ -85,6 +85,8 @@ export function checkSource(file, src) {
   // (Only in modules that build markup; elsewhere "=${" is a URL query string.)
   if (/\bhtml`/.test(src) && /=\$\{/.test(src)) out.push("unquoted attribute interpolation (=${...})");
   if (/<[a-z][^>]*\son[a-z]+\s*=/i.test(src)) out.push("inline on* event handler attribute");
+  // CSP default-src 'self' blocks inline styles from markup; set styles through CSSOM instead.
+  if (/<style[\s>]|<[a-z][^>]*\sstyle\s*=/i.test(src)) out.push("inline <style> or style= attribute (CSP default-src 'self')");
   if (/allow_main/.test(code) && !file.endsWith("lib/merge.js")) out.push("allow_main may only be built in lib/merge.js");
   if (/allow_main/.test(src) && file.endsWith("lib/merge.js") && (code.match(/allow_main: true/g) || []).length !== 1) out.push("merge.js must set allow_main in exactly one place");
   return out;
@@ -98,6 +100,7 @@ async function main() {
   if (!html.includes("<title>anvil")) fail("dist/index.html", "must include <title>anvil");
   if (/<script(?![^>]*\bsrc=)[^>]*>/i.test(html)) fail("dist/index.html", "inline <script> (CSP default-src 'self')");
   if (/\son[a-z]+\s*=/i.test(html)) fail("dist/index.html", "inline event handler");
+  if (/<style[\s>]/i.test(html) || /\sstyle\s*=/i.test(html)) fail("dist/index.html", "inline <style> or style= (CSP default-src 'self')");
   for (const [, ref] of html.matchAll(/(?:src|href)="([^"]+)"/g)) {
     if (/^(https?:)?\/\//.test(ref)) fail("dist/index.html", `external reference ${ref}`);
     else if (!fs.existsSync(path.join(dist, ref))) fail("dist/index.html", `missing ${ref}`);

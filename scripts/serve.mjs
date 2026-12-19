@@ -51,8 +51,18 @@ async function readInside(root, file) {
   }
 }
 
+// Only origin-form request targets ("/path?query"). "//host/x" or "/\\host/x" would make
+// new URL(target, base) switch hosts, so the proxy could be aimed anywhere.
+export const isOriginForm = (u) => typeof u === "string" && /^\/(?![\/\\])/.test(u);
+
+// Upstream origin + the request's own path and query; the request never picks the host.
+export const proxyTarget = (upstream, reqUrl) => {
+  const u = new URL(reqUrl, "http://x");
+  return new URL(u.pathname + u.search, new URL(upstream).origin);
+};
+
 function proxy(req, res, upstream) {
-  const target = new URL(req.url, upstream);
+  const target = proxyTarget(upstream, req.url);
   const headers = { ...req.headers, host: target.host };
   const up = http.request(target, { method: req.method, headers }, (ur) => {
     res.writeHead(ur.statusCode || 502, ur.headers);
@@ -69,6 +79,10 @@ function proxy(req, res, upstream) {
 
 export function createServer({ dist, upstream }) {
   return http.createServer(async (req, res) => {
+    if (!isOriginForm(req.url)) {
+      res.writeHead(400, { "content-type": "text/plain; charset=utf-8" }).end("bad request target");
+      return undefined;
+    }
     const urlPath = new URL(req.url, "http://x").pathname;
     if (isBackend(urlPath)) return proxy(req, res, upstream);
     if (req.method !== "GET" && req.method !== "HEAD") {

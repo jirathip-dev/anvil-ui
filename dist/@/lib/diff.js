@@ -1,24 +1,29 @@
 // Unified diff (git diff output) -> files, hunks and numbered lines. Text is never interpreted,
 // only split; views escape it when rendering.
 
+// "diff --git" rest -> [oldPath, newPath, prefixed]. prefixed is true for a/ b/ (git's default),
+// false for --no-prefix (both halves equal, no a/ b/), null when it can't tell.
 function gitPaths(rest) {
-  // "a/x b/x" when both sides match (the common case, works with spaces); else split at " b/".
   const unq = (s) => (s.startsWith('"') && s.endsWith('"') ? s.slice(1, -1).replace(/\\(.)/g, "$1") : s);
+  // Both sides match (the common case, works with spaces): split in the middle.
   const half = (rest.length - 1) / 2;
   if (Number.isInteger(half) && rest[half] === " ") {
-    const a = rest.slice(0, half);
-    const b = rest.slice(half + 1);
-    if (a.startsWith("a/") && b.startsWith("b/") && a.slice(2) === b.slice(2)) return [a.slice(2), b.slice(2)];
+    const a = unq(rest.slice(0, half));
+    const b = unq(rest.slice(half + 1));
+    if (a.startsWith("a/") && b.startsWith("b/") && a.slice(2) === b.slice(2)) return [a.slice(2), b.slice(2), true];
+    if (a === b) return [a, b, false];
   }
   const m = /^("?a\/.*?"?) ("?b\/.*"?)$/.exec(rest);
-  if (m) return [unq(m[1]).slice(2), unq(m[2]).slice(2)];
-  return [rest, rest];
+  if (m) return [unq(m[1]).slice(2), unq(m[2]).slice(2), true];
+  return [rest, rest, null];
 }
 
-const stripSide = (p) => {
-  const s = p.startsWith('"') && p.endsWith('"') ? p.slice(1, -1).replace(/\\(.)/g, "$1") : p;
+// "--- a/x" / "+++ b/x" path. Only that side's own prefix is stripped, and not at all when the
+// header says the diff has no prefixes, so a real top-level "a/" or "b/" directory survives.
+const stripSide = (p, side, prefixed) => {
+  const s = (p.startsWith('"') && p.endsWith('"') ? p.slice(1, -1).replace(/\\(.)/g, "$1") : p).replace(/\t.*$/, "");
   if (s === "/dev/null") return null;
-  return s.replace(/^[ab]\//, "").replace(/\t.*$/, "");
+  return prefixed !== false && s.startsWith(`${side}/`) ? s.slice(2) : s;
 };
 
 function newFile(oldPath, newPath) {
@@ -31,6 +36,7 @@ export function parseDiff(text) {
   const files = [];
   let f = null;
   let h = null;
+  let prefixed = null; // of the current file's "diff --git" header, null without one
   let o = 0;
   let n = 0;
   let leftOld = 0;
@@ -71,8 +77,9 @@ export function parseDiff(text) {
       continue;
     }
     if (line.startsWith("diff --git ")) {
-      const [a, b] = gitPaths(line.slice(11));
+      const [a, b, pre] = gitPaths(line.slice(11));
       f = newFile(a, b);
+      prefixed = pre;
       files.push(f);
       h = null;
       continue;
@@ -81,6 +88,7 @@ export function parseDiff(text) {
       if (line.startsWith("--- ")) {
         f = newFile(null, null);
         files.push(f);
+        prefixed = null;
       } else continue;
     }
     const hm = HUNK.exec(line);
@@ -98,11 +106,12 @@ export function parseDiff(text) {
         f = newFile(null, null);
         files.push(f);
         h = null;
+        prefixed = null;
       }
-      f.oldPath = stripSide(line.slice(4));
+      f.oldPath = stripSide(line.slice(4), "a", prefixed);
       if (f.oldPath === null) f.status = "added";
     } else if (line.startsWith("+++ ")) {
-      f.newPath = stripSide(line.slice(4));
+      f.newPath = stripSide(line.slice(4), "b", prefixed);
       if (f.newPath === null) f.status = "deleted";
     } else if (line.startsWith("new file mode ")) {
       f.status = "added";

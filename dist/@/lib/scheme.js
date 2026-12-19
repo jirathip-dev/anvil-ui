@@ -20,11 +20,12 @@ export function pick(json, variant) {
   return { colorScheme: s["color-scheme"] === "light" ? "light" : "dark", tokens: s.tokens };
 }
 
-// Only known token names and plain colour values make it into the CSS.
+// [property, value] pairs for <html>'s style (set via CSSOM, which a CSP without
+// 'unsafe-inline' allows, unlike an inline style element). Only known token names and plain
+// colour values get through.
 const COLOR = /^#[0-9a-fA-F]{3,8}$/;
-export function css({ colorScheme, tokens }) {
-  const decl = TOKENS.filter((k) => COLOR.test(tokens[k] ?? "")).map((k) => `${k}:${tokens[k]}`);
-  return `:root{color-scheme:${colorScheme};${decl.join(";")}}`;
+export function decls({ colorScheme, tokens }) {
+  return [["color-scheme", colorScheme], ...TOKENS.filter((k) => COLOR.test(tokens[k] ?? "")).map((k) => [k, tokens[k]])];
 }
 
 export const next = (choice) => CHOICES[(CHOICES.indexOf(choice) + 1) % CHOICES.length];

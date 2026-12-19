@@ -12,6 +12,7 @@ export function createAnvil(request, { actor = () => "ui" } = {}) {
   return {
     health: (o) => get("/health", o),
     repos: (o) => get("/repos", o),
+    // open=false means "not open-only", i.e. all states (anvil db.rs list_issues/list_prs).
     issues: (repo, open, o) => get(`${r(repo)}/issues?open=${open ? "true" : "false"}`, o),
     issue: (repo, n, o) => get(`${r(repo)}/issues/${n}`, o),
     createIssue: (repo, { title, body = "", labels = [] }) =>

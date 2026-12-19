@@ -62,6 +62,15 @@ export function match(pathname, search = "") {
 }
 
 // Encode each "/"-separated part, keeping the separators (refs and paths may contain "/").
+// "#frag" -> element id, or null when the fragment isn't valid percent-encoding.
+export function hashId(hash) {
+  try {
+    return decodeURIComponent(String(hash).replace(/^#/, "")) || null;
+  } catch {
+    return null;
+  }
+}
+
 export const encPath = (s) =>
   String(s ?? "")
     .split("/")

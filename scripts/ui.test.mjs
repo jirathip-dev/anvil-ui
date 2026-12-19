@@ -8,13 +8,13 @@ import path from "node:path";
 
 import { esc, html, join, isSafe } from "../dist/@/lib/html.js";
 import { md, safeUrl } from "../dist/@/lib/md.js";
-import { match, href, encPath, SECTION } from "../dist/@/lib/route.js";
+import { match, href, encPath, SECTION, hashId } from "../dist/@/lib/route.js";
 import { step, initial, HELP, GO } from "../dist/@/lib/keys.js";
 import { isProtected, mergeBody, isMergeBody } from "../dist/@/lib/merge.js";
 import { parseDiff, splitRows, emphasis, totals } from "../dist/@/lib/diff.js";
 import { classify, summary, sorted } from "../dist/@/lib/checks.js";
 import { ago, shortSha, size } from "../dist/@/lib/fmt.js";
-import { TOKENS, CHOICES, source, pick, css, next } from "../dist/@/lib/scheme.js";
+import { TOKENS, CHOICES, source, pick, decls, next } from "../dist/@/lib/scheme.js";
 import { createClient, ApiError } from "../dist/@/api/client.js";
 import { createAnvil } from "../dist/@/api/anvil.js";
 import { createCaps, detect, BASE } from "../dist/@/api/caps.js";
@@ -27,7 +27,7 @@ import { shell } from "../dist/@/views/shell.js";
 import { mergeSheet } from "../dist/@/views/pr.js";
 import { resolver } from "../dist/@/views/code.js";
 import { parseLabels } from "../dist/@/views/issue.js";
-import { createServer, assetPath, isBackend } from "./serve.mjs";
+import { createServer, assetPath, isBackend, isOriginForm, proxyTarget } from "./serve.mjs";
 import { checkSource, imports, parseArch, layerOf } from "./check-ui.mjs";
 
 // ---------- helpers ----------
@@ -98,6 +98,12 @@ test("safeUrl allows http(s), mailto and relative only", () => {
     assert.equal(safeUrl(bad), null, bad);
 });
 
+test("md: a pipe line before a plain rule is a paragraph and a rule, not a table", () => {
+  assert.equal(md("a | b\n---").html, "<p>a | b</p><hr>");
+  assert.doesNotMatch(md("a | b\n| --- |").html, /<table/, "delimiter cells must match the header");
+  assert.match(md("| a |\n|---|\n| 1 |").html, /<th>a<\/th>/, "a one-column table still works");
+});
+
 test("md renders the supported subset", () => {
   const out = md(
     "# Title\n\nSome **bold** _em_ ~~del~~ `code` and [link](https://x.io).\n\n- a\n- [x] done\n- [ ] todo\n\n1. one\n2. two\n\n> quote\n\n```js\nlet a = 1 < 2;\n```\n\n| a | b |\n|---|---|\n| 1 | `|` |\n\n---\nFixes #12 at abc1234f",
@@ -161,6 +167,13 @@ test("md rel() rewrites relative links and its output is re-checked", () => {
 });
 
 // ---------- lib/route ----------
+
+test("hashId decodes fragments and ignores malformed ones", () => {
+  assert.equal(hashId("#c-12"), "c-12");
+  assert.equal(hashId("#a%20b"), "a b");
+  assert.equal(hashId("#%E0%A4%A"), null);
+  assert.equal(hashId("#"), null);
+});
 
 test("route table matches every view", () => {
   const cases = [
@@ -401,6 +414,15 @@ const DIFF = [
   "",
 ].join("\n");
 
+test("parseDiff keeps a real a/ or b/ directory in --no-prefix diffs", () => {
+  const noPrefix = parseDiff("diff --git a/x.txt a/x.txt\nindex 1..2 100644\n--- a/x.txt\n+++ a/x.txt\n@@ -1 +1 @@\n-1\n+2\n");
+  assert.deepEqual([noPrefix[0].oldPath, noPrefix[0].newPath, noPrefix[0].path], ["a/x.txt", "a/x.txt", "a/x.txt"]);
+  const prefixed = parseDiff("diff --git a/b/x b/b/x\n--- a/b/x\n+++ b/b/x\n@@ -1 +1 @@\n-1\n+2\n");
+  assert.equal(prefixed[0].path, "b/x", "only the side's own prefix is stripped");
+  const plain = parseDiff("--- a/x\n+++ b/x\n@@ -1 +1 @@\n-1\n+2\n");
+  assert.equal(plain[0].path, "x", "plain unified diffs still drop a/ b/");
+});
+
 test("parseDiff handles content, rename, binary, delete, mode, CRLF and '---' content lines", () => {
   const files = parseDiff(DIFF);
   assert.deepEqual(
@@ -488,14 +510,37 @@ test("scheme: every shipped file has every token; auto follows the OS", () => {
   assert.equal(next("paper"), "auto");
 });
 
-test("scheme css drops anything that isn't a known token with a colour value", () => {
-  const out = css({ colorScheme: "dark", tokens: { "--bg": "#000", "--fg": "red;}body{display:none", "--evil": "#fff" } });
-  assert.equal(out, ":root{color-scheme:dark;--bg:#000}");
+test("scheme decls drop anything that isn't a known token with a colour value", () => {
+  const out = decls({ colorScheme: "dark", tokens: { "--bg": "#000", "--fg": "red;}body{display:none", "--evil": "#fff" } });
+  assert.deepEqual(out, [["color-scheme", "dark"], ["--bg", "#000"]]);
 });
 
 // ---------- store ----------
 
 const flush = () => new Promise((r) => setImmediate(r));
+
+// Manual timers for the cache's retry backoff: run() fires everything due so far.
+function fakeTimers() {
+  let id = 0;
+  const due = new Map();
+  return {
+    delays: [],
+    setTimeout(fn, ms) {
+      this.delays.push(ms);
+      due.set(++id, fn);
+      return id;
+    },
+    clearTimeout(t) {
+      due.delete(t);
+    },
+    run() {
+      const fns = [...due.values()];
+      due.clear();
+      for (const fn of fns) fn();
+    },
+    pending: () => due.size,
+  };
+}
 
 test("cache: serves stale data, dedupes in-flight, refetches only on-screen keys on tick", async () => {
   let n = 0;
@@ -532,7 +577,7 @@ test("cache: serves stale data, dedupes in-flight, refetches only on-screen keys
 });
 
 test("cache: aborts requests no render wants, keeps errors without losing data", async () => {
-  const c = createCache();
+  const c = createCache({ timers: fakeTimers() });
   let aborted = false;
   c.begin();
   c.read("slow", (signal) => new Promise((_, rej) => signal.addEventListener("abort", () => ((aborted = true), rej(Object.assign(new Error("x"), { name: "AbortError" }))))));
@@ -553,6 +598,57 @@ test("cache: aborts requests no render wants, keeps errors without losing data",
   c.end();
   assert.equal(e.data, "v");
   assert.equal(e.error.message, "boom");
+});
+
+test("cache: a failed fetch retries with backoff on screen, and on the next read off screen", async () => {
+  const timers = fakeTimers();
+  const c = createCache({ timers, retryMs: 100, retryMaxMs: 300 });
+  let calls = 0;
+  let ok = false;
+  const load = () => (++calls, ok ? Promise.resolve("v") : Promise.reject(new Error("down")));
+  c.begin();
+  c.read("k", load);
+  c.end();
+  await flush();
+  c.begin();
+  assert.equal(c.read("k", load).error.message, "down");
+  c.end();
+  assert.equal(calls, 1, "a re-render alone doesn't hammer the server");
+  timers.run();
+  await flush();
+  timers.run();
+  await flush();
+  assert.equal(calls, 3);
+  assert.deepEqual(timers.delays, [100, 200, 300], "backoff doubles up to the cap");
+  ok = true;
+  timers.run();
+  await flush();
+  c.begin();
+  const r = c.read("k", load);
+  c.end();
+  assert.equal(r.data, "v");
+  assert.equal(r.error, null, "the error clears once a retry succeeds");
+  assert.equal(timers.pending(), 0, "no retry after success");
+
+  // Off screen: the timer only marks it stale; the next read refetches.
+  ok = false;
+  calls = 0;
+  c.begin();
+  c.read("x", load);
+  c.end();
+  await flush();
+  c.begin();
+  c.end();
+  timers.run();
+  await flush();
+  assert.equal(calls, 1, "no fetch for a key nobody shows");
+  ok = true;
+  c.begin();
+  assert.equal(c.read("x", load).loading, true);
+  c.end();
+  await flush();
+  assert.equal(calls, 2);
+  assert.equal(c.peek("x"), "v");
 });
 
 test("cache: LRU evicts beyond the cap but never on-screen keys", async () => {
@@ -650,6 +746,16 @@ test("drafts persist, and fall back to memory when storage fails", () => {
   const dead = createDrafts({ getItem: () => { throw new Error(); }, setItem: () => { throw new Error(); }, removeItem: () => {} });
   dead.set("k", "v");
   assert.equal(dead.get("k"), "v");
+  // Storage that reads fine but stops accepting writes (quota): the newer text must win.
+  const full = memStorage();
+  const fd = createDrafts(full);
+  fd.set("k", "old");
+  full.setItem = () => { throw new Error("QuotaExceededError"); };
+  full.removeItem = () => { throw new Error("nope"); };
+  fd.set("k", "newer");
+  assert.equal(fd.get("k"), "newer");
+  fd.clear("k");
+  assert.equal(fd.get("k"), "", "a cleared draft doesn't come back from stale storage");
 });
 
 // ---------- views ----------
@@ -670,7 +776,12 @@ function ctxFor(route, data = {}, opts = {}) {
     live: "live",
     repos,
     reposEntry: { has: Boolean(repos), data: repos },
-    data: (k) => (k in data ? { has: true, data: data[k], error: null, loading: false } : { has: false, data: undefined, error: null, loading: true }),
+    read: [],
+    data(k) {
+      this.read.push(k);
+      return k in data ? { has: true, data: data[k], error: null, loading: false } : { has: false, data: undefined, error: null, loading: true };
+    },
+    peek: (k) => data[k],
   };
 }
 
@@ -796,6 +907,22 @@ test("PR files tab collapses large files and uses split only on wide screens", (
   assert.match(VIEWS.pr(ctxFor(route, data, { wide: false, prefs: { diff: "split" } })).body.html, /table class="diff u"/);
 });
 
+test("PR diff is fetched only on the files tab; other tabs use a cached count", () => {
+  const key = `diff:r:2@${SHA}`;
+  const one = { diff: "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-1\n+2\n" };
+  const { [key]: _, ...noDiff } = DATA;
+  for (const tab of ["", "/checks"]) {
+    const ctx = ctxFor(match(`/r/pulls/2${tab}`), noDiff);
+    const out = VIEWS.pr(ctx).body.html;
+    assert.ok(!ctx.read.includes(key), `no diff fetch on ${tab || "conversation"}`);
+    assert.match(out, />files</);
+    assert.match(VIEWS.pr(ctxFor(match(`/r/pulls/2${tab}`), { ...DATA, [key]: one })).body.html, />files 1</, "count from cache");
+  }
+  const files = ctxFor(match("/r/pulls/2/files"), noDiff);
+  VIEWS.pr(files);
+  assert.ok(files.read.includes(key));
+});
+
 test("composer keeps the draft text and previews it as markdown", () => {
   const route = match("/r/issues/1");
   const drafts = { "anvil.draft.c:r#1": "**hi** <b>" };
@@ -818,6 +945,9 @@ test("check-ui flags sinks, impurity, unquoted attributes and stray allow_main",
   assert.ok(checkSource("dist/@/views/x.js", "document.body").some((p) => p.includes("DOM")));
   assert.ok(checkSource("dist/@/views/x.js", "html`<a href=${u}>`").some((p) => p.includes("unquoted")));
   assert.ok(checkSource("dist/@/views/x.js", "const x = '<b onclick=\"y\">'").some((p) => p.includes("on*")));
+  assert.ok(checkSource("dist/@/views/x.js", 'html`<b style="color:red">`').some((p) => p.includes("CSP")));
+  assert.ok(checkSource("dist/@/app.js", "x = '<style>a{}</style>'").some((p) => p.includes("CSP")));
+  assert.deepEqual(checkSource("dist/@/app.js", 'document.documentElement.style.setProperty("--bg", v)'), []);
   assert.ok(checkSource("dist/@/views/x.js", "send({ allow_main: true })").some((p) => p.includes("allow_main")));
   assert.ok(checkSource("dist/@/app.js", "setTimeout('alert(1)', 1)").some((p) => p.includes("sink")));
   assert.deepEqual(checkSource("dist/@/lib/x.js", "// document and fetch in a comment\nconst s = 'window';"), []);
@@ -893,6 +1023,43 @@ test("serve: SPA fallback, MIME types, 404 for missing assets, API and SSE proxi
     upstream.closeAllConnections();
     upstream.close();
     fs.rmSync(dist, { recursive: true });
+  }
+});
+
+test("serve: the proxy can't be pointed at another host", async () => {
+  assert.ok(isOriginForm("/api/v1/repos?x=1"));
+  for (const bad of ["//evil/api/x", "/\\evil/api/x", "http://evil/api/x", "evil/api", "*", ""]) assert.ok(!isOriginForm(bad), bad);
+  assert.equal(proxyTarget("http://127.0.0.1:7781/ignored", "/api/v1/x?y=1").href, "http://127.0.0.1:7781/api/v1/x?y=1");
+  assert.equal(proxyTarget("http://127.0.0.1:7781", "/api/a/..//evil/x").host, "127.0.0.1:7781");
+
+  let evilHits = 0;
+  const evil = http.createServer((req, res) => (evilHits++, res.end("evil")));
+  const evilUrl = await listen(evil);
+  const upstream = http.createServer((req, res) => res.end(JSON.stringify({ url: req.url })));
+  const up = await listen(upstream);
+  const srv = createServer({ dist: os.tmpdir(), upstream: up });
+  const base = new URL(await listen(srv));
+  const raw = (reqPath) =>
+    new Promise((resolve, reject) => {
+      const r = http.request({ host: base.hostname, port: base.port, path: reqPath }, (res) => {
+        let body = "";
+        res.on("data", (c) => (body += c));
+        res.on("end", () => resolve({ status: res.statusCode, body }));
+      });
+      r.on("error", reject);
+      r.end();
+    });
+  try {
+    const evilHost = new URL(evilUrl).host;
+    for (const p of [`//${evilHost}/api/v1/x`, `/\\${evilHost}/api/v1/x`, `http://${evilHost}/api/v1/x`]) {
+      assert.equal((await raw(p)).status, 400, p);
+    }
+    assert.equal(evilHits, 0, "the other host was never contacted");
+    assert.deepEqual(JSON.parse((await raw("/api/v1/x?y=1")).body), { url: "/api/v1/x?y=1" });
+  } finally {
+    srv.close();
+    upstream.close();
+    evil.close();
   }
 });
 

@@ -1,8 +1,10 @@
 // Keyed stale-while-revalidate cache. Each render calls begin(), read()s the keys it needs, then
 // end(); requests no render wants any more are aborted, and tick() refreshes only the keys the
 // current screen read. Immutable entries (keyed by commit sha) are never refetched.
+// A failed fetch retries with backoff (retryMs doubling up to retryMaxMs) while its key is on
+// screen; off screen it is just marked stale, so the next read() refetches it.
 
-export function createCache({ cap = 200, onChange = () => {} } = {}) {
+export function createCache({ cap = 200, onChange = () => {}, retryMs = 2000, retryMaxMs = 60000, timers = globalThis } = {}) {
   const entries = new Map();
   let touched = new Set();
   let current = new Set();
@@ -21,7 +23,21 @@ export function createCache({ cap = 200, onChange = () => {} } = {}) {
     }
   }
 
+  function scheduleRetry(key, ent) {
+    const delay = Math.min(retryMaxMs, retryMs * 2 ** Math.min(ent.fails - 1, 30));
+    ent.retry = timers.setTimeout(() => {
+      ent.retry = null;
+      if (entries.get(key) !== ent || ent.inflight || !ent.error) return;
+      ent.stale = true;
+      if (current.has(key)) fetchEntry(key, ent);
+    }, delay);
+  }
+
   function fetchEntry(key, ent) {
+    if (ent.retry) {
+      timers.clearTimeout(ent.retry);
+      ent.retry = null;
+    }
     const ctrl = new AbortController();
     ent.ctrl = ctrl;
     let started;
@@ -38,12 +54,15 @@ export function createCache({ cap = 200, onChange = () => {} } = {}) {
           ent.has = true;
           ent.error = null;
           ent.stale = false;
+          ent.fails = 0;
         },
         (err) => {
           if (ent.inflight !== p) return;
           if (err && err.name === "AbortError") return;
           ent.error = err;
           ent.stale = false;
+          ent.fails++;
+          scheduleRetry(key, ent);
         },
       )
       .finally(() => {
@@ -60,7 +79,7 @@ export function createCache({ cap = 200, onChange = () => {} } = {}) {
     touched.add(key);
     let ent = entries.get(key);
     if (!ent) {
-      ent = { data: undefined, has: false, error: null, stale: true, inflight: null, ctrl: null, loader, immutable };
+      ent = { data: undefined, has: false, error: null, stale: true, inflight: null, ctrl: null, loader, immutable, fails: 0, retry: null };
       entries.set(key, ent);
       evict();
     } else {

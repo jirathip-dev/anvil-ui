@@ -131,10 +131,14 @@ export function render(ctx) {
   const p = pr.data;
   const sha = p.head_sha;
   const checks = ctx.data(`checks:${repo}:${sha}`, (api, signal) => api.checks(repo, sha, { signal }));
-  const diff = ctx.data(`diff:${repo}:${n}@${sha}`, (api, signal) => api.prDiff(repo, n, { signal }), { immutable: true });
+  // The diff can be large: fetch it only for the files tab. Elsewhere the tab shows a count
+  // only if the diff is already cached (sha-keyed, so it can't be stale).
+  const diffKey = `diff:${repo}:${n}@${sha}`;
+  const diff = tab === "files" ? ctx.data(diffKey, (api, signal) => api.prDiff(repo, n, { signal }), { immutable: true }) : null;
+  const diffData = diff ? (diff.has ? diff.data : undefined) : ctx.peek(diffKey);
   const runs = checks.data || [];
   const s = summary(runs);
-  const files = diff.has ? filesOf(diff.data) : null;
+  const files = diffData !== undefined ? filesOf(diffData) : null;
   const mdctx = { repo, commits: ctx.caps.has("browse") };
   const tabBtn = (name, label) =>
     html`<a class="btn${tab === name ? " on" : ""}" href="${href.pr(repo, n, name)}"${tab === name ? html` aria-current="page"` : EMPTY}>${label}</a>`;

@@ -1,4 +1,4 @@
-/* anvil-ui. Token names match drover-ui; colours come from the scheme JSON (applied to #sch).
+/* anvil-ui. Token names match drover-ui; colours come from the scheme JSON (set on <html>'s style).
    The two blocks below are the clean scheme, so the first paint is right before JSON loads.
    scripts/check-ui.mjs checks they match dist/@/schemes/clean.json. */
 :root{color-scheme:dark;--bg:#161616;--card:#1f1f1f;--edge:#3a3a3a;--line:#2a2a2a;--scrim:#00000099;--fg:#ececec;--mute:#a3a3a3;--l:#ececec;--link:#8ab4f8;--g:#769672;--a:#c5a370;--r:#bb776e;--p:#a295bb;--c:#6da1a5}
