@@ -47,7 +47,7 @@ export function composer({ key, text, mode, mdctx, placeholder, buttons, busy, e
     "data-val": "preview",
     class: preview ? "on" : "",
   })}</div>
-${preview ? html`<div class="md preview">${text.trim() ? md(text, mdctx) : empty("nothing to preview")}</div>` : html`<textarea data-draft="${key}" data-key="ta:${key}" data-composer placeholder="${placeholder}" aria-label="${placeholder}">${text}</textarea>`}
+${preview ? html`<div class="md preview">${text.trim() ? md(text, mdctx) : empty("nothing to preview")}</div>` : html`<textarea data-draft="${key}" data-key="ta:${key}" data-composer placeholder="${placeholder}" aria-label="${placeholder}">\n${text}</textarea>`}
 ${err ? errLine(err) : EMPTY}<div class="acts">${busy ? html`<span class="m">…</span>` : EMPTY}${buttons}</div>
 </div>`;
 }

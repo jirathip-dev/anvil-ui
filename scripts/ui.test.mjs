@@ -26,6 +26,7 @@ import { VIEWS } from "../dist/@/views/index.js";
 import { shell } from "../dist/@/views/shell.js";
 import { mergeSheet } from "../dist/@/views/pr.js";
 import { resolver } from "../dist/@/views/code.js";
+import { mount } from "../dist/@/views/dom.js";
 import { parseLabels } from "../dist/@/views/issue.js";
 import { createServer, assetPath, isBackend, isOriginForm, proxyTarget } from "./serve.mjs";
 import { checkSource, imports, parseArch, layerOf } from "./check-ui.mjs";
@@ -163,6 +164,10 @@ test("md rel() rewrites relative links and its output is re-checked", () => {
   const rel = resolver("r", "main", "docs");
   assert.ok(md("[d](design.md#x)", { rel }).html.includes('href="/r/blob/main/docs/design.md#x"'));
   assert.ok(md("[up](../README.md)", { rel }).html.includes('href="/r/blob/main/README.md"'));
+  const dirRel = resolver("r", "main", "", new Set(["docs"]));
+  assert.ok(md("[d](docs)", { rel: dirRel }).html.includes('href="/r/tree/main/docs"'), "known directory");
+  assert.ok(md("[d](src/)", { rel: dirRel }).html.includes('href="/r/tree/main/src"'), "trailing slash");
+  assert.ok(md("[d](docs/x.md)", { rel: dirRel }).html.includes('href="/r/blob/main/docs/x.md"'));
   assert.ok(!md("[x](y)", { rel: () => "javascript:alert(1)" }).html.includes("href"));
 });
 
@@ -367,6 +372,8 @@ test("client errors carry the status and the server's message verbatim", async (
   await assert.rejects(req("GET", "/b"), (e) => e.status === 404);
   await assert.rejects(req("GET", "/c"), (e) => e.message.includes("not json"));
   await assert.rejects(req("GET", "/d"), (e) => e.status === 0);
+  const dropped = createClient(async () => ({ ok: true, status: 200, text: () => Promise.reject(new TypeError("terminated")) }));
+  await assert.rejects(dropped("GET", "/x"), (e) => e instanceof ApiError && e.status === 0, "connection dropped mid-body");
 });
 
 test("caps: health features win, else browse is probed via /branches", async () => {
@@ -376,6 +383,8 @@ test("caps: health features win, else browse is probed via /branches", async () 
   const no = await detect(api({ ok: true }, () => Promise.reject(new ApiError(404, "404"))), [{ name: "r" }]);
   assert.equal(no.has("browse"), false);
   assert.ok(no.has("prs"));
+  const flaky = await detect(api({ ok: true }, () => Promise.reject(new ApiError(0, "network error"))), [{ name: "r" }]);
+  assert.ok(flaky.has("browse"), "only a 404 hides browse");
   assert.equal((await detect(api({ ok: true }, () => []), [])).has("browse"), false);
   assert.deepEqual(createCaps().list(), BASE);
 });
@@ -421,6 +430,8 @@ test("parseDiff keeps a real a/ or b/ directory in --no-prefix diffs", () => {
   assert.equal(prefixed[0].path, "b/x", "only the side's own prefix is stripped");
   const plain = parseDiff("--- a/x\n+++ b/x\n@@ -1 +1 @@\n-1\n+2\n");
   assert.equal(plain[0].path, "x", "plain unified diffs still drop a/ b/");
+  const quoted = parseDiff('diff --git "a/caf\\303\\251 \\"q\\".txt" "b/caf\\303\\251 \\"q\\".txt"\n--- "a/caf\\303\\251 \\"q\\".txt"\n+++ "b/caf\\303\\251 \\"q\\".txt"\n@@ -1 +1 @@\n-1\n+2\n');
+  assert.deepEqual([quoted[0].oldPath, quoted[0].path], ['café "q".txt', 'café "q".txt'], "git octal escapes decode as UTF-8");
 });
 
 test("parseDiff handles content, rename, binary, delete, mode, CRLF and '---' content lines", () => {
@@ -574,6 +585,33 @@ test("cache: serves stale data, dedupes in-flight, refetches only on-screen keys
   c.end();
   await flush();
   assert.equal(n, 5);
+});
+
+test("cache: a tick or invalidate during a request refetches instead of keeping the old answer", async () => {
+  for (const bump of [(c) => c.tick(), (c) => c.invalidate("a")]) {
+    const resolvers = [];
+    const c = createCache();
+    const load = () => new Promise((r) => resolvers.push(r));
+    c.begin();
+    c.read("a", load);
+    c.end();
+    bump(c); // the write lands while the first request is still in flight
+    assert.equal(resolvers.length, 1, "no duplicate request while in flight");
+    resolvers[0]("old");
+    await flush();
+    assert.equal(resolvers.length, 2, "refetched because the entry changed in flight");
+    c.begin();
+    const r = c.read("a", load);
+    c.end();
+    assert.equal(r.data, "old", "old data shown meanwhile");
+    assert.equal(r.loading, true);
+    resolvers[1]("new");
+    await flush();
+    c.begin();
+    assert.equal(c.read("a", load).data, "new");
+    c.end();
+    assert.equal(resolvers.length, 2, "settles once the answer is current");
+  }
 });
 
 test("cache: aborts requests no render wants, keeps errors without losing data", async () => {
@@ -767,7 +805,7 @@ function ctxFor(route, data = {}, opts = {}) {
   const repos = data.repos;
   return {
     route,
-    ui: { open: {}, mdMode: {}, sheet: null, typed: "", busy: null, err: null, q: "", ...opts.ui },
+    ui: { open: new Map(), mdMode: {}, sheet: null, typed: "", busy: null, err: null, q: "", ...opts.ui },
     prefs: { ...Object.fromEntries(Object.entries(SCHEMA).map(([k, v]) => [k, v.def])), ...opts.prefs },
     caps: createCaps(opts.browse ? [...BASE, "browse"] : BASE),
     drafts: createDrafts(memStorage(opts.drafts || {})),
@@ -902,7 +940,7 @@ test("PR files tab collapses large files and uses split only on wide screens", (
   const big = { diff: `diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,0 +1,30 @@\n${Array.from({ length: 30 }, (_, i) => `+${i}`).join("\n")}\n` };
   const data = { ...DATA, [`diff:r:2@${SHA}`]: big };
   assert.match(VIEWS.pr(ctxFor(route, data, { prefs: { collapse: 20 } })).body.html, /show 30 lines/);
-  assert.match(VIEWS.pr(ctxFor(route, data, { prefs: { collapse: 20 }, ui: { open: { x: true } } })).body.html, /table class="diff u"/);
+  assert.match(VIEWS.pr(ctxFor(route, data, { prefs: { collapse: 20 }, ui: { open: new Map([["x", true]]) } })).body.html, /table class="diff u"/);
   assert.match(VIEWS.pr(ctxFor(route, data, { wide: true, prefs: { diff: "split" } })).body.html, /table class="diff s"/);
   assert.match(VIEWS.pr(ctxFor(route, data, { wide: false, prefs: { diff: "split" } })).body.html, /table class="diff u"/);
 });
@@ -923,10 +961,104 @@ test("PR diff is fetched only on the files tab; other tabs use a cached count", 
   assert.ok(files.read.includes(key));
 });
 
+// Just enough DOM for mount(): flat start-tag parsing, and selectors of the form tag[a="v"]...
+function fakeDom() {
+  const unent = (v) => v.replace(/&(quot|amp|lt|gt|#39|#96);/g, (_, e) => ({ quot: '"', amp: "&", lt: "<", gt: ">", "#39": "'", "#96": "`" })[e]);
+  const doc = { activeElement: null, defaultView: { scrollY: 0, scrollTo() {}, CSS: { escape: (v) => v.replace(/["\\]/g, "\\$&") } } };
+  let els = [];
+  const make = (tag, attrs, text) => {
+    const el = {
+      tagName: tag.toUpperCase(),
+      attrs,
+      type: attrs.get("type"),
+      value: tag === "textarea" ? text : attrs.get("value") ?? "",
+      selectionStart: 0,
+      selectionEnd: 0,
+      getAttribute: (n) => attrs.get(n) ?? null,
+      hasAttribute: (n) => attrs.has(n),
+      focus() {
+        doc.activeElement = el;
+      },
+      setSelectionRange(a, b) {
+        el.selectionStart = a;
+        el.selectionEnd = b;
+      },
+    };
+    return el;
+  };
+  const root = {
+    ownerDocument: doc,
+    contains: (el) => els.includes(el),
+    set innerHTML(h) {
+      doc.activeElement = null;
+      els = [...h.matchAll(/<(\w+)([^>]*)>(?:([^<]*)<\/textarea>)?/g)].map(([, tag, a, text]) => {
+        const attrs = new Map([...a.matchAll(/([\w-]+)(?:="([^"]*)")?/g)].map(([, n, v]) => [n, unent(v ?? "")]));
+        return make(tag, attrs, unent(text ?? ""));
+      });
+    },
+    querySelectorAll(sel) {
+      const tag = sel.match(/^\w*/)[0].toUpperCase();
+      const want = [...sel.matchAll(/\[([\w-]+)="((?:\\.|[^"\\])*)"\]/g)].map(([, n, v]) => [n, v.replace(/\\(.)/g, "$1")]);
+      return els.filter((el) => (!tag || el.tagName === tag) && want.every(([n, v]) => el.attrs.get(n) === v));
+    },
+    els: () => els,
+  };
+  return { root, doc };
+}
+
+test("mount keeps focus on any element, plus uncommitted text and selection", () => {
+  const { root, doc } = fakeDom();
+  const page = (n, pref = "bob") => html`<a class="row" data-row href="/r/pulls/${n}">x</a><a class="row" data-row href="/r/pulls/9">y</a><div class="row" data-row tabindex="-1">c</div><div class="row" data-row tabindex="-1">d</div>
+<select class="ref" data-nav aria-label="branch"><option>main</option></select><button type="button" data-act="sheet" data-arg="settings">s</button>
+<input class="num wide" type="text" data-pref="actor" value="${pref}"><textarea data-draft="k" data-key="ta:k" data-composer>${"\nhi"}</textarea>`;
+  const at = (sel, i = 0) => root.querySelectorAll(sel)[i];
+  mount(root, page(1));
+  for (const [sel, i] of [['a[href="/r/pulls/9"]', 0], ["div[data-row]", 1], ["select", 0], ["button", 0], ['[data-key="ta:k"]', 0]]) {
+    at(sel, i).focus();
+    mount(root, page(1));
+    assert.equal(doc.activeElement, at(sel, i), `${sel} #${i} refocused`);
+  }
+  const input = at('input[data-pref="actor"]');
+  input.focus();
+  input.value = "bobby";
+  input.setSelectionRange(2, 4);
+  mount(root, page(1));
+  const again = at('input[data-pref="actor"]');
+  assert.notEqual(again, input, "really re-rendered");
+  assert.equal(doc.activeElement, again);
+  assert.equal(again.value, "bobby", "uncommitted text kept");
+  assert.deepEqual([again.selectionStart, again.selectionEnd], [2, 4]);
+  at('[data-key="ta:k"]').focus();
+  mount(root, page(1));
+  assert.equal(doc.activeElement.value, "\nhi", "leading newline survives");
+  at('a[href="/r/pulls/9"]').focus();
+  mount(root, page(2));
+  assert.equal(doc.activeElement, at('a[href="/r/pulls/9"]'), "found by href even when rows change");
+  assert.throws(() => mount(root, { html: "<b>" }), TypeError);
+});
+
+test("files named like Object.prototype members collapse like any other", () => {
+  const route = match("/r/pulls/2/files");
+  const body = Array.from({ length: 30 }, (_, i) => `+${i}`).join("\n");
+  const diff = { diff: ["constructor", "toString", "__proto__"].map((n) => `diff --git a/${n} b/${n}\n--- a/${n}\n+++ b/${n}\n@@ -1,0 +1,30 @@\n${body}\n`).join("") };
+  const out = VIEWS.pr(ctxFor(route, { ...DATA, [`diff:r:2@${SHA}`]: diff }, { prefs: { collapse: 20 } })).body.html;
+  assert.equal(out.match(/show 30 lines/g)?.length, 3);
+});
+
+test("branches: no compare link when no branch is flagged default", () => {
+  const data = { ...DATA, "branches:r": DATA["branches:r"].map((b) => ({ ...b, default: false })) };
+  const out = VIEWS.branches(ctxFor(match("/r/branches"), data, { browse: true })).body.html;
+  assert.match(out, /href="\/r\/commits\//, "rows rendered");
+  assert.ok(!out.includes("undefined"), out);
+  assert.ok(!out.includes("/compare/"));
+});
+
 test("composer keeps the draft text and previews it as markdown", () => {
   const route = match("/r/issues/1");
   const drafts = { "anvil.draft.c:r#1": "**hi** <b>" };
   assert.ok(VIEWS.issue(ctxFor(route, DATA, { drafts })).body.html.includes("**hi** &lt;b&gt;</textarea>"));
+  const nl = VIEWS.issue(ctxFor(route, DATA, { drafts: { "anvil.draft.c:r#1": "\nindented" } })).body.html;
+  assert.ok(nl.includes(">\n\nindented</textarea>"), "the parser drops one newline after <textarea>, so a leading one survives");
   const prev = VIEWS.issue(ctxFor(route, DATA, { drafts, ui: { mdMode: { "c:r#1": "preview" } } })).body.html;
   assert.ok(prev.includes("<strong>hi</strong> &lt;b&gt;"));
 });

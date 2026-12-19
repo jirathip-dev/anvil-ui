@@ -158,7 +158,7 @@ export function render(ctx) {
       ? renderFiles(files, {
           mode: ctx.wide ? ctx.prefs.diff : "unified",
           wide: ctx.wide,
-          isOpen: (path, lines) => ctx.ui.open?.[path] ?? lines <= ctx.prefs.collapse,
+          isOpen: (path, lines) => ctx.ui.open?.get(path) ?? lines <= ctx.prefs.collapse,
         })
       : gate(diff);
   } else if (tab === "checks") {

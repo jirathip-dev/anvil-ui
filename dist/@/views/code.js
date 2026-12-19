@@ -8,17 +8,21 @@ import { gate, btn, empty } from "./parts.js";
 
 export const unavailable = (what) => ({ title: what, body: empty(`${what} not available on this server`) });
 
-// Resolve a relative markdown link against the directory of the file it is in.
-export function resolver(repo, ref, dir) {
+// Resolve a relative markdown link against the directory of the file it is in. A target ending
+// in "/" (or ".", "..") or listed in dirs (known directory paths) is a tree link, else a blob link.
+export function resolver(repo, ref, dir, dirs = new Set()) {
   return (url) => {
     if (/^[a-z][a-z0-9+.-]*:/i.test(url) || url.startsWith("/") || url.startsWith("#") || url.startsWith("?")) return url;
     const [pathPart, frag = ""] = url.split("#");
     const parts = dir ? dir.split("/") : [];
-    for (const p of pathPart.split("/")) {
+    const segs = pathPart.split("/");
+    for (const p of segs) {
       if (p === "..") parts.pop();
       else if (p && p !== ".") parts.push(p);
     }
-    return href.blob(repo, ref, parts.join("/")) + (frag ? `#${frag}` : "");
+    const path = parts.join("/");
+    const isDir = !path || ["", ".", ".."].includes(segs[segs.length - 1]) || dirs.has(path);
+    return (isDir ? href.tree(repo, ref, path) : href.blob(repo, ref, path)) + (frag ? `#${frag}` : "");
   };
 }
 
@@ -66,7 +70,12 @@ export function renderTree(ctx) {
     ? html`<div class="card readme"><div class="m small">${t.readme.name}</div><div class="md">${md(t.readme.content, {
         repo,
         commits: true,
-        rel: resolver(repo, t.ref, t.readme.path.split("/").slice(0, -1).join("/")),
+        rel: resolver(
+          repo,
+          t.ref,
+          t.readme.path.split("/").slice(0, -1).join("/"),
+          new Set(t.entries.filter((e) => e.kind === "tree").map((e) => e.path)),
+        ),
       })}</div></div>`
     : EMPTY;
   return {

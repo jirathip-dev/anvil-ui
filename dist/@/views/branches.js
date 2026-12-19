@@ -38,7 +38,7 @@ export function render(ctx) {
     (b) => html`<div class="row"><a class="main" data-row href="${href.tree(repo, b.name)}"><span class="rt"><b>${b.name}</b>${marks(b.name, b.default)}</span><span class="rs"><span class="sha">${shortSha(
       b.sha,
     )}</span> ${b.summary} · ${b.author} · ${ago(b.timestamp, ctx.now)}</span></a>${
-      b.default
+      b.default || !def
         ? EMPTY
         : html`<a class="rv ab" href="${href.compare(repo, def, b.name)}" title="ahead / behind ${def}"><span class="ok">↑${b.ahead}</span> <span class="ba">↓${b.behind}</span></a>`
     }<a class="btn" href="${href.commits(repo, b.name)}">log</a></div>`,

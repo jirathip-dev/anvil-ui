@@ -3,6 +3,8 @@
 // current screen read. Immutable entries (keyed by commit sha) are never refetched.
 // A failed fetch retries with backoff (retryMs doubling up to retryMaxMs) while its key is on
 // screen; off screen it is just marked stale, so the next read() refetches it.
+// Each entry has a version, bumped whenever it goes stale. A response that started before a bump
+// is kept but leaves the entry stale, so a write during a request is never hidden by the old answer.
 
 export function createCache({ cap = 200, onChange = () => {}, retryMs = 2000, retryMaxMs = 60000, timers = globalThis } = {}) {
   const entries = new Map();
@@ -40,6 +42,7 @@ export function createCache({ cap = 200, onChange = () => {}, retryMs = 2000, re
     }
     const ctrl = new AbortController();
     ent.ctrl = ctrl;
+    const ver = ent.ver;
     let started;
     try {
       started = Promise.resolve(ent.loader(ctrl.signal));
@@ -53,7 +56,7 @@ export function createCache({ cap = 200, onChange = () => {}, retryMs = 2000, re
           ent.data = data;
           ent.has = true;
           ent.error = null;
-          ent.stale = false;
+          ent.stale = ent.ver !== ver;
           ent.fails = 0;
         },
         (err) => {
@@ -69,7 +72,9 @@ export function createCache({ cap = 200, onChange = () => {}, retryMs = 2000, re
         if (ent.inflight !== p) return;
         ent.inflight = null;
         ent.ctrl = null;
-        if (entries.get(key) === ent) onChange(key);
+        if (entries.get(key) !== ent) return;
+        if (ent.stale && !ent.error && current.has(key)) fetchEntry(key, ent);
+        onChange(key);
       });
     ent.inflight = p;
     return p;
@@ -79,7 +84,7 @@ export function createCache({ cap = 200, onChange = () => {}, retryMs = 2000, re
     touched.add(key);
     let ent = entries.get(key);
     if (!ent) {
-      ent = { data: undefined, has: false, error: null, stale: true, inflight: null, ctrl: null, loader, immutable, fails: 0, retry: null };
+      ent = { data: undefined, has: false, error: null, stale: true, inflight: null, ctrl: null, loader, immutable, fails: 0, retry: null, ver: 0 };
       entries.set(key, ent);
       evict();
     } else {
@@ -88,6 +93,11 @@ export function createCache({ cap = 200, onChange = () => {}, retryMs = 2000, re
     }
     if ((ent.stale || (!ent.has && !ent.error)) && !ent.inflight) fetchEntry(key, ent);
     return { data: ent.data, has: ent.has, error: ent.error, loading: Boolean(ent.inflight) };
+  }
+
+  function markStale(ent) {
+    ent.stale = true;
+    ent.ver++;
   }
 
   function abortEntry(ent) {
@@ -112,7 +122,7 @@ export function createCache({ cap = 200, onChange = () => {}, retryMs = 2000, re
     },
     // Something changed on the server: everything is stale, refresh what is on screen.
     tick() {
-      for (const ent of entries.values()) if (!ent.immutable) ent.stale = true;
+      for (const ent of entries.values()) if (!ent.immutable) markStale(ent);
       for (const key of current) {
         const ent = entries.get(key);
         if (ent && ent.stale && !ent.inflight) fetchEntry(key, ent);
@@ -123,7 +133,7 @@ export function createCache({ cap = 200, onChange = () => {}, retryMs = 2000, re
       const test = typeof match === "function" ? match : (k) => k.startsWith(match);
       for (const [key, ent] of entries) {
         if (!test(key)) continue;
-        ent.stale = true;
+        markStale(ent);
         if (current.has(key) && !ent.inflight) fetchEntry(key, ent);
       }
     },

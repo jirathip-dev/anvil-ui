@@ -17,13 +17,14 @@ export function createClient(fetchImpl, base = "/api/v1") {
       init.body = JSON.stringify(body);
     }
     let res;
+    let text;
     try {
       res = await fetchImpl(base + path, init);
+      text = await res.text();
     } catch (err) {
       if (err && err.name === "AbortError") throw err;
       throw new ApiError(0, "network error: anvil unreachable");
     }
-    const text = await res.text();
     let data = null;
     if (text) {
       try {

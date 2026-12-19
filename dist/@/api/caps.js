@@ -22,8 +22,9 @@ export async function detect(api, repos) {
     try {
       const b = await api.branches(first.name);
       if (Array.isArray(b)) features.push("browse");
-    } catch {
-      // 404 (no route) or error: no browse
+    } catch (err) {
+      // Only a 404 (unknown route) means no browse; any other failure is not evidence either way.
+      if (!(err && err.status === 404)) features.push("browse");
     }
   }
   return createCaps(features);

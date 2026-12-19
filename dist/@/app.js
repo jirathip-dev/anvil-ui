@@ -33,7 +33,7 @@ let liveState = "off";
 let keyState = keysInitial();
 let pending = false;
 
-const freshUi = () => ({ sheet: null, typed: "", open: {}, mdMode: {}, editing: false, busy: null, err: null, q: "", src: false });
+const freshUi = () => ({ sheet: null, typed: "", open: new Map(), mdMode: {}, editing: false, busy: null, err: null, q: "", src: false });
 let ui = freshUi();
 
 const schedule = () => {
@@ -183,7 +183,7 @@ const ACTIONS = {
     render();
   },
   "toggle-file"(d, el) {
-    ui.open[d.arg] = el.getAttribute("aria-expanded") !== "true";
+    ui.open.set(d.arg, el.getAttribute("aria-expanded") !== "true");
     render();
   },
   "md-mode"(d) {
@@ -484,8 +484,9 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
     const min = prefs.get("idle");
     if (min > 0) idleTimer = setTimeout(() => live.stop(), min * 60000);
-  } else if (live.state() === "off") {
-    live.start();
+  } else {
+    if (live.state() === "off") live.start();
+    schedule();
   }
 });
 
@@ -501,8 +502,10 @@ async function boot() {
   }
   onRoute(false);
   live.start();
-  // Keep relative times fresh.
-  setInterval(schedule, 60000);
+  // Keep relative times fresh, but not while hidden or typing (visibilitychange catches up).
+  setInterval(() => {
+    if (!document.hidden && !document.activeElement?.matches?.("input, textarea, select")) schedule();
+  }, 60000);
 }
 
 boot();

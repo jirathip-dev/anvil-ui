@@ -19,7 +19,7 @@ const diffOpts = (ctx, truncated) => ({
   mode: ctx.wide ? ctx.prefs.diff : "unified",
   wide: ctx.wide,
   truncated,
-  isOpen: (path, lines) => ctx.ui.open?.[path] ?? lines <= ctx.prefs.collapse,
+  isOpen: (path, lines) => ctx.ui.open?.get(path) ?? lines <= ctx.prefs.collapse,
 });
 
 export function commitRows(repo, commits, now) {

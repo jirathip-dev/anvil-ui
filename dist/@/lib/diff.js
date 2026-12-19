@@ -1,27 +1,51 @@
 // Unified diff (git diff output) -> files, hunks and numbered lines. Text is never interpreted,
 // only split; views escape it when rendering.
 
+// git C-quotes unusual paths: "caf\303\251" is UTF-8 bytes in octal, plus \n \t \" \\ and friends.
+const C_ESC = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13 };
+const UTF8 = new TextDecoder();
+const ENC = new TextEncoder();
+function unquote(s) {
+  if (!(s.length >= 2 && s.startsWith('"') && s.endsWith('"'))) return s;
+  const bytes = [];
+  const body = s.slice(1, -1);
+  for (let i = 0; i < body.length; i++) {
+    const c = body[i];
+    if (c !== "\\" || i === body.length - 1) {
+      bytes.push(...ENC.encode(c));
+      continue;
+    }
+    const n = body[++i];
+    const oct = /^[0-7]{3}/.exec(body.slice(i));
+    if (oct) {
+      bytes.push(parseInt(oct[0], 8) & 255);
+      i += 2;
+    } else bytes.push(C_ESC[n] ?? n.charCodeAt(0));
+  }
+  return UTF8.decode(new Uint8Array(bytes));
+}
+
 // "diff --git" rest -> [oldPath, newPath, prefixed]. prefixed is true for a/ b/ (git's default),
 // false for --no-prefix (both halves equal, no a/ b/), null when it can't tell.
 function gitPaths(rest) {
-  const unq = (s) => (s.startsWith('"') && s.endsWith('"') ? s.slice(1, -1).replace(/\\(.)/g, "$1") : s);
   // Both sides match (the common case, works with spaces): split in the middle.
   const half = (rest.length - 1) / 2;
   if (Number.isInteger(half) && rest[half] === " ") {
-    const a = unq(rest.slice(0, half));
-    const b = unq(rest.slice(half + 1));
+    const a = unquote(rest.slice(0, half));
+    const b = unquote(rest.slice(half + 1));
     if (a.startsWith("a/") && b.startsWith("b/") && a.slice(2) === b.slice(2)) return [a.slice(2), b.slice(2), true];
     if (a === b) return [a, b, false];
   }
   const m = /^("?a\/.*?"?) ("?b\/.*"?)$/.exec(rest);
-  if (m) return [unq(m[1]).slice(2), unq(m[2]).slice(2), true];
+  if (m) return [unquote(m[1]).slice(2), unquote(m[2]).slice(2), true];
   return [rest, rest, null];
 }
 
 // "--- a/x" / "+++ b/x" path. Only that side's own prefix is stripped, and not at all when the
 // header says the diff has no prefixes, so a real top-level "a/" or "b/" directory survives.
 const stripSide = (p, side, prefixed) => {
-  const s = (p.startsWith('"') && p.endsWith('"') ? p.slice(1, -1).replace(/\\(.)/g, "$1") : p).replace(/\t.*$/, "");
+  // A literal tab starts git's trailer; quoted paths never contain one (it is escaped as \t).
+  const s = unquote(p.replace(/\t.*$/, ""));
   if (s === "/dev/null") return null;
   return prefixed !== false && s.startsWith(`${side}/`) ? s.slice(2) : s;
 };
