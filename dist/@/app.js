@@ -19,6 +19,7 @@ import { mount } from "./views/dom.js";
 import { matches, errLine } from "./views/parts.js";
 import { draftKeys, parseLabels } from "./views/issue.js";
 import { newKeys } from "./views/issuenew.js";
+import { draftKey } from "./lib/comments.js";
 
 const root = document.getElementById("app");
 const prefs = createPrefs(window.localStorage);
@@ -35,7 +36,7 @@ let keyState = keysInitial();
 let pending = false;
 const anchor = createAnchor();
 
-const freshUi = () => ({ sheet: null, typed: "", open: new Map(), mdMode: {}, editing: false, busy: null, err: null, q: "", src: false, search: { text: "", q: "" } });
+const freshUi = () => ({ sheet: null, typed: "", open: new Map(), mdMode: {}, editing: false, busy: null, err: null, q: "", src: false, line: null, search: { text: "", q: "" } });
 let ui = freshUi();
 
 const schedule = () => {
@@ -271,6 +272,32 @@ const ACTIONS = {
         mine.mdMode[d.dk] = "write";
       }
       if (d.state) await anvil.updateIssue(d.repo, Number(d.n), { state: d.state });
+      cache.tick();
+    });
+  },
+  // Inline PR diff comments: one composer at a time, under the line its "+" was on.
+  "line-comment"(d) {
+    if (route.view !== "pr") return;
+    ui.line = { file_path: d.path, side: d.side, line: Number(d.line) };
+    if (ui.err?.act === "line-comment") ui.err = null;
+    render();
+    root.querySelector(`[data-key="${CSS.escape(`ta:${draftKey(route.params.repo, route.params.n, ui.line)}`)}"]`)?.focus();
+  },
+  "line-cancel"() {
+    ui.line = null;
+    render();
+  },
+  "line-send"(d) {
+    if (route.view !== "pr") return undefined;
+    const { repo, n } = route.params;
+    const text = draftValue(d.dk).trim();
+    if (!text) return undefined;
+    const a = { file_path: d.path, side: d.side, line: Number(d.line) };
+    return write("line-comment", async (mine) => {
+      await anvil.prComment(repo, Number(n), { body: text, ...a });
+      drafts.clear(d.dk);
+      mine.mdMode[d.dk] = "write";
+      mine.line = null;
       cache.tick();
     });
   },

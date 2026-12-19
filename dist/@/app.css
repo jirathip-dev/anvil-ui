@@ -119,6 +119,16 @@ table.diff tr.nl td{color:var(--mute);font-size:var(--fs-meta)}
 td.a{background:var(--add-bg)}td.d{background:var(--del-bg)}
 td.a em{background:var(--add-em);font-style:normal}td.d em{background:var(--del-em);font-style:normal}
 td.e{background:color-mix(in srgb,var(--line) 50%,transparent)}
+/* inline comments: the "+" sits over the line number; shown on hover, always on touch */
+td.ln{position:relative}
+button.lc{position:absolute;left:0;top:0;min-height:0;height:100%;padding:0 3px;border:0;border-radius:3px;background:var(--l);color:var(--bg);font:inherit;line-height:inherit;opacity:0;cursor:pointer}
+button.lc::before,button.lc::after{content:none}
+tr:hover button.lc,button.lc:focus-visible{opacity:1}
+@media (hover:none){button.lc{opacity:.55}}
+table.diff tr.lcm td{white-space:normal;padding:0 var(--s2);background:var(--bg);border-top:1px solid var(--line);border-bottom:1px solid var(--line);font-size:var(--fs)}
+tr.lcm .cm{margin:var(--s2) 0}
+tr.lcm .composer{margin:var(--s2) 0}
+.lcs .cm{margin:var(--s1) 0}
 table.code tr:target td,table.code tr.hl td{background:color-mix(in srgb,var(--a) 18%,transparent)}
 /* search: on a phone the modal drops from the top, so the keyboard doesn't cover it */
 .sheet.find{top:0;bottom:auto;border-top:0;border-bottom:1px solid var(--edge);border-radius:0 0 12px 12px;padding:var(--s2) var(--s3) var(--s3)}
