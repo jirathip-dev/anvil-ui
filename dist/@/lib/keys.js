@@ -1,14 +1,15 @@
 // Keyboard shortcuts as a pure reducer: step(state, event) -> { state, action }.
 // No shortcut ever merges: `m` only opens the merge sheet.
 
-export const GO = { r: "repos", e: "events", p: "prs", i: "issues", c: "code", m: "commits", b: "branches" };
+export const GO = { r: "repos", e: "events", p: "prs", i: "issues", c: "code", m: "commits", b: "branches", s: "stats" };
 
 const SINGLE = {
   "?": { type: "help" },
   j: { type: "next" },
   k: { type: "prev" },
   o: { type: "open" },
-  "/": { type: "filter" },
+  "/": { type: "search" },
+  f: { type: "filter" },
   1: { type: "tab", tab: "conversation" },
   2: { type: "tab", tab: "files" },
   3: { type: "tab", tab: "checks" },
@@ -24,10 +25,11 @@ const SINGLE = {
 export const HELP = [
   ["?", "help"],
   ["g r / g e", "repos / events"],
-  ["g p / g i / g c / g m / g b", "prs / issues / code / commits / branches"],
+  ["g p / g i / g c / g m / g b / g s", "prs / issues / code / commits / branches / stats"],
   ["j / k", "next / previous row"],
   ["o / enter", "open row"],
-  ["/", "filter"],
+  ["/ or ⌘/ctrl k", "search code"],
+  ["f", "filter"],
   ["1 2 3", "pr tabs"],
   ["n / p", "next / previous file"],
   ["u", "unified / split"],
@@ -46,6 +48,7 @@ export function step(state, ev, timeoutMs = 1200) {
   const none = (s = initial()) => ({ state: s, action: null });
   if (ev.key === "Escape") return { state: initial(), action: { type: "escape" } };
   if ((ev.ctrl || ev.meta) && ev.key === "Enter") return { state: initial(), action: { type: "submit" } };
+  if ((ev.ctrl || ev.meta) && !ev.alt && !ev.typing && String(ev.key).toLowerCase() === "k") return { state: initial(), action: { type: "search" } };
   if (ev.typing || ev.ctrl || ev.meta || ev.alt) return none(state.pending ? initial() : state);
   if (state.pending === "g" && ev.t - state.at <= timeoutMs) {
     const to = GO[ev.key];

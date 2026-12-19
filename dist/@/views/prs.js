@@ -36,6 +36,6 @@ export function render(ctx) {
   });
   return {
     title: `${repo} prs`,
-    body: html`${head}${prs.data.length ? html`${filterInput("/ filter prs", q)}${rows}` : empty(all ? "no prs" : "no open prs")}`,
+    body: html`${head}${prs.data.length ? html`${filterInput("f filter prs", q)}${rows}` : empty(all ? "no prs" : "no open prs")}`,
   };
 }

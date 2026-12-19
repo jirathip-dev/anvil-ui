@@ -72,7 +72,7 @@ Two deliberate differences from drover-ui:
 
 ## 2. Views
 
-**Repos dashboard `/`.** One row per repo: name (700), default branch, `● 3 prs · 5 issues` (counts from `RepoInfo`), right-aligned last activity (from `/events`). `/` filters by name. Sorted by last activity. Global bottom bar outside a repo: `[repos] [events]`; events is a live feed from `GET /events` (`kind`, repo, actor, relative time), one row each.
+**Repos dashboard `/`.** One row per repo: name (700), default branch, `● 3 prs · 5 issues` (counts from `RepoInfo`), right-aligned last activity (from `/events`). `f` filters by name. Sorted by last activity. Global bottom bar outside a repo: `[repos] [events]`; events is a live feed from `GET /events` (`kind`, repo, actor, relative time), one row each.
 
 **PR list `/{repo}/pulls`.** Toggle `[open] [all]` (maps to `?open=`). Row: `#12 title`, subline `head → base · 2h · checks ●●○`, state pill. Label filter is client-side.
 
@@ -97,13 +97,15 @@ Two deliberate differences from drover-ui:
 
 **Branches & mirrors `/{repo}/branches`.** Today: branch names, default marked, protected (`main`/`master`) marked with `⛨`. With anvil support: sha, ahead/behind default, last commit; mirror rows (remote, branch, last push, leak-check result).
 
+**Code & file search** (needs anvil #13 and browse). `/`, ⌘/Ctrl+K or the header `[/]` opens a modal: one input, then `files` (matching paths) and `code` (grouped by file, `line  text`, query marked). Inside a repo it calls `GET /repos/{r}/search?q=`; outside one, `GET /search?q=` and each row shows its repo. Input is debounced (pref `searchDelay`, 200 ms). `↓`/`↑` move between input and results, `Enter` opens the first result, and a result opens `/{repo}/blob/{ref}/{path}#L{n}` with that line highlighted. The modal shows the first 8 files and 20 lines; the last row opens the full results page `/{repo}/search?q=` (or `/?view=search&q=`). On a phone the modal drops from the top so the keyboard doesn't cover it.
+
 **Live updates.** `/stream` `tick` → refetch the current view (debounced 300ms), keep scroll and composer text. Header dot shows connection state.
 
 **Markdown & escaping.** A small in-repo renderer for a safe subset: paragraphs, headings, lists, task lists, code spans/fences, blockquotes, links, `#123` and sha autolinks. Every input string is escaped first (`esc()` same as drover-ui: `& < > " '`); raw HTML is never passed through; link `href` allowed only for `http:`, `https:`, `mailto:` and same-origin relative paths. Diff and blob text are only ever escaped, never parsed.
 
 ## 3. Keyboard
 
-Ignored while Alt/Ctrl/Meta held (except Ctrl/⌘+Enter); while typing only `Esc` works (blurs). Matches drover-ui where they overlap (`1-3`, `/`, `Esc`).
+Ignored while Alt/Ctrl/Meta held (except Ctrl/⌘+Enter); while typing only `Esc` works (blurs). Matches drover-ui where they overlap (`1-3`, `Esc`). `/` opens code search (anvil-ui #9), so filter moved to `f`. ⌘/Ctrl+K also opens search, but not while typing.
 
 | Key | Action |
 |---|---|
@@ -111,7 +113,8 @@ Ignored while Alt/Ctrl/Meta held (except Ctrl/⌘+Enter); while typing only `Esc
 | `g r` / `g p` / `g i` / `g c` / `g m` / `g b` | go: repos, prs, issues, code, commits, branches |
 | `j` / `k` | next / previous row (or file in diff) |
 | `o` / `Enter` | open focused row |
-| `/` | focus filter |
+| `/` or `⌘/Ctrl+K` | code search |
+| `f` | focus filter |
 | `1` `2` `3` | PR tabs: conversation / files / checks |
 | `n` / `p` | next / previous file (diff) |
 | `u` | toggle unified/split (desktop) |

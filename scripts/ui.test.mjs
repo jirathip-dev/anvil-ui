@@ -5,6 +5,7 @@ import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import zlib from "node:zlib";
 
 import { esc, html, join, isSafe } from "../dist/@/lib/html.js";
 import { md, safeUrl } from "../dist/@/lib/md.js";
@@ -17,8 +18,12 @@ import { ago, shortSha, size } from "../dist/@/lib/fmt.js";
 import { TOKENS, CHOICES, source, pick, decls, next } from "../dist/@/lib/scheme.js";
 import { createClient, ApiError } from "../dist/@/api/client.js";
 import { createAnvil } from "../dist/@/api/anvil.js";
-import { createCaps, detect, BASE } from "../dist/@/api/caps.js";
+import { createCaps, detect, detectStats, BASE } from "../dist/@/api/caps.js";
+import { slots, pct, languages, split, normalize as statsNormalize, segments as statsSegments, SLOTS } from "../dist/@/lib/stats.js";
+import { strip } from "../dist/@/views/stats.js";
 import { createAnchor } from "../dist/@/lib/anchor.js";
+import { normalize, byFile, segments } from "../dist/@/lib/search.js";
+import { isInline, anchorOf, byLine, lineKey, draftKey } from "../dist/@/lib/comments.js";
 import { createCache } from "../dist/@/store/cache.js";
 import { createLive } from "../dist/@/store/live.js";
 import { createPrefs, SCHEMA } from "../dist/@/store/prefs.js";
@@ -26,11 +31,17 @@ import { createDrafts } from "../dist/@/store/drafts.js";
 import { VIEWS } from "../dist/@/views/index.js";
 import { shell } from "../dist/@/views/shell.js";
 import { mergeSheet } from "../dist/@/views/pr.js";
+import { promoteSheet, promoteButton } from "../dist/@/views/promote.js";
+import { settingKeys } from "../dist/@/views/settings.js";
+import { PROMOTE, promotionPair, openPromotion, promotionPr } from "../dist/@/lib/promote.js";
+import { parseList, showList, leakHits } from "../dist/@/lib/settings.js";
+import { promote } from "../dist/@/api/promote.js";
 import { resolver } from "../dist/@/views/code.js";
+import { searchSheet, searchKey, SHEET_FILES, SHEET_LINES } from "../dist/@/views/search.js";
 import { mount } from "../dist/@/views/dom.js";
 import { parseLabels } from "../dist/@/views/issue.js";
 import { createServer, assetPath, isBackend, isOriginForm, proxyTarget } from "./serve.mjs";
-import { checkSource, imports, parseArch, layerOf } from "./check-ui.mjs";
+import { checkSource, imports, parseArch, layerOf, checkPwa, pngSize } from "./check-ui.mjs";
 
 // ---------- helpers ----------
 
@@ -47,8 +58,8 @@ const XSS = [
 ];
 const H = XSS.join(" ");
 
-const TAGS = new Set("a b br code del div em h1 h2 h3 h4 h5 h6 hr input kbd li main nav ol option p pre section select span strong table tbody td th thead tr ul blockquote button colgroup col header aside textarea label h1".split(" "));
-const ATTR = /^(data-[a-z-]+|aria-[a-z-]+|href|rel|class|id|title|value|placeholder|role|type|colspan|start|disabled|checked|selected|hidden|tabindex|autocomplete|autocapitalize|autocorrect|spellcheck|min|step)$/;
+const TAGS = new Set("mark a b br code del div em h1 h2 h3 h4 h5 h6 hr input kbd li main nav ol option p pre section select span strong table tbody td th thead tr ul blockquote button colgroup col header aside textarea label h1 i svg rect title".split(" "));
+const ATTR = /^(data-[a-z-]+|aria-[a-z-]+|href|rel|class|id|title|value|placeholder|role|type|colspan|start|disabled|checked|selected|hidden|tabindex|autocomplete|autocapitalize|autocorrect|spellcheck|min|step|viewBox|preserveAspectRatio|x|width|height)$/;
 const unent = (s) => s.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&#96;/g, "`").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 
 // Every tag and attribute in the markup is on the allowlist and every href is safe.
@@ -230,6 +241,9 @@ test("route table matches every view", () => {
     ["/anvil/issues/new", "", "issuenew", { repo: "anvil" }],
     ["/anvil/issues/7", "", "issue", { repo: "anvil", n: 7 }],
     ["/anvil/branches", "", "branches", { repo: "anvil" }],
+    ["/anvil/search", "?q=fn%20main", "search", { repo: "anvil", q: "fn main" }],
+    ["/anvil/search", "", "search", { repo: "anvil", q: "" }],
+    ["/", "?view=search&q=todo", "search", { q: "todo" }],
     ["/anvil/tree", "", "tree", { repo: "anvil", rest: "" }],
     ["/anvil/tree/drover/issue-1/src/a%20b.rs", "", "tree", { repo: "anvil", rest: "drover/issue-1/src/a b.rs" }],
     ["/anvil/blob/main/README.md", "", "blob", { repo: "anvil", rest: "main/README.md" }],
@@ -237,12 +251,15 @@ test("route table matches every view", () => {
     ["/anvil/commit/abc1234", "", "commit", { repo: "anvil", sha: "abc1234" }],
     ["/anvil/compare/main...staging", "", "compare", { repo: "anvil", spec: "main...staging", base: "main", head: "staging", threeDot: true }],
     ["/anvil/compare/main..drover/x", "", "compare", { repo: "anvil", spec: "main..drover/x", base: "main", head: "drover/x", threeDot: false }],
+    ["/anvil/stats", "", "stats", { repo: "anvil", ref: "" }],
+    ["/anvil/stats/drover/issue-8", "", "stats", { repo: "anvil", ref: "drover/issue-8" }],
+    ["/anvil/settings", "", "settings", { repo: "anvil" }],
   ];
   for (const [p, q, view, params] of cases) assert.deepEqual(match(p, q), { view, params }, p + q);
 });
 
 test("route rejects bad input", () => {
-  for (const p of ["/anvil/pulls/0", "/anvil/pulls/x", "/anvil/pulls/3/nope", "/anvil/issues/1/2", "/api/x", "/git/x", "/mcp", "/.hidden", "/a..b", "/anvil/nope", "/anvil/commit/zzz", "/anvil/compare/main", "/%E0%A4%A", "/anvil/blob/main"])
+  for (const p of ["/anvil/pulls/0", "/anvil/pulls/x", "/anvil/pulls/3/nope", "/anvil/issues/1/2", "/api/x", "/git/x", "/mcp", "/.hidden", "/a..b", "/anvil/nope", "/anvil/commit/zzz", "/anvil/compare/main", "/%E0%A4%A", "/anvil/blob/main", "/anvil/search/x", "/anvil/settings/x"])
     assert.equal(match(p).view, "notfound", p);
 });
 
@@ -259,7 +276,14 @@ test("href builders round-trip through match", () => {
   assert.equal(rt(href.blob(r, "main", "a/#b?.md")).params.rest, "main/a/#b?.md");
   assert.deepEqual(rt(href.commits(r, "feat/x", 100)).params, { repo: r, ref: "feat/x", skip: 100 });
   assert.equal(rt(href.compare(r, "main", "drover/x")).params.head, "drover/x");
+  assert.equal(rt(href.stats(r, "drover/x y")).params.ref, "drover/x y");
+  assert.equal(href.stats(r), "/my.repo/stats");
+  assert.deepEqual(rt(href.settings(r)), { view: "settings", params: { repo: r } });
   assert.equal(href.events(), "/?view=events");
+  assert.deepEqual(rt(href.search(r, "a&b #c")).params, { repo: r, q: "a&b #c" });
+  assert.deepEqual(rt(href.search("", "x/y?")), { view: "search", params: { q: "x/y?" } });
+  assert.equal(href.search("", ""), "/?view=search");
+  assert.equal(href.search(r), "/my.repo/search");
   assert.equal(encPath("/a b/c/"), "a%20b/c");
 });
 
@@ -289,6 +313,19 @@ test("keys are ignored while typing or with modifiers, except Esc and Ctrl/Cmd+E
   assert.deepEqual(run(key("Enter", { typing: true, meta: true }))[0], { type: "submit" });
   assert.deepEqual(run(key("Enter", { typing: true, ctrl: true }))[0], { type: "submit" });
   assert.equal(run(key("Enter", { typing: true }))[0], null);
+});
+
+test("search opens from / and Cmd/Ctrl+K, never while typing; f is filter", () => {
+  assert.deepEqual(run(key("/"))[0], { type: "search" });
+  assert.deepEqual(run(key("k", { meta: true }))[0], { type: "search" });
+  assert.deepEqual(run(key("K", { ctrl: true }))[0], { type: "search" });
+  assert.deepEqual(run(key("f"))[0], { type: "filter" });
+  assert.deepEqual(run(key("k"))[0], { type: "prev" });
+  for (const ev of [key("/", { typing: true }), key("k", { meta: true, typing: true }), key("k", { ctrl: true, typing: true }), key("k", { meta: true, alt: true })])
+    assert.equal(run(ev)[0], null, JSON.stringify(ev));
+  // A pending g is dropped by Cmd+K rather than turned into a go.
+  assert.deepEqual(run(key("g"), key("k", { meta: true }), key("p")), [null, { type: "search" }, { type: "file", dir: -1 }]);
+  assert.ok(HELP.some(([k]) => k.includes("/") && k.includes("k")));
 });
 
 test("no key merges: m only opens the sheet", () => {
@@ -347,6 +384,8 @@ test("api functions hit the right method, path and body", async () => {
   await a.prs("r", true);
   await a.pr("r", 3);
   await a.prDiff("r", 3);
+  await a.prComments("r", 3);
+  await a.prComment("r", 3, { body: "why?", file_path: "src/a b.rs", line: 7, side: "old", extra: 1 });
   await a.checks("r", "abc");
   await a.events("r", 50);
   await a.events("", 10);
@@ -356,7 +395,14 @@ test("api functions hit the right method, path and body", async () => {
   await a.commits("r", "feat/x", 50, 50);
   await a.commit("r", "abc");
   await a.compare("r", "main", "drover/x");
+  await a.stats("r", "drover/x");
   await a.merge("r", 3, mergeBody({ base: "main", typed: "main", actor: "me" }));
+  await a.search("r", "fn main()&x=1");
+  await a.search("", "todo");
+  await a.createPr("r", { head_branch: "staging", base_branch: "main", title: "t" });
+  await a.protection("r");
+  await a.setProtection("r", { protected_branches: ["main"], require_checks: [], extra: 1 });
+  await a.mirror("r", { remote_url: "u", branch: "main", leak_check: false });
   const got = calls.map((c) => [c.method, c.url, c.body]);
   assert.deepEqual(got, [
     ["GET", "/api/v1/repos", undefined],
@@ -370,6 +416,8 @@ test("api functions hit the right method, path and body", async () => {
     ["GET", "/api/v1/repos/r/prs?open=true", undefined],
     ["GET", "/api/v1/repos/r/prs/3", undefined],
     ["GET", "/api/v1/repos/r/prs/3/diff", undefined],
+    ["GET", "/api/v1/repos/r/prs/3/comments", undefined],
+    ["POST", "/api/v1/repos/r/prs/3/comments", { body: "why?", file_path: "src/a b.rs", line: 7, side: "old", author: "me" }],
     ["GET", "/api/v1/repos/r/checks/abc", undefined],
     ["GET", "/api/v1/events?limit=50&repo=r", undefined],
     ["GET", "/api/v1/events?limit=10", undefined],
@@ -379,7 +427,14 @@ test("api functions hit the right method, path and body", async () => {
     ["GET", "/api/v1/repos/r/commits/feat/x?limit=50&skip=50", undefined],
     ["GET", "/api/v1/repos/r/commit/abc", undefined],
     ["GET", "/api/v1/repos/r/compare/main...drover/x", undefined],
+    ["GET", "/api/v1/repos/r/stats/drover/x", undefined],
     ["POST", "/api/v1/repos/r/prs/3/merge", { allow_main: true, actor: "me" }],
+    ["GET", "/api/v1/repos/r/search?q=fn+main%28%29%26x%3D1", undefined],
+    ["GET", "/api/v1/search?q=todo", undefined],
+    ["POST", "/api/v1/repos/r/prs", { head_branch: "staging", base_branch: "main", title: "t", body: "", actor: "me" }],
+    ["GET", "/api/v1/repos/r/protection", undefined],
+    ["PATCH", "/api/v1/repos/r/protection", { protected_branches: ["main"], require_checks: [], actor: "me" }],
+    ["POST", "/api/v1/repos/r/mirror", { remote_url: "u", branch: "main", leak_check: true, actor: "me" }],
   ]);
   assert.equal(calls[4].headers["Content-Type"], "application/json");
 });
@@ -837,6 +892,8 @@ test("prefs: defaults, corrupt values fall back, invalid sets refused, no allow_
   assert.equal(p.set("collapse", 1000), true);
   assert.equal(p.get("collapse"), 1000);
   assert.equal(p.set("actor", "<script>"), false);
+  assert.equal(p.get("searchDelay"), 200);
+  assert.equal(p.set("searchDelay", -1), false);
   assert.throws(() => p.set("allow_main", true));
   assert.ok(!Object.keys(SCHEMA).some((k) => /main|merge/.test(k)));
   const broken = createPrefs({ getItem: () => { throw new Error("denied"); }, setItem: () => { throw new Error("denied"); } });
@@ -849,8 +906,13 @@ test("drafts persist, and fall back to memory when storage fails", () => {
   const d = createDrafts(s);
   d.set("c:r#1", "hello");
   assert.equal(createDrafts(s).get("c:r#1"), "hello");
+  assert.equal(d.has("c:r#1"), true);
+  d.set("c:r#1", "");
+  assert.equal(d.has("c:r#1"), true, "an emptied field is still a draft");
   d.clear("c:r#1");
   assert.equal(d.get("c:r#1"), "");
+  assert.equal(d.has("c:r#1"), false);
+  assert.equal(createDrafts(s).has("c:r#1"), false);
   const dead = createDrafts({ getItem: () => { throw new Error(); }, setItem: () => { throw new Error(); }, removeItem: () => {} });
   dead.set("k", "v");
   assert.equal(dead.get("k"), "v");
@@ -875,9 +937,10 @@ function ctxFor(route, data = {}, opts = {}) {
   const repos = data.repos;
   return {
     route,
-    ui: { open: new Map(), mdMode: {}, sheet: null, typed: "", busy: null, err: null, q: "", ...opts.ui },
+    ui: { open: new Map(), mdMode: {}, sheet: null, typed: "", busy: null, err: null, q: "", search: { text: "", q: "" }, ...opts.ui },
+    target: opts.target ?? null,
     prefs: { ...Object.fromEntries(Object.entries(SCHEMA).map(([k, v]) => [k, v.def])), ...opts.prefs },
-    caps: createCaps(opts.browse ? [...BASE, "browse"] : BASE),
+    caps: createCaps([...BASE, ...(opts.browse ? ["browse"] : []), ...(opts.stats ? ["stats"] : []), ...(opts.protection ? ["protection"] : [])]),
     drafts: createDrafts(memStorage(opts.drafts || {})),
     now: NOW,
     wide: opts.wide ?? false,
@@ -907,6 +970,8 @@ const evilEvents = ["issue.opened", "issue.updated", "issue.commented", "pr.open
   data: { number: 2, title: H, state: H, head: H, base: H, sha: SHA, name: H, merge_sha: H, branch: H, remote: H },
 }));
 const evilDiff = { diff: `diff --git a/${H} b/${H}\n--- a/${H}\n+++ b/${H}\n@@ -1 +1 @@ ${H}\n-${H}\n+${H}x\n` };
+const evilLine = (id, side, line, extra = {}) => ({ ...evilComment, id, number: 2, file_path: H, line, side, ...extra });
+const evilPrComments = [evilComment, evilLine(2, "old", 1), evilLine(3, "new", 1), evilLine(4, "new", 99), { ...evilLine(5, "new", 1), side: H }];
 const browse = {
   branches: [{ name: H, sha: SHA, default: false, ahead: 1, behind: 2, summary: H, author: H, timestamp: NOW }, { name: "main", sha: SHA, default: true, ahead: 0, behind: 0, summary: "s", author: "a", timestamp: NOW }],
   tree: { ref: "main", commit: SHA, path: "", sha: SHA, entries: [{ name: H, path: H, kind: "tree", mode: "040000", size: null, sha: SHA }, { name: H, path: `x/${H}`, kind: "blob", mode: "100644", size: 10, sha: SHA }, { name: H, path: H, kind: "commit", mode: "160000", size: null, sha: SHA }], readme: { name: "README.md", path: "README.md", content: H } },
@@ -929,12 +994,29 @@ const DATA = {
   "comments:r:1": [evilComment],
   "pr:r:2": evilPr(),
   [`diff:r:2@${SHA}`]: evilDiff,
+  "prcomments:r:2": evilPrComments,
   "branches:r": browse.branches,
   "tree:r:main": browse.tree,
   "blob:r:main/x.rs": browse.blob,
   "commits:r:main:0": browse.log,
   [`commit:r:${SHA}`]: browse.commit,
   "compare:r:main...staging": browse.compare,
+  "stats:r:main": {
+    ref: "main",
+    commit: SHA,
+    languages: [{ name: H, loc: 50, bytes: 900, files: 2 }, { name: "Rust", loc: 900, bytes: 9000, files: 12 }, ...["a", "b", "c", "d", "e", "f"].map((n) => ({ name: n, loc: 1, files: 1 }))],
+    prod_loc: 700,
+    test_loc: 300,
+    docs_loc: 40,
+    config_loc: 10,
+    total_loc: 1050,
+    largest_files: [{ path: `src/${H}.rs`, language: H, loc: 400, prod_loc: 300, test_loc: 100 }],
+    hotspots_14d: [{ path: H, commits: 7 }],
+    gatekeeper: { duplication_ceiling: 0, test_ratio_ceiling: 1, complexity_baseline: H, dead_code_baseline: 4 },
+  },
+  "search:r:x": { files: [`x/${H}.rs`, { path: H }], matches: [{ path: `x/${H}.rs`, line: 2, text: H }, { path: H, line: 1, text: `x${H}x` }] },
+  "protection:r": { repo: "r", protected_branches: ["main", H], require_checks: [H], owner_token_set: false, updated_at: NOW - 60 },
+  "search::x": { files: [{ repo: "r", path: H }], matches: [{ repo: "r", ref: H, path: H, line: 3, text: H }] },
 };
 
 const ROUTES = [
@@ -953,6 +1035,10 @@ const ROUTES = [
   "/r/commits",
   `/r/commit/${SHA}`,
   "/r/compare/main...staging",
+  "/r/stats",
+  "/r/search?q=x",
+  "/?view=search&q=x",
+  "/r/settings",
   "/r/nope",
 ];
 
@@ -964,7 +1050,7 @@ test("every view renders hostile data inert, phone and desktop, with and without
   for (const p of ROUTES) {
     const u = new URL(p, "http://x");
     const route = match(u.pathname, u.search);
-    for (const opts of [{}, { browse: true, wide: true, prefs: { diff: "split" } }, { browse: true, ui: { sheet: "merge", typed: "main" } }, { ui: { sheet: "settings" } }, { ui: { sheet: "help" } }]) {
+    for (const opts of [{}, { stats: true }, { browse: true, stats: true, wide: true, prefs: { diff: "split" } }, { browse: true, ui: { sheet: "merge", typed: "main" } }, { browse: true, protection: true, ui: { sheet: "promote", typed: "main", promote: { step: "done", pr: 2, sha: H }, err: { act: "mirror-push", message: `potential secret leak detected: ${H}; ${H}` }, done: { act: "mirror-push", branch: H, sha: H } } }, { ui: { sheet: "settings" } }, { ui: { sheet: "help" } }, { browse: true, ui: { sheet: "search", search: { text: H, q: "x" } } }, { browse: true, target: "L2" }, { wide: true, prefs: { diff: "split" }, ui: { line: { file_path: H, side: "new", line: 1 }, err: { act: "line-comment", message: H } }, drafts: { [`anvil.draft.${draftKey("r", 2, { file_path: H, side: "new", line: 1 })}`]: H } }, { ui: { line: { file_path: H, side: "old", line: 1 } } }, { target: "c3" }]) {
       const ctx = ctxFor(route, DATA, opts);
       const page = VIEWS[route.view](ctx);
       assert.ok(isSafe(page.body), `${p} body is html\`\``);
@@ -1222,6 +1308,7 @@ test("serve: SPA fallback, MIME types, 404 for missing assets, API and SSE proxi
   fs.mkdirSync(path.join(dist, "@"));
   fs.writeFileSync(path.join(dist, "index.html"), "<title>anvil</title>");
   fs.writeFileSync(path.join(dist, "@", "app.js"), "export {}");
+  fs.writeFileSync(path.join(dist, "@", "manifest.webmanifest"), "{}");
   const upstream = http.createServer((req, res) => {
     if (req.url === "/api/v1/stream") {
       res.writeHead(200, { "content-type": "text/event-stream" });
@@ -1241,6 +1328,7 @@ test("serve: SPA fallback, MIME types, 404 for missing assets, API and SSE proxi
     assert.equal(deep.body, "<title>anvil</title>");
     const js = await get(`${base}/@/app.js`);
     assert.match(js.type, /text\/javascript/);
+    assert.equal((await get(`${base}/@/manifest.webmanifest`)).type, "application/manifest+json");
     assert.equal((await get(`${base}/@/nope.js`)).status, 404);
     // The URL normalises to /etc/passwd, a client route: index.html, never a file outside dist.
     assert.equal((await get(`${base}/@/../../etc/passwd`)).body, "<title>anvil</title>");
@@ -1305,4 +1393,663 @@ test("serve: upstream down is a 502 with a JSON error", async () => {
   } finally {
     srv.close();
   }
+});
+
+// ---------- stats ----------
+
+test("stats: languages normalise from a list or a map, largest first, each in its own colour slot", () => {
+  const fromList = languages([{ name: "JavaScript", loc: 30, files: 3 }, { language: "Rust", lines: 70 }, { name: "", loc: 5 }, { name: "Empty", loc: 0 }]);
+  assert.deepEqual(fromList.map((l) => [l.name, l.loc, Math.round(l.pct), l.cls]), [["Rust", 70, 70, "a"], ["JavaScript", 30, 30, "g"]]);
+  const fromMap = languages({ CSS: { loc: 10, files: 1 }, Shell: 30 });
+  assert.deepEqual(fromMap.map((l) => [l.name, l.loc, l.files]), [["Shell", 30, 0], ["CSS", 10, 1]]);
+  assert.deepEqual(languages(null), []);
+  assert.deepEqual(languages("junk"), []);
+  // Preferred slot taken: the next free one; all taken: shared "o".
+  const s = slots(["Rust", "rust", "x", "y", "z", "w", "v", "u"]);
+  assert.equal(new Set(s.slice(0, SLOTS.length)).size, SLOTS.length);
+  assert.deepEqual(s.slice(0, 2), ["a", "link"]);
+  assert.deepEqual(s.slice(SLOTS.length), ["o", "o"]);
+});
+
+test("stats: test % is test / (prod + test) from the counts; the server value only without counts", () => {
+  const sp = split({ prod_loc: 600, test_loc: 200, docs_loc: 150, config_loc: 50, test_pct: 99 });
+  assert.equal(sp.testPct, 25);
+  assert.equal(sp.total, 1000);
+  assert.deepEqual(sp.parts.map((p) => [p.name, p.pct]), [["prod", 60], ["test", 20], ["docs", 15], ["config", 5]]);
+  assert.equal(split({ test_pct: 12.5 }).testPct, 12.5);
+  assert.equal(split({}).testPct, null);
+  assert.equal(split({ prod_loc: -5, test_loc: "x" }).prod, 0);
+});
+
+test("stats: pct, segments and missing fields", () => {
+  assert.deepEqual([0, 0.05, 3.24, 3, 62.4, 100, NaN].map(pct), ["0%", "<0.1%", "3.2%", "3%", "62%", "100%", "0%"]);
+  const segs = statsSegments([{ name: "a", pct: 50, cls: "a" }, { name: "b", pct: 0, cls: "g" }, { name: "c", pct: 30, cls: "o" }, { name: "d", pct: 20, cls: "o" }]);
+  assert.deepEqual(segs.map((x) => [x.cls, x.x, x.w]), [["a", 0, 50], ["o", 50, 50]]);
+  assert.equal(segs[1].label, "other 50%");
+  const n = statsNormalize({});
+  assert.deepEqual(n.quality, { duplication: null, testRatio: null, complexity: null, deadCode: null }, "absent baselines stay null, not 0");
+  assert.deepEqual([n.languages, n.largest, n.hotspots], [[], [], []]);
+  const many = statsNormalize({ largest_files: Array.from({ length: 15 }, (_, i) => ({ path: `f${i}`, lines: i })), hotspots: [{ path: "h", changes: 3 }, { path: "" }] });
+  assert.equal(many.largest.length, 10);
+  assert.equal(many.largest[3].loc, 3);
+  assert.deepEqual(many.hotspots.map((h) => [h.path, h.changes]), [["h", 3]]);
+  assert.equal(statsNormalize({ gatekeeper: { duplication_ceiling: 0, test_ratio_ceiling: "1.00" } }).quality.testRatio, 1);
+});
+
+test("caps: stats is probed per repo, a 404 tries the next repo, a listed server isn't probed", async () => {
+  const calls = [];
+  const api = (byRepo) => ({
+    stats: async (r, ref) => {
+      calls.push(`${r}@${ref}`);
+      const v = byRepo[r];
+      if (v instanceof Error) throw v;
+      return v;
+    },
+    prs: async () => [],
+  });
+  const repos = [{ name: "empty", default_branch: "main" }, { name: "full", default_branch: "staging" }];
+  assert.equal(await detectStats(api({ empty: new ApiError(404, "no commits"), full: { languages: [] } }), repos, createCaps()), true);
+  assert.deepEqual(calls, ["empty@main", "full@staging"]);
+  const all404 = api({ empty: new ApiError(404, "nope"), full: new ApiError(404, "nope") });
+  assert.equal(await detectStats(all404, repos, createCaps()), false);
+  assert.equal(await detectStats(api({ empty: new ApiError(500, "boom") }), repos, createCaps()), true, "a 500 is still the route");
+  assert.equal(await detectStats(api({ empty: new ApiError(0, "down") }), repos, createCaps()), false, "no answer is no evidence");
+  assert.equal(await detectStats(api({}), [], createCaps()), false);
+  calls.length = 0;
+  const listed = await detect({ health: async () => ({ features: ["browse"] }) }, repos);
+  assert.equal(await detectStats(api({ empty: {} }), repos, listed), false);
+  assert.equal(await detectStats(api({ empty: {} }), repos, listed.with("stats")), true);
+  assert.deepEqual(calls, [], "health listed the features: no probe");
+  assert.ok(createCaps().with("stats").has("stats"));
+});
+
+test("stats tab, strip and page appear only when the server has stats", () => {
+  const route = match("/r/pulls");
+  const off = shell(ctxFor(route, DATA), VIEWS.prs(ctxFor(route, DATA))).html;
+  assert.ok(!off.includes(">stats<") && !off.includes('class="strip"'));
+  const ctx = ctxFor(route, DATA, { stats: true });
+  const on = shell(ctx, VIEWS.prs(ctx)).html;
+  assert.ok(on.includes(">stats<"));
+  assert.match(on, /<a class="strip" href="\/r\/stats">/);
+  assert.match(on, /prod 70% \/ test 30%/);
+  assert.ok(ctx.read.includes("stats:r:main"), "strip reads the default branch's stats");
+  assert.match(VIEWS.stats(ctxFor(match("/r/stats"), DATA)).body.html, /stats not available on this server/);
+  // No strip on the stats page itself, nor while loading or when there are no languages.
+  const sctx = ctxFor(match("/r/stats"), DATA, { stats: true });
+  assert.ok(!shell(sctx, VIEWS.stats(sctx)).html.includes('class="strip"'));
+  assert.equal(strip(ctxFor(route, { repos: DATA.repos }, { stats: true })).html, "");
+  assert.equal(strip(ctxFor(route, { repos: DATA.repos, "stats:r:main": { languages: [] } }, { stats: true })).html, "");
+  assert.equal(strip(ctxFor(match("/"), DATA, { stats: true })).html, "");
+});
+
+test("stats page: language table, split, quality cards, files link to blobs on the ref", () => {
+  const data = { ...DATA, "stats:r:staging": { ...DATA["stats:r:main"], ref: "staging", gatekeeper: { duplication_ceiling: 0, test_ratio_ceiling: 1.5 } } };
+  const out = VIEWS.stats(ctxFor(match("/r/stats/staging"), data, { stats: true, browse: true })).body.html;
+  assert.match(out, /<option value="\/r\/stats\/staging" selected>\* staging<\/option>/);
+  assert.match(out, /<td><i class="sd k-a"><\/i>Rust<\/td><td>94%<\/td><td>900<\/td><td>12<\/td>/);
+  assert.match(out, /<rect class="k-o" /, "languages past the colour slots share 'other'");
+  assert.match(out, /lines <span class="fg">1,050<\/span>/);
+  assert.match(out, /test 30% of code/);
+  assert.match(out, /duplication ceiling<\/div><b class="">0<\/b>/, "a 0 ceiling is shown, not dropped");
+  assert.match(out, /test ratio ceiling<\/div><b class="">1.50<\/b>/);
+  const one = VIEWS.stats(ctxFor(match("/r/stats"), DATA, { stats: true })).body.html;
+  assert.match(one, /test ratio ceiling<\/div><b class="">1.00<\/b>/, "ratios keep two decimals like the ratchet file");
+  assert.match(out, /complexity baseline<\/div><b class="">—<\/b>/);
+  assert.match(out, /failing 1\/2/, "checks for the stats commit");
+  assert.ok(out.includes(`href="${esc(href.blob("r", "staging", `src/${H}.rs`))}"`), "largest file opens the blob on the same ref");
+  assert.match(out, /7 commits/);
+  const noBrowse = VIEWS.stats(ctxFor(match("/r/stats"), DATA, { stats: true })).body.html;
+  assert.ok(!noBrowse.includes("/blob/"), "no blob links without git browse");
+  assert.match(VIEWS.stats(ctxFor(match("/r/stats"), { repos: DATA.repos }, { stats: true })).body.html, /aria-busy="true"/);
+  assert.match(VIEWS.stats(ctxFor(match("/r/stats"), { repos: DATA.repos, "stats:r:main": {} }, { stats: true })).body.html, /no source files/);
+});
+
+// ---------- search ----------
+
+test("search normalize: paths or objects, per-item repo/ref, default ref, bad rows dropped", () => {
+  const refOf = (r) => ({ r: "main", s: "trunk" })[r] || "";
+  const one = normalize(
+    { files: ["a.rs", { path: "b/c.rs", ref: "dev" }, "", 3, null], matches: [{ path: "a.rs", line: 4, text: "x" }, { path: "a.rs", line: 0 }, { path: "", line: 1 }, { line: 2 }, { path: "q", line: "7" }] },
+    { repo: "r", refOf },
+  );
+  assert.deepEqual(one.files, [
+    { repo: "r", ref: "main", path: "a.rs" },
+    { repo: "r", ref: "dev", path: "b/c.rs" },
+  ]);
+  assert.deepEqual(one.matches, [
+    { repo: "r", ref: "main", path: "a.rs", line: 4, text: "x" },
+    { repo: "r", ref: "main", path: "q", line: 7, text: "" },
+  ]);
+  // Cross-repo: items without a repo can't be linked, so they're dropped.
+  const all = normalize({ files: ["orphan", { repo: "s", path: "x" }], matches: [{ repo: "r", path: "y", line: 1, text: "t" }, { path: "z", line: 1 }] }, { refOf });
+  assert.deepEqual(all, { files: [{ repo: "s", ref: "trunk", path: "x" }], matches: [{ repo: "r", ref: "main", path: "y", line: 1, text: "t" }] });
+  const grouped = normalize({ results: [{ repo: "s", ref: "v1", files: ["f"], matches: [{ path: "f", line: 2, text: "" }] }, null] }, { refOf });
+  assert.deepEqual(grouped.files, [{ repo: "s", ref: "v1", path: "f" }]);
+  assert.equal(grouped.matches[0].ref, "v1");
+  assert.deepEqual(normalize({ ref: "dev", files: ["f"] }, { repo: "r" }).files, [{ repo: "r", ref: "dev", path: "f" }]);
+  assert.deepEqual(normalize(null), { files: [], matches: [] });
+  assert.deepEqual(normalize({ files: ["f"] }, { repo: "r" }).files[0].ref, "HEAD");
+});
+
+test("search byFile groups lines in first-seen order", () => {
+  const m = (path, line, repo = "r") => ({ repo, ref: "main", path, line, text: "" });
+  const g = byFile([m("a", 1), m("b", 5), m("a", 9), m("a", 2, "s")]);
+  assert.deepEqual(g.map((x) => [x.repo, x.path, x.lines.map((l) => l.line)]), [["r", "a", [1, 9]], ["r", "b", [5]], ["s", "a", [2]]]);
+});
+
+test("search segments mark every case-insensitive hit and keep the text", () => {
+  assert.deepEqual(segments("Foo foo bar", "foo"), [["Foo", true], [" ", false], ["foo", true], [" bar", false]]);
+  assert.deepEqual(segments("abc", ""), [["abc", false]]);
+  assert.deepEqual(segments("abc", "  "), [["abc", false]]);
+  assert.deepEqual(segments("", "x"), [["", false]]);
+  assert.deepEqual(segments("aaa", "aa"), [["aa", true], ["a", false]]);
+  assert.deepEqual(segments(" x ", " x "), [[" ", false], ["x", true], [" ", false]]);
+  for (const [t, q] of [[H, "script"], ["İstanbul", "i"], ["x".repeat(50), "xx"]]) assert.equal(segments(t, q).map(([s]) => s).join(""), t);
+});
+
+test("search results link to the blob line, highlight the query and stay inert", () => {
+  const data = { ...DATA, "search:r:fn": { files: ["src/a b.rs"], matches: [{ path: "src/a b.rs", line: 12, text: "pub fn main() <b>" }] } };
+  const ctx = ctxFor(match("/r/search", "?q=fn"), data, { browse: true });
+  const out = VIEWS.search(ctx).body.html;
+  assertInert(out);
+  assert.ok(out.includes('href="/r/blob/main/src/a%20b.rs#L12"'), out);
+  assert.ok(out.includes('href="/r/blob/main/src/a%20b.rs"'));
+  assert.ok(out.includes('<span class="ln">12</span>'));
+  assert.ok(out.includes("pub <mark>fn</mark> main() &lt;b&gt;"));
+  assert.deepEqual(ctx.read, ["search:r:fn"]);
+  // Cross-repo results name the repo and link into it.
+  const g = ctxFor(match("/", "?view=search&q=x"), DATA, { browse: true });
+  const gout = VIEWS.search(g).body.html;
+  assert.deepEqual(g.read, ["search::x"]);
+  assert.ok(gout.includes('href="/r/blob/'));
+  assert.ok(gout.includes('<span class="m">r / </span>'));
+});
+
+test("search page: empty query fetches nothing; 404, errors, loading, no matches and no browse", () => {
+  const ctx = ctxFor(match("/r/search", "?q=%20%20"), {}, { browse: true });
+  VIEWS.search(ctx);
+  assert.deepEqual(ctx.read, []);
+  const at = (entry) => {
+    const c = ctxFor(match("/r/search", "?q=x"), {}, { browse: true });
+    c.data = () => entry;
+    return VIEWS.search(c).body.html;
+  };
+  assert.ok(at({ has: false, error: Object.assign(new Error("nope"), { status: 404 }) }).includes("search not available on this server"));
+  assert.ok(at({ has: false, error: Object.assign(new Error("<b>boom</b>"), { status: 500 }) }).includes("&lt;b&gt;boom"));
+  assert.ok(at({ has: false, error: null }).includes('aria-busy="true"'));
+  assert.ok(at({ has: true, data: { files: [], matches: [] } }).includes("no matches"));
+  assert.ok(VIEWS.search(ctxFor(match("/r/search", "?q=x"), DATA)).body.html.includes("not available on this server"));
+  assert.equal(searchKey("r", " x "), "search:r:x");
+});
+
+test("search modal: caps rows, offers all results, scoped to the repo or all repos", () => {
+  const files = Array.from({ length: SHEET_FILES + 3 }, (_, i) => `f${i}.rs`);
+  const matches = Array.from({ length: SHEET_LINES + 5 }, (_, i) => ({ path: `m${i % 3}.rs`, line: i + 1, text: "x" }));
+  const ctx = ctxFor(match("/r/pulls"), { ...DATA, "search:r:x": { files, matches } }, { browse: true, ui: { sheet: "search", search: { text: "x ", q: "x " } } });
+  const out = shell(ctx, VIEWS.prs(ctx)).html;
+  assertInert(out);
+  assert.ok(out.includes('class="sheet find"'));
+  assert.equal((out.match(/data-hit href="\/r\/blob\/main\/f/g) || []).length, SHEET_FILES);
+  assert.equal((out.match(/#L\d+"/g) || []).length, SHEET_LINES);
+  assert.ok(out.includes(`all ${files.length + matches.length} results`));
+  assert.ok(out.includes('href="/r/search?q=x"'));
+  assert.ok(out.includes('placeholder="search r"'));
+  assert.ok(out.includes('data-search="sheet"') && out.includes('value="x "'));
+  const home = ctxFor(match("/"), DATA, { browse: true, ui: { sheet: "search", search: { text: "", q: "" } } });
+  const hout = searchSheet(home).html;
+  assert.ok(hout.includes('placeholder="search all repos"'));
+  assert.deepEqual(home.read, [], "an empty modal fetches nothing");
+});
+
+test("header search button and modal only with browse; blob highlights the #L line", () => {
+  const route = match("/r/pulls");
+  const withB = shell(ctxFor(route, DATA, { browse: true }), VIEWS.prs(ctxFor(route, DATA, { browse: true }))).html;
+  const without = shell(ctxFor(route, DATA, { ui: { sheet: "search" } }), VIEWS.prs(ctxFor(route, DATA))).html;
+  assert.match(withB, /data-act="search-open"[^>]*aria-label="search"/);
+  assert.ok(!without.includes("search-open") && !without.includes("sheet find"));
+  const blob = (target) => VIEWS.blob(ctxFor(match("/r/blob/main/x.rs"), DATA, { browse: true, target })).body.html;
+  assert.ok(blob("L2").includes('<tr id="L2" class="hl">'));
+  assert.ok(!blob("L2").includes('<tr id="L1" class="hl">'));
+  assert.ok(!blob(null).includes('class="hl"'));
+});
+
+// ---------- inline PR diff comments ----------
+
+test("comments lib: inline anchors, line keys and grouping", () => {
+  assert.ok(isInline({ file_path: "a", line: 1, side: "new" }));
+  for (const bad of [{}, { file_path: "", line: 1, side: "new" }, { file_path: "a", line: 0, side: "new" }, { file_path: "a", line: 1.5, side: "old" }, { file_path: "a", line: 1, side: "left" }, null])
+    assert.ok(!isInline(bad), JSON.stringify(bad));
+  const [f] = parseDiff("diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -3,2 +3,2 @@\n ctx\n-old\n+new\n\\ No newline at end of file\n");
+  const [ctx, del, add, nl] = f.hunks[0].lines;
+  assert.deepEqual(anchorOf("x", ctx), { file_path: "x", side: "new", line: 3 }, "context anchors to the new side");
+  assert.deepEqual(anchorOf("x", del), { file_path: "x", side: "old", line: 4 });
+  assert.deepEqual(anchorOf("x", add), { file_path: "x", side: "new", line: 4 });
+  assert.equal(anchorOf("x", nl), null);
+  const g = byLine([
+    { id: 2, file_path: "x", side: "new", line: 4, created_at: 5 },
+    { id: 1, file_path: "x", side: "new", line: 4, created_at: 5 },
+    { id: 3, file_path: "x", side: "old", line: 4, created_at: 1 },
+    { id: 4, body: "general" },
+  ]);
+  assert.deepEqual([...g.keys()], [lineKey("x", "new", 4), lineKey("x", "old", 4)]);
+  assert.deepEqual(g.get(lineKey("x", "new", 4)).map((c) => c.id), [1, 2], "oldest first, id breaks ties");
+  assert.notEqual(lineKey("a:1", "new", 2), lineKey("a", "new", 12), "keys can't collide across paths");
+});
+
+const LC_DIFF = { diff: "diff --git a/src/x.rs b/src/x.rs\n--- a/src/x.rs\n+++ b/src/x.rs\n@@ -1,3 +1,3 @@\n keep\n-gone\n+here\n tail\n" };
+const lcData = (comments) => ({ ...DATA, [`diff:r:2@${SHA}`]: LC_DIFF, "prcomments:r:2": comments });
+const lc = (id, side, line, body = `body ${id}`) => ({ id, repo: "r", number: 2, author: "ann", body, created_at: NOW - id, file_path: "src/x.rs", line, side });
+// Rows of the diff table in order, each as its text with tags dropped.
+const rowsOf = (out) => [...out.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/g)].map((m) => m[0]);
+
+test("files tab: '+' on every diff line with its side and number, unified and split", () => {
+  const route = match("/r/pulls/2/files");
+  const plusOf = (out) => [...out.matchAll(/data-act="line-comment" data-path="([^"]*)" data-side="(\w+)" data-line="(\d+)"/g)].map((m) => `${m[1]} ${m[2]} ${m[3]}`);
+  const uni = VIEWS.pr(ctxFor(route, lcData([]))).body.html;
+  assert.deepEqual(plusOf(uni), ["src/x.rs new 1", "src/x.rs old 2", "src/x.rs new 2", "src/x.rs new 3"]);
+  const spl = VIEWS.pr(ctxFor(route, lcData([]), { wide: true, prefs: { diff: "split" } })).body.html;
+  assert.match(spl, /table class="diff s"/);
+  assert.deepEqual(plusOf(spl), ["src/x.rs new 1", "src/x.rs old 2", "src/x.rs new 2", "src/x.rs new 3"], "context lines get one '+', on the right");
+  // Commit and compare diffs aren't PRs: no '+'.
+  const commit = VIEWS.commit(ctxFor(match(`/r/commit/${SHA}`), DATA, { browse: true })).body.html;
+  assert.ok(!commit.includes("line-comment"));
+});
+
+test("files tab: comments sit under their exact line, on the right side, in both layouts", () => {
+  const route = match("/r/pulls/2/files");
+  const data = lcData([lc(1, "old", 2, "on gone"), lc(2, "new", 2, "on here"), lc(3, "new", 3, "on tail"), lc(4, "new", 50, "moved on"), { ...lc(5, "new", 1), file_path: undefined, body: "general" }]);
+  const uni = rowsOf(VIEWS.pr(ctxFor(route, data)).body.html);
+  const at = (rows, text) => rows.findIndex((r) => r.includes(text));
+  assert.equal(at(uni, "on gone"), at(uni, ">gone<") + 1, "old-side comment right under the removed line");
+  assert.equal(at(uni, "on here"), at(uni, ">here<") + 1);
+  assert.equal(at(uni, "on tail"), at(uni, ">tail<") + 1);
+  const page = VIEWS.pr(ctxFor(route, data)).body.html;
+  assert.ok(!page.includes("general"), "general comments stay off the diff");
+  assert.match(page, /class="fmeta lcs"[\s\S]*on new line 50[\s\S]*moved on/, "a comment on a line no longer in the diff is kept under the file");
+  assert.match(page, /4 comments/);
+  assert.match(page, /id="c2"/);
+  const spl = rowsOf(VIEWS.pr(ctxFor(route, data, { wide: true, prefs: { diff: "split" } })).body.html);
+  const pair = at(spl, ">gone<");
+  assert.equal(pair, at(spl, ">here<"), "gone/here share a split row");
+  assert.equal(at(spl, "on gone"), pair + 1);
+  assert.equal(at(spl, "on here"), pair + 2);
+  assert.equal(spl.filter((r) => r.includes("on tail")).length, 1, "a context line's comment shows once in split");
+});
+
+test("files tab: '+' opens one composer under that line; send carries the anchor; busy disables it", () => {
+  const route = match("/r/pulls/2/files");
+  const line = { file_path: "src/x.rs", side: "old", line: 2 };
+  const dk = draftKey("r", 2, line);
+  const out = VIEWS.pr(ctxFor(route, lcData([]), { ui: { line }, drafts: { [`anvil.draft.${dk}`]: "draft <b>" } })).body.html;
+  const rows = rowsOf(out);
+  const i = rows.findIndex((r) => r.includes("data-composer"));
+  assert.ok(rows[i - 1].includes(">gone<"), "composer right under the line");
+  assert.equal(out.match(/data-composer/g).length, 1);
+  assert.ok(out.includes("draft &lt;b&gt;</textarea>"));
+  assert.match(out, /data-act="line-send" data-path="src\/x.rs" data-side="old" data-line="2" data-dk="lc:r#2:old:2:src\/x.rs" data-submit/);
+  assert.match(out, /data-act="line-cancel"/);
+  const busy = VIEWS.pr(ctxFor(route, lcData([]), { ui: { line, busy: "line-comment" } })).body.html;
+  assert.match(busy, /<button[^>]*data-act="line-send"[^>]* disabled/);
+  const err = VIEWS.pr(ctxFor(route, lcData([]), { ui: { line, err: { act: "line-comment", message: "comment body is empty" } } })).body.html;
+  assert.match(err, /role="alert">comment body is empty</);
+});
+
+test("files tab: no '+' while comments load or on a server without the route; other errors show", () => {
+  const route = match("/r/pulls/2/files");
+  const withEntry = (entry) => {
+    const ctx = ctxFor(route, { ...DATA, [`diff:r:2@${SHA}`]: LC_DIFF });
+    const base = ctx.data.bind(ctx);
+    ctx.data = (k, ...rest) => (k === "prcomments:r:2" ? entry : base(k, ...rest));
+    return VIEWS.pr(ctx).body.html;
+  };
+  const loading = withEntry({ has: false, data: undefined, error: null, loading: true });
+  assert.ok(!loading.includes("line-comment") && loading.includes(">here<"), "diff shows, '+' waits");
+  const old = withEntry({ has: false, data: undefined, error: new ApiError(404, "not found"), loading: false });
+  assert.ok(!old.includes("line-comment") && !old.includes('role="alert"'), "older anvil: just the diff");
+  const down = withEntry({ has: false, data: undefined, error: new ApiError(500, "db <locked>"), loading: false });
+  assert.match(down, /role="alert">db &lt;locked&gt;</);
+});
+
+test("conversation tab lists inline comments, linking to their line; a deep link opens the file", () => {
+  const data = lcData([lc(7, "old", 2, "**why** gone")]);
+  const conv = VIEWS.pr(ctxFor(match("/r/pulls/2"), data)).body.html;
+  assert.match(conv, /<a href="\/r\/pulls\/2\/files#c7">src\/x.rs:2<\/a> <span class="m">\(old\)<\/span>/);
+  assert.ok(conv.includes("<strong>why</strong> gone"));
+  const route = match("/r/pulls/2/files");
+  assert.match(VIEWS.pr(ctxFor(route, data, { prefs: { collapse: 1 } })).body.html, /show 4 lines/);
+  const deep = VIEWS.pr(ctxFor(route, data, { prefs: { collapse: 1 }, target: "c7" })).body.html;
+  assert.match(deep, /id="c7"/, "the targeted comment's file is opened");
+  assert.ok(!VIEWS.pr(ctxFor(match("/r/pulls/2/checks"), data)).body.html.includes("why"), "checks tab doesn't fetch comments");
+});
+
+test("split toggle shows only on wide screens, follows the pref and is stored", () => {
+  const route = match("/r/pulls/2/files");
+  const toggles = (out) => [...out.matchAll(/<button[^>]*data-pref="diff" data-val="(\w+)"[^>]*class="(\w*)"/g)].map((m) => `${m[1]}:${m[2]}`);
+  assert.deepEqual(toggles(VIEWS.pr(ctxFor(route, lcData([]))).body.html), [], "phone: no toggle");
+  assert.deepEqual(toggles(VIEWS.pr(ctxFor(route, lcData([]), { wide: true })).body.html), ["unified:on", "split:"]);
+  assert.deepEqual(toggles(VIEWS.pr(ctxFor(route, lcData([]), { wide: true, prefs: { diff: "split" } })).body.html), ["unified:", "split:on"]);
+  assert.deepEqual(toggles(VIEWS.commit(ctxFor(match(`/r/commit/${SHA}`), DATA, { browse: true, wide: true })).body.html), ["unified:on", "split:"]);
+  const store = memStorage();
+  assert.ok(createPrefs(store).set("diff", "split"));
+  assert.equal(createPrefs(store).get("diff"), "split", "survives a reload");
+  assert.ok(!createPrefs(store).set("diff", "sideways"));
+});
+
+// ---------- promote staging -> main ----------
+
+const promoPr = (n, extra = {}) => ({ ...evilPr("main"), number: n, head_branch: "staging", base_branch: "main", ...extra });
+
+test("promote pair: only staging into a protected base; reuses the oldest open PR", () => {
+  assert.deepEqual(promotionPair("main", "staging"), { from: "staging", to: "main" });
+  assert.deepEqual(promotionPair("master", "staging"), { from: "staging", to: "master" });
+  for (const [b, h] of [["staging", "main"], ["main", "drover/x"], ["release", "staging"], ["main", "main"]]) assert.equal(promotionPair(b, h), null, `${b}...${h}`);
+  const prs = [promoPr(9), promoPr(4), promoPr(3, { state: "merged" }), promoPr(2, { base_branch: "master" }), promoPr(1, { head_branch: "drover/x" })];
+  assert.equal(openPromotion(prs, PROMOTE).number, 4);
+  assert.equal(openPromotion([], PROMOTE), null);
+  assert.equal(openPromotion(undefined, PROMOTE), null);
+});
+
+test("promotion PR lists its commits, capped, and has a fixed title", () => {
+  const commits = Array.from({ length: 52 }, (_, i) => ({ sha: `${i}`.padStart(40, "c"), summary: `s${i}` }));
+  const p = promotionPr(commits);
+  assert.equal(p.head_branch, "staging");
+  assert.equal(p.base_branch, "main");
+  assert.equal(p.title, "release: promote staging to main");
+  assert.match(p.body, /^Promotes 52 commits:/);
+  assert.match(p.body, /- ccccccc s0\n/);
+  assert.match(p.body, /- … and 2 more$/);
+  assert.equal(p.body.split("\n").filter((l) => l.startsWith("- ")).length, 51);
+  assert.equal(promotionPr([]).body, "");
+  assert.match(promotionPr([{ sha: SHA, summary: "x" }]).body, /^Promotes 1 commit:/);
+});
+
+function promoApi({ open = [], mergeErr = null } = {}) {
+  const calls = [];
+  return {
+    calls,
+    prs: async (repo, o) => {
+      calls.push(["prs", repo, o]);
+      return open;
+    },
+    createPr: async (repo, body) => {
+      calls.push(["createPr", repo, body]);
+      return { ...promoPr(11), ...body };
+    },
+    merge: async (repo, n, body) => {
+      calls.push(["merge", repo, n, body]);
+      if (mergeErr) throw mergeErr;
+      return { ...promoPr(n), state: "merged", merge_sha: "f".repeat(40) };
+    },
+  };
+}
+
+test("promote opens a PR when none is open, merges it with allow_main and reports each step", async () => {
+  const api = promoApi();
+  const steps = [];
+  const merge = mergeBody({ base: "main", typed: "main", actor: "me" });
+  const res = await promote(api, "r", { merge, commits: [{ sha: SHA, summary: "x" }], onStep: (s) => steps.push(s) });
+  assert.equal(res.merge_sha, "f".repeat(40));
+  assert.deepEqual(api.calls.map((c) => c[0]), ["prs", "createPr", "merge"]);
+  assert.equal(api.calls[0][2], true, "asks for open PRs only");
+  assert.equal(api.calls[1][2].base_branch, "main");
+  assert.deepEqual({ ...api.calls[2][3] }, { allow_main: true, actor: "me" });
+  assert.deepEqual(steps.map((s) => s.step), ["find", "open", "merge", "done"]);
+  assert.equal(steps[3].pr, 11);
+  assert.equal(steps[3].sha, "f".repeat(40));
+});
+
+test("promote reuses an open PR, refuses a PR with the wrong branches, and surfaces merge errors", async () => {
+  const merge = mergeBody({ base: "main", typed: "main" });
+  const reuse = promoApi({ open: [promoPr(5)] });
+  await promote(reuse, "r", { merge });
+  assert.deepEqual(reuse.calls.map((c) => c[0]), ["prs", "merge"]);
+  assert.equal(reuse.calls[1][2], 5);
+  // A create that comes back with another base never gets the allow_main body.
+  const odd = promoApi();
+  odd.createPr = async () => promoPr(6, { base_branch: "staging" });
+  await assert.rejects(promote(odd, "r", { merge }), /not staging → main/);
+  assert.ok(!odd.calls.some((c) => c[0] === "merge"));
+  const fail = promoApi({ open: [promoPr(5)], mergeErr: new ApiError(400, "refusing to merge PR r #5: required checks not passing") });
+  const steps = [];
+  await assert.rejects(promote(fail, "r", { merge, onStep: (s) => steps.push(s.step) }), /required checks not passing/);
+  assert.deepEqual(steps, ["find", "merge"]);
+});
+
+test("compare offers promote only for main...staging with commits ahead", () => {
+  const pair = promotionPair("main", "staging");
+  assert.match(promoteButton(pair, { ahead_by: 3 }).html, /data-arg="promote"/);
+  assert.equal(promoteButton(pair, { ahead_by: 0 }).html, "");
+  assert.equal(promoteButton(null, { ahead_by: 3 }).html, "");
+  const page = (spec, ahead, sheet) => {
+    const [base, head] = spec.split("...");
+    const ctx = ctxFor(match(`/r/compare/${spec}`), { ...DATA, [`compare:r:${spec}`]: { ...browse.compare, base, head, ahead_by: ahead } }, { browse: true, ui: { sheet } });
+    return VIEWS.compare(ctx);
+  };
+  assert.match(page("main...staging", 1).body.html, /promote staging → main…/);
+  assert.doesNotMatch(page("main...staging", 0).body.html, /data-arg="promote"/);
+  assert.doesNotMatch(page("staging...main", 1).body.html, /data-arg="promote"/);
+  assert.doesNotMatch(page("main...drover/x", 1).body.html, /data-arg="promote"/);
+  assert.equal(page("main...staging", 1).sheet, undefined);
+  assert.match(page("main...staging", 1, "promote").sheet.html, /data-act="promote-confirm"/);
+  assert.equal(page("main...drover/x", 1, "promote").sheet, undefined);
+});
+
+test("promote sheet: typing main enables it; shows the PR it reuses, progress, errors and the result", () => {
+  const pair = PROMOTE;
+  const cmp = { ...browse.compare, ahead_by: 2 };
+  const ui = (extra = {}) => ({ typed: "", busy: null, err: null, promote: null, ...extra });
+  const sh = (o = {}) => promoteSheet({ repo: "r", pair, cmp, pr: null, runs: [], ...o }).html;
+  const disabled = /<button[^>]*data-act="promote-confirm"[^>]* disabled/;
+  assert.match(sh({ ui: ui() }), /data-ui="typed"/);
+  assert.match(sh({ ui: ui() }), disabled);
+  assert.match(sh({ ui: ui({ typed: "mai" }) }), disabled);
+  assert.match(sh({ ui: ui({ typed: "Main" }) }), disabled);
+  assert.doesNotMatch(sh({ ui: ui({ typed: "main" }) }), disabled);
+  assert.match(sh({ ui: ui({ typed: "main", busy: "promote" }) }), disabled, "no second click while running");
+  assert.match(sh({ ui: ui() }), /data-base="main"/);
+  assert.match(sh({ ui: ui() }), /opens a promotion PR/);
+  assert.match(sh({ ui: ui(), pr: promoPr(5) }), /merges open <a href="\/r\/pulls\/5">#5<\/a>/);
+  assert.match(sh({ ui: ui(), runs: [{ name: "drover/checks", state: "fail" }] }), /✕ drover\/checks/);
+  assert.match(sh({ ui: ui({ busy: "promote", promote: { step: "merge", pr: 5 } }) }), /merging <a href="\/r\/pulls\/5">#5<\/a>…/);
+  assert.match(sh({ ui: ui({ err: { act: "promote", message: "head moved" } }) }), /role="alert">head moved/);
+  // Merge failed after the PR was opened: name the PR left open, not "merging…".
+  const left = sh({ ui: ui({ promote: { step: "merge", pr: 5 }, err: { act: "promote", message: "checks failing" } }) });
+  assert.match(left, /<a href="\/r\/pulls\/5">#5<\/a> still open/);
+  assert.doesNotMatch(left, /merging/);
+  assert.match(left, /role="alert">checks failing/);
+  const done = sh({ ui: ui({ promote: { step: "done", pr: 5, sha: "e".repeat(40) } }) });
+  assert.match(done, /✓ merged <a href="\/r\/pulls\/5">#5<\/a> as <span class="sha">eeeeeee<\/span>/);
+  assert.doesNotMatch(done, /promote-confirm|data-ui="typed"|opens a promotion PR/);
+});
+
+test("check-ui still allows allow_main only in lib/merge.js", () => {
+  for (const f of ["dist/@/api/promote.js", "dist/@/lib/promote.js", "dist/@/views/promote.js"]) {
+    assert.doesNotMatch(fs.readFileSync(f, "utf8"), /allow_main\s*:/, f);
+  }
+});
+
+// ---------- repo settings ----------
+
+test("settings lists: commas or whitespace, no empties or duplicates; leak refusals parsed", () => {
+  assert.deepEqual(parseList(" main, release/*\nstaging,,main "), ["main", "release/*", "staging"]);
+  assert.deepEqual(parseList(""), []);
+  assert.equal(showList(["a", "b"]), "a, b");
+  assert.deepEqual(leakHits("mirror push refused — potential secret leak detected: TOKEN in refs/heads/main:a.txt; KEY in refs/heads/main:b"), ["TOKEN in refs/heads/main:a.txt", "KEY in refs/heads/main:b"]);
+  assert.equal(leakHits("git push origin main failed: denied"), null);
+  assert.equal(leakHits(undefined), null);
+});
+
+test("settings tab is on every repo page; protection shows only when the server has it", () => {
+  const route = match("/r/settings");
+  const nav = shell(ctxFor(route, DATA), VIEWS.settings(ctxFor(route, DATA))).html;
+  assert.match(nav, /aria-current="page"><span class="t">settings</);
+  const without = VIEWS.settings(ctxFor(route, DATA)).body.html;
+  assert.match(without, /branch protection.*not available on this server/s);
+  assert.match(without, /data-act="mirror-push"/);
+  const ctx = ctxFor(route, DATA, { protection: true });
+  const withP = VIEWS.settings(ctx).body.html;
+  assert.ok(ctx.read.includes("protection:r"));
+  const k = settingKeys("r");
+  assert.match(withP, new RegExp(`data-draft="${k.branches}"[^>]*value="main, &lt;script`));
+  assert.match(withP, /data-act="protection-save"/);
+  assert.match(withP, new RegExp(`data-draft="${k.branch}"[^>]*value="main"`), "mirror branch defaults to the default branch");
+  // A draft wins over the server value.
+  const drafted = VIEWS.settings(ctxFor(route, DATA, { protection: true, drafts: { [`anvil.draft.${k.checks}`]: "ci/x" } })).body.html;
+  assert.match(drafted, new RegExp(`data-draft="${k.checks}"[^>]*value="ci/x"`));
+  // A cleared field stays cleared (an empty draft is still a draft); clear() falls back to the server.
+  const cleared = ctxFor(route, DATA, { protection: true });
+  cleared.drafts.set(k.checks, "");
+  cleared.drafts.set(k.branches, "");
+  const emptied = VIEWS.settings(cleared).body.html;
+  assert.match(emptied, new RegExp(`data-draft="${k.checks}"[^>]*value=""`));
+  assert.match(emptied, new RegExp(`data-draft="${k.branches}"[^>]*value=""`));
+  cleared.drafts.clear(k.checks);
+  assert.doesNotMatch(VIEWS.settings(cleared).body.html, new RegExp(`data-draft="${k.checks}"[^>]*value=""`));
+  assert.match(VIEWS.settings(ctxFor(route, {}, { protection: true })).body.html, /aria-busy="true"/);
+});
+
+test("settings: save and push results, leak-check refusal listed, buttons off while busy", () => {
+  const route = match("/r/settings");
+  const page = (ui) => VIEWS.settings(ctxFor(route, DATA, { protection: true, ui })).body.html;
+  assert.match(page({ done: { act: "protection-save" } }), /✓ saved/);
+  assert.match(page({ err: { act: "protection-save", message: "bad pattern" } }), /role="alert">bad pattern/);
+  const ok = page({ done: { act: "mirror-push", branch: "main", sha: "d".repeat(40) } });
+  assert.match(ok, /✓ leak check passed.*pushed <span class="sha">main<\/span> at <span class="sha">ddddddd<\/span>/s);
+  const leak = page({ err: { act: "mirror-push", message: "mirror push refused — potential secret leak detected: TOKEN in refs/heads/main:a.txt; KEY in refs/heads/main:b" } });
+  assert.match(leak, /✕ leak check refused the push/);
+  assert.match(leak, /TOKEN in refs\/heads\/main:a\.txt<\/div><div class="m small">KEY in refs\/heads\/main:b/);
+  assert.match(page({ err: { act: "mirror-push", message: "remote URL is required" } }), /role="alert">remote URL is required/);
+  const busy = page({ busy: "mirror-push" });
+  assert.match(busy, /<button[^>]*data-act="mirror-push"[^>]* disabled/);
+  assert.match(busy, /<button[^>]*data-act="protection-save"[^>]* disabled/);
+});
+
+test("caps: protection is probed via /protection alongside browse", async () => {
+  const api = (protection) => ({ health: async () => ({ ok: true }), branches: async () => [], protection, prs: async () => [] });
+  assert.ok((await detect(api(async () => ({ protected_branches: [] })), [{ name: "r" }])).has("protection"));
+  assert.equal((await detect(api(async () => Promise.reject(new ApiError(404, "no route"))), [{ name: "r" }])).has("protection"), false);
+  assert.equal((await detect(api(async () => Promise.reject(new ApiError(0, "network"))), [{ name: "r" }])).has("protection"), false);
+  assert.ok((await detect({ health: async () => ({ features: ["protection"] }) }, [])).has("protection"));
+});
+
+// ---------- PWA ----------
+
+const REPO = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+
+// A throwaway copy of the PWA files (index.html, manifest, icons, master logo) to break on purpose.
+function pwaFixture() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "aui-pwa-"));
+  for (const f of ["dist/index.html", "assets/logo/anvil.svg", ...fs.readdirSync(path.join(REPO, "dist/@")).filter((f) => /^(icon|manifest)/.test(f)).map((f) => `dist/@/${f}`)]) {
+    fs.mkdirSync(path.dirname(path.join(root, f)), { recursive: true });
+    fs.copyFileSync(path.join(REPO, f), path.join(root, f));
+  }
+  const mf = path.join(root, "dist/@/manifest.webmanifest");
+  const edit = (fn) => fs.writeFileSync(mf, JSON.stringify(fn(JSON.parse(fs.readFileSync(mf, "utf8")))));
+  const html = (fn) => fs.writeFileSync(path.join(root, "dist/index.html"), fn(fs.readFileSync(path.join(root, "dist/index.html"), "utf8")));
+  return { root, edit, html, done: () => fs.rmSync(root, { recursive: true }) };
+}
+
+test("pwa: the shipped manifest, icons and head tags pass", () => {
+  assert.deepEqual(checkPwa(REPO), []);
+  const m = JSON.parse(fs.readFileSync(path.join(REPO, "dist/@/manifest.webmanifest"), "utf8"));
+  assert.equal(m.display, "standalone");
+  for (const n of [180, 192, 512]) assert.deepEqual(pngSize(fs.readFileSync(path.join(REPO, `dist/@/icon-${n}.png`))), { width: n, height: n });
+  // Shortcuts open real views.
+  assert.deepEqual(m.shortcuts.map((s) => { const u = new URL(s.url, "http://x"); return match(u.pathname, u.search).view; }), ["repos", "events"]);
+});
+
+// The top-left pixel of an 8-bit RGB/RGBA PNG as "#rrggbb" plus alpha. For the first pixel of the
+// first row every PNG filter predicts 0, so the raw bytes are the colour.
+function pngCorner(buf) {
+  const type = buf[25];
+  assert.ok(buf[24] === 8 && (type === 2 || type === 6), "8-bit RGB or RGBA");
+  const idat = [];
+  for (let at = 8; at < buf.length; ) {
+    const len = buf.readUInt32BE(at);
+    if (buf.toString("latin1", at + 4, at + 8) === "IDAT") idat.push(buf.subarray(at + 8, at + 8 + len));
+    at += 12 + len;
+  }
+  const px = zlib.inflateSync(Buffer.concat(idat)).subarray(1, type === 6 ? 5 : 4);
+  return { hex: "#" + [...px.subarray(0, 3)].map((b) => b.toString(16).padStart(2, "0")).join(""), alpha: type === 6 ? px[3] : 255 };
+}
+
+test("pwa: one brand navy across the master, manifest, theme-color and icons.sh", () => {
+  const read = (f) => fs.readFileSync(path.join(REPO, f), "utf8");
+  const master = read("assets/logo/anvil.svg");
+  const navy = master.match(/<rect width="512" height="512" fill="(#[0-9a-f]{6})"\/>/)[1];
+  assert.equal(navy, "#152336");
+  const m = JSON.parse(read("dist/@/manifest.webmanifest"));
+  assert.equal(m.theme_color, navy);
+  assert.equal(m.background_color, navy);
+  assert.match(read("dist/index.html"), new RegExp(`<meta name="theme-color" content="${navy}">`));
+  const sh = read("scripts/icons.sh");
+  assert.ok(sh.includes(`background:${navy}`) && sh.includes(`linear-gradient(${navy} `), "icons.sh paints the same navy");
+  assert.doesNotMatch(sh, /#1e2939/);
+  // icons.sh squares the tile with sed 's/rx="112"/rx="0"/': it must match exactly once, or the PNGs keep rounded corners.
+  assert.equal(master.split('rx="112"').length - 1, 1);
+});
+
+test("pwa: the PNG icons are full-bleed renders on the brand navy", () => {
+  for (const f of ["icon-180.png", "icon-192.png", "icon-512.png", "icon-maskable-512.png"]) {
+    assert.deepEqual(pngCorner(fs.readFileSync(path.join(REPO, "dist/@", f))), { hex: "#152336", alpha: 255 }, f);
+  }
+});
+
+test("pwa: pngSize reads IHDR and rejects non-PNGs", () => {
+  const png = Buffer.alloc(24);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(png);
+  png.write("IHDR", 12, "latin1");
+  png.writeUInt32BE(180, 16);
+  png.writeUInt32BE(90, 20);
+  assert.deepEqual(pngSize(png), { width: 180, height: 90 });
+  assert.equal(pngSize(Buffer.from("<svg/>")), null);
+  assert.equal(pngSize(png.subarray(0, 20)), null);
+});
+
+test("pwa: checkPwa catches a broken manifest, icons or head", () => {
+  const cases = [
+    [(f) => f.edit((m) => ({ ...m, display: "browser" })), /display must be "standalone"/],
+    [(f) => f.edit((m) => ({ ...m, start_url: "/x" })), /start_url and scope/],
+    [(f) => f.edit((m) => ({ ...m, icons: m.icons.filter((i) => i.purpose !== "maskable") })), /maskable/],
+    [(f) => f.edit((m) => ({ ...m, icons: m.icons.map((i) => (i.purpose === "maskable" ? { ...i, src: "/@/icon-512.png" } : i)) })), /padded render/],
+    [(f) => f.edit((m) => ({ ...m, icons: m.icons.map((i) => (i.sizes === "192x192" ? { ...i, sizes: "196x196" } : i)) })), /icon-192.png is 192x192, manifest says 196x196/],
+    [(f) => f.edit((m) => ({ ...m, icons: [...m.icons, { src: "/icon.png", sizes: "48x48", type: "image/png" }] })), /\/icon.png must live under \/@\//],
+    [(f) => f.edit((m) => ({ ...m, shortcuts: [{ name: "x", url: "https://evil.example/" }] })), /same-origin url/],
+    [(f) => fs.rmSync(path.join(f.root, "dist/@/icon-512.png")), /missing icon \/@\/icon-512.png/],
+    [(f) => fs.copyFileSync(path.join(f.root, "dist/@/icon-192.png"), path.join(f.root, "dist/@/icon-180.png")), /apple-touch-icon .* 180x180/],
+    [(f) => fs.writeFileSync(path.join(f.root, "dist/@/manifest.webmanifest"), "{"), /invalid JSON/],
+    [(f) => f.html((h) => h.replace(/<link rel="manifest"[^>]*>/, "")), /missing <link rel="manifest">/],
+    [(f) => f.html((h) => h.replace(/<link rel="apple-touch-icon"[^>]*>/, "")), /apple-touch-icon/],
+    [(f) => f.html((h) => h.replace(/<link rel="icon" href="[^"]*\.svg"[^>]*>/, "")), /SVG <link rel="icon">/],
+    [(f) => f.html((h) => h.replace(/<meta name="apple-mobile-web-app-capable"[^>]*>/, "")), /apple-mobile-web-app-capable/],
+    [(f) => f.html((h) => h.replace(/<meta name="theme-color"[^>]*>/, "")), /theme-color/],
+    [(f) => f.html((h) => h.replace('status-bar-style" content="default"', 'status-bar-style" content="black-translucent"')), /status-bar-style/],
+    [(f) => fs.rmSync(path.join(f.root, "assets/logo/anvil.svg")), /master logo missing/],
+  ];
+  for (const [breakIt, want] of cases) {
+    const f = pwaFixture();
+    try {
+      assert.deepEqual(checkPwa(f.root), [], "fixture starts clean");
+      breakIt(f);
+      const got = checkPwa(f.root);
+      assert.ok(got.some((p) => want.test(p)), `${want} not in ${JSON.stringify(got)}`);
+    } finally {
+      f.done();
+    }
+  }
+});
+
+test("pwa: the header and the bars stuck under it clear the iOS status bar", () => {
+  const css = fs.readFileSync(path.join(REPO, "dist/@/app.css"), "utf8");
+  assert.match(css, /header\{[^}]*padding-top:env\(safe-area-inset-top\)/);
+  // Every rule that sets top: on a sticky selector, media-query overrides included, must add the inset.
+  const sticky = new Set([...css.matchAll(/([\w.#-]+)\{[^}]*position:sticky/g)].map(([, sel]) => sel).filter((sel) => sel !== "header"));
+  assert.ok(sticky.has(".fh") && sticky.has("nav"), "found the sticky bars");
+  let seen = 0;
+  for (const [, sel, top] of css.matchAll(/([\w.#-]+)\{(?:[^}]*;)?top:([^;}]*)/g)) {
+    if (!sticky.has(sel)) continue;
+    seen++;
+    assert.match(top, /safe-area-inset-top/, `${sel}{top:${top}} sticks under the header`);
+  }
+  assert.ok(seen >= 3, `checked the base and wide-screen top: rules (${seen})`);
 });

@@ -26,5 +26,5 @@ export function render(ctx) {
       "pr",
     )} · ${plural(r.open_issues, "issue")}</span></span><span class="rv">${t ? ago(t, ctx.now) : ""}</span></a>`;
   });
-  return { title: "repos", body: html`${filterInput("/ filter repos", q)}${rows.length ? rows : empty("no repos")}` };
+  return { title: "repos", body: html`${filterInput("f filter repos", q)}${rows.length ? rows : empty("no repos")}` };
 }

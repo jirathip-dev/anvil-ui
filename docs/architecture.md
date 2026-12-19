@@ -15,6 +15,7 @@ Companion: `docs/design.md` (what the user sees). This doc covers how it is buil
 - **Tests:** fixtures live inline in `scripts/ui.test.mjs` rather than a fixtures folder. Every view is rendered from hostile data and parsed against a tag/attribute allowlist.
 - **Merge sheet:** `[cancel] [merge into main]` on one row, as in the mockup. The base used for `mergeBody` comes from the server's PR object, never from the page.
 - Anvil numbers issues and PRs from one sequence, so PR numbers skip issue numbers.
+- **Search (#9):** `api.search(repo, q)` calls `GET /repos/{r}/search?q=` or, with no repo, `GET /search?q=` (anvil #13). `lib/search.js` normalises `{files, matches:[{path, line, text}]}`; a file may be a path or `{path, repo?, ref?}`, cross-repo items carry `repo` (or come as `{results:[{repo, files, matches}]}`), and anything that can't be linked is dropped. Missing `ref` falls back to the repo's default branch. A 404 shows "search not available on this server". Search is offered only with `browse`, because results open blobs. Blob lines get `class="hl"` from `ctx.target` (the URL fragment), since `pushState` doesn't update `:target`.
 
 ---
 
@@ -141,6 +142,7 @@ History API with clean paths (the README's URL scheme). This needs Anvil to serv
 | `/{repo}/tree/{ref}/{path*}` · `/blob/{ref}/{path*}` | code | A2 |
 | `/{repo}/commits/{ref}` · `/commit/{sha}` | commits | A3 |
 | `/{repo}/compare/{base}...{head}` | compare | A3 |
+| `/{repo}/stats` · `/stats/{ref}` | code stats (default branch when no ref) | anvil #12 (§4.5) |
 | anything else | one-line `not found` | — |
 
 `lib/route.js` details, all unit-tested:
@@ -182,7 +184,7 @@ History API with clean paths (the README's URL scheme). This needs Anvil to serv
 | `events({repo, limit})` | `GET /events?repo=&limit=` | — | `ForgeEvent[]` `{seq, ts, repo, kind, actor, data}` |
 | `stream()` | `GET /stream` (EventSource) | — | `update` events, data `init` \| `tick` |
 
-The UI does not use create-repo, create-PR, set-check, mirror-push or webhooks in v0.1. Those are agent and CLI operations, and leaving them out keeps the surface small.
+The UI does not use create-repo, set-check or webhooks. Those are agent and CLI operations. Since #11 it uses create-PR and merge only for the one-click `staging → main` promotion on Compare (after the base name is typed), `GET`/`PATCH /protection` and `POST /mirror` (leak check always on) on `/{repo}/settings`.
 
 ### 4.2 Proposed: contracts for missing endpoints (input to Anvil issues)
 
@@ -218,6 +220,24 @@ mergeBody({base, typed, actor})
 ```
 
 `api.merge()` accepts only an object produced by `mergeBody`; it's a frozen object tagged with a module-private symbol, so a view can't hand-build `{allow_main:true}`. The only caller is the `merge-confirm` action in `app.js`, which builds the body from the sheet that `mergeSheet()` in `views/pr.js` renders. No pref, URL parameter or key sends it. The `m` key opens the sheet and nothing else. All of this is unit-tested (§7).
+
+### 4.5 Code stats (anvil issue #12)
+
+`stats(repo, ref)` → `GET /repos/{r}/stats/{ref}` (ref is a path tail, like `commits`). Not in Anvil yet. After the first render, `detectStats` asks up to three repos for their default branch's stats: any answer other than 404 turns on `caps.has("stats")`; a 404 tries the next repo, since an empty repo 404s too. A server that lists `features` in `/health` isn't probed. With `stats` on, every repo page shows a language strip (bar, top three languages, `prod % / test %` chip) linking to the Stats tab.
+
+Shape the UI reads (`lib/stats.js`; every field optional, missing numbers show `—`, never 0):
+
+```
+{ ref, commit,
+  languages: [{name, loc, bytes, files}],          // or {Rust: {loc, files}} / {Rust: 123}
+  prod_loc, test_loc, docs_loc, config_loc, total_loc,
+  test_pct,                                         // 0..100; only used when prod_loc + test_loc is 0
+  largest_files: [{path, language, loc, prod_loc, test_loc}],   // top 10
+  hotspots_14d: [{path, commits}],                  // top 10
+  gatekeeper: {duplication_ceiling, test_ratio_ceiling, complexity_baseline, dead_code_baseline} }
+```
+
+Test % is `test_loc / (prod_loc + test_loc)`, so the chip agrees with the bar. Latest check status comes from the existing `GET /repos/{r}/checks/{commit}`, not from the stats response. Bars are SVG `<rect>`s coloured by scheme token classes (`.k-a`, `.k-link`, …), so they need no `style=` under the CSP.
 
 ---
 

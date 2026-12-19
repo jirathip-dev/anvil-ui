@@ -8,6 +8,8 @@ import { parseDiff } from "../lib/diff.js";
 import { gate, empty, stateTag } from "./parts.js";
 import { renderFiles } from "./diffview.js";
 import { unavailable } from "./code.js";
+import { promotionPair, openPromotion } from "../lib/promote.js";
+import { promoteButton, promoteSheet } from "./promote.js";
 
 const parsed = new WeakMap();
 const filesOf = (resp) => {
@@ -95,12 +97,18 @@ export function renderCompare(ctx) {
   if (g) return { title: `${repo} compare`, body: g };
   const c = cmp.data;
   const pr = (prs.data || []).find((p) => p.head_branch === head && p.base_branch === base);
+  const pair = promotionPair(base, head);
+  // The sheet stays up after the merge (ahead_by is 0 then) to show the result.
+  const promoting = pair && ctx.ui.sheet === "promote";
+  const runs = promoting ? ctx.data(`checks:${repo}:${c.head_sha}`, (api, signal) => api.checks(repo, c.head_sha, { signal })).data : null;
   return {
+    sheet: promoting ? promoteSheet({ repo, pair, cmp: c, pr: openPromotion(prs.data, pair), runs, ui: ctx.ui }) : undefined,
     title: `${base}${threeDot ? "..." : ".."}${head} · ${repo}`,
     body: html`<h1 class="title"><span class="sha">${base}</span> ← <span class="sha">${head}</span></h1>
 <div class="meta"><span class="ok">${plural(c.ahead_by, "commit")} ahead</span><span class="ba">${c.behind_by} behind</span>${
       pr ? html`<a href="${href.pr(repo, pr.number)}">#${pr.number}</a> ${stateTag(pr.state)}` : EMPTY
     }<a href="${href.compare(repo, head, base, threeDot)}">swap</a></div>
+${promoteButton(pair, c)}
 ${c.commits.length ? commitRows(repo, c.commits, ctx.now) : empty(`${head} has nothing ${base} doesn't`)}
 ${renderFiles(filesOf(c), diffOpts(ctx, c.diff_truncated))}`,
   };
