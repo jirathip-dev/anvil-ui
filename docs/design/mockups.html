@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>anvil — design mockups</title>
+<!-- Static design mockup only (not shipped). Usage: mockups.html?s=pr|repos|issue|diff|merge&m=dark|light -->
+<style id="sch"></style>
+<style>
+:root{--fs:13px;--fs-meta:11px;--fs-input:16px;--s1:4px;--s2:8px;--s3:12px;--s4:16px;--ctl:28px;--hit:44px;
+--add-bg:color-mix(in srgb,var(--g) 14%,transparent);--del-bg:color-mix(in srgb,var(--r) 14%,transparent);
+--add-em:color-mix(in srgb,var(--g) 32%,transparent);--del-em:color-mix(in srgb,var(--r) 32%,transparent)}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--fg)}
+body{font:var(--fs)/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow-wrap:anywhere;padding:0 var(--s3) calc(var(--hit) + var(--s3))}
+a{color:var(--link);text-decoration:none}
+header{position:sticky;top:0;display:flex;align-items:center;gap:var(--s4);min-height:calc(var(--hit) + var(--s1));border-bottom:1px solid var(--line);background:var(--bg);z-index:2}
+header .crumb{flex:1}
+header .crumb b{color:var(--fg)}
+header .crumb .sep{color:var(--mute)}
+#dot{width:8px;height:8px;border-radius:50%;background:var(--g)}
+button{font:inherit;background:transparent;border:0;color:var(--l);height:var(--ctl);padding:0 1ch;border-radius:0;text-transform:lowercase;cursor:pointer;line-height:1}
+button::before{content:"["}button::after{content:"]"}
+button.on{background:var(--l);color:var(--bg)}
+button.warn{color:var(--a)}button.bad{color:var(--r)}button[disabled]{color:var(--mute);opacity:.6}
+button:focus-visible,a:focus-visible,textarea:focus-visible,input:focus-visible{outline:1px solid var(--l);outline-offset:1px}
+.row{display:flex;gap:var(--s2);align-items:center;min-height:var(--hit);padding:var(--s1) 0;border-bottom:1px solid var(--line)}
+.row .main{flex:1;min-width:0}
+.rt{display:block}.rt b{font-weight:700}
+.rs{display:block;font-size:var(--fs-meta);color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rv{color:var(--mute);font-size:var(--fs-meta)}
+.row.focus{box-shadow:inset 2px 0 var(--l);padding-left:var(--s2)}
+.tag{border:1px solid currentColor;border-radius:4px;padding:0 var(--s1);font-size:var(--fs-meta);color:var(--mute);white-space:nowrap}
+.tag.ok,.tag.open{color:var(--g)}.tag.warn{color:var(--a)}.tag.bad{color:var(--r)}.tag.merged{color:var(--p)}
+.lbl{border:1px solid var(--edge);border-radius:4px;padding:0 5px;font-size:10px;color:var(--mute)}
+.sha{color:var(--c)}
+.m{color:var(--mute)}
+.ok{color:var(--g)}.wa{color:var(--a)}.ba{color:var(--r)}
+.bar{display:flex;gap:var(--s1);align-items:center;padding:var(--s2) 0;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.bar .grow{flex:1}
+.filter{font:inherit;font-size:var(--fs-input);background:var(--card);color:var(--fg);border:1px solid var(--edge);border-radius:6px;padding:2px var(--s2);width:100%}
+h1.title{font-size:15px;font-weight:700;margin:var(--s3) 0 var(--s1)}
+h1.title .m{font-weight:400}
+.meta{font-size:var(--fs-meta);color:var(--mute);display:flex;gap:var(--s2);flex-wrap:wrap;align-items:center;margin-bottom:var(--s2)}
+.md{line-height:1.55;max-width:80ch}
+.md h2{font-size:14px;margin:var(--s3) 0 var(--s1)}.md h2::before{content:"## ";color:var(--mute)}
+.md code{background:var(--card);border:1px solid var(--line);border-radius:4px;padding:0 3px}
+.md ul{padding-left:2ch;margin:var(--s1) 0}
+.card{border:1px solid var(--edge);background:var(--card);border-radius:8px;padding:var(--s2) var(--s3);margin:var(--s2) 0}
+.card.warn{border-color:color-mix(in srgb,var(--a) 50%,var(--edge));background:color-mix(in srgb,var(--a) 8%,var(--card))}
+.cm{border-left:1px solid var(--edge);padding-left:var(--s3);margin:var(--s3) 0}
+.cm .who{font-size:var(--fs-meta);color:var(--mute)}.cm .who b{color:var(--fg)}
+.ev{font-size:var(--fs-meta);color:var(--mute);padding:2px 0}
+.ev::before{content:"· ";color:var(--edge)}
+textarea{font:inherit;font-size:var(--fs-input);line-height:1.4;width:100%;min-height:96px;background:var(--card);color:var(--fg);border:1px solid var(--edge);border-radius:6px;padding:var(--s2)}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;justify-content:space-around;border-top:1px solid var(--line);background:var(--bg);height:var(--hit);align-items:center}
+nav a{color:var(--mute);padding:0 2px}
+nav a::before{content:"["}nav a::after{content:"]"}
+nav a.on{box-shadow:inset 0 2px var(--l);color:var(--l)}
+nav a.on .t{background:var(--l);color:var(--bg)}
+nav .n{color:var(--r);font-weight:700}
+.scrim{position:fixed;inset:0;background:var(--scrim);z-index:5}
+.sheet{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:1px solid var(--edge);border-radius:12px 12px 0 0;padding:var(--s4) var(--s3) calc(var(--s4) + var(--s3));z-index:6}
+.sheet h3{margin:0 0 var(--s2);font-size:14px}
+.sheet .filter{margin:var(--s2) 0}
+/* diff */
+.files{font-size:var(--fs-meta);margin:var(--s2) 0}
+.fh{display:flex;gap:var(--s2);align-items:center;background:var(--card);border:1px solid var(--edge);border-radius:6px 6px 0 0;padding:var(--s1) var(--s2);margin-top:var(--s3)}
+.fh .grow{flex:1}
+table.diff{width:100%;border-collapse:collapse;border:1px solid var(--edge);border-top:0;font-size:12px;table-layout:fixed}
+table.diff td{padding:0 var(--s1);white-space:pre-wrap;vertical-align:top}
+table.diff td.ln{width:5ch;color:var(--mute);text-align:right;user-select:none;opacity:.8}
+table.diff td.sg{width:2ch;color:var(--mute)}
+table.diff tr.hk td{background:var(--card);color:var(--c)}
+td.a{background:var(--add-bg)}td.d{background:var(--del-bg)}
+td.a em{background:var(--add-em);font-style:normal}td.d em{background:var(--del-em);font-style:normal}
+td.e{background:color-mix(in srgb,var(--line) 50%,transparent)}
+.wrap{display:block}
+.rail{display:none}
+@media (min-width:900px){
+  body{padding-bottom:var(--s4)}
+  nav{position:static;justify-content:flex-start;gap:var(--s4);border-top:0;border-bottom:1px solid var(--line)}
+  .wrap{display:grid;grid-template-columns:1fr 260px;gap:var(--s4);max-width:1200px}
+  .rail{display:block;font-size:var(--fs-meta);color:var(--mute);padding-top:var(--s3)}
+  .rail div{border-bottom:1px solid var(--line);padding:var(--s2) 0}
+  .rail b{color:var(--fg);font-weight:700;display:block}
+}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script type="module">
+const SCH={dark:{"color-scheme":"dark","--bg":"#161616","--card":"#1f1f1f","--edge":"#3a3a3a","--line":"#2a2a2a","--scrim":"#00000099","--fg":"#ececec","--mute":"#a3a3a3","--l":"#ececec","--link":"#8ab4f8","--g":"#769672","--a":"#c5a370","--r":"#bb776e","--p":"#a295bb","--c":"#6da1a5"},
+light:{"color-scheme":"light","--bg":"#f6f6f6","--card":"#ffffff","--edge":"#d0d0d0","--line":"#e4e4e4","--scrim":"#0000004d","--fg":"#1c1c1c","--mute":"#5e5e5e","--l":"#1c1c1c","--link":"#1d4ed8","--g":"#547850","--a":"#927236","--r":"#a75953","--p":"#74678e","--c":"#3c797d"}};
+const q=new URLSearchParams(location.search);const mode=q.get("m")||"dark";const s=q.get("s")||"pr";
+document.getElementById("sch").textContent=":root{"+Object.entries(SCH[mode]).map(([k,v])=>`${k}:${v}`).join(";")+"}";
+const hdr=(repo)=>`<header><span class="crumb"><a href="#">anvil</a>${repo?` <span class="sep">/</span> <b>${repo}</b>`:""}</span><span id="dot" title="live"></span><button>⚙</button></header>`;
+const nav=(on)=>`<nav>${[["code"],["prs",3],["issues",5],["commits"],["branches"]].map(([t,n])=>`<a class="${t===on?"on":""}" href="#"><span class="t">${t}</span>${n?` <span class="n">${n}</span>`:""}</a>`).join("")}</nav>`;
+const S={};
+S.repos=()=>hdr()+`<div class="bar"><input class="filter" placeholder="/ filter repos"></div>`+
+[["anvil","main","2 prs · 4 issues","3m"],["anvil-ui","main","1 pr · 1 issue","12m"],["drover","main","4 prs · 9 issues","1h"],["drover-ui","main","2 prs · 3 issues","2h"],["gatekeeper","main","0 prs · 2 issues","1d"],["shed","main","0 prs · 0 issues","6d"]]
+.map(([n,b,c,t],i)=>`<div class="row${i===0?" focus":""}"><span class="main"><span class="rt"><b>${n}</b> <span class="m">${b}</span></span><span class="rs">${c}</span></span><span class="rv">${t}</span></div>`).join("")+
+`<nav><a class="on" href="#"><span class="t">repos</span></a><a href="#"><span>events</span></a></nav>`;
+const prHead=`<h1 class="title">ui: add PR files-changed diff view <span class="m">#14</span></h1>
+<div class="meta"><span class="tag open">open</span><span><span class="sha">drover/issue-1</span> → <span class="sha">staging</span></span><span>2h</span><span class="ok">●</span><span class="ok">●</span><span class="wa">○</span></div>
+<div class="bar"><button class="on">conversation</button><button>files 6</button><button>checks 3</button></div>`;
+S.pr=()=>hdr("anvil-ui")+prHead+`<div class="wrap"><div>
+<div class="md"><p>Parses the raw unified diff client-side and renders unified and split views.</p><h2>Changes</h2><ul><li>diff parser with hunk + word-level marks</li><li>collapsed files over <code>400</code> lines</li></ul><p>Fixes <a href="#">#1</a></p></div>
+<div class="ev">opened by drover/impl · 2h</div><div class="ev">pushed <span class="sha">a1b2c3d</span> · 1h</div><div class="ev">check <span class="ok">gatekeeper/ui-checks pass</span> · 40m</div>
+<div class="cm"><div class="who"><b>owner</b> on <a href="#">#1</a> · 30m</div><div class="md">Split view looks right on desktop. Keep unified on phone.</div></div>
+<div class="card"><div class="meta" style="margin:0"><span class="ok">2 pass</span><span class="wa">1 pending</span><span class="grow"></span></div><div style="display:flex;align-items:center;gap:8px"><span class="grow" style="flex:1"><span class="sha">drover/issue-1</span> → <span class="sha">staging</span></span><button>merge</button></div></div>
+</div><aside class="rail"><div><b>state</b>open</div><div><b>branches</b>drover/issue-1 → staging</div><div><b>checks</b>2 pass · 1 pending</div><div><b>linked</b>#1 Build anvil-ui v0.1</div></aside></div>`+nav("prs");
+S.merge=()=>hdr("anvil")+`<h1 class="title">release: promote staging <span class="m">#9</span></h1><div class="meta"><span class="tag open">open</span><span><span class="sha">staging</span> → <span class="sha">main</span></span></div>
+<div class="card warn"><div style="display:flex;align-items:center"><span style="flex:1"><span class="sha">staging</span> → <span class="sha">main</span> <span class="wa">⛨ protected</span></span><button class="warn">merge into main…</button></div></div>`+nav("prs")+
+`<div class="scrim"></div><div class="sheet"><h3>merge #9 into <span class="wa">main ⛨</span></h3>
+<div class="meta"><span class="ba">✕ gatekeeper/macos fail</span><span class="ok">✓ gatekeeper/ui-checks</span></div>
+<div class="m" style="font-size:var(--fs-meta)">protected branch · type <b style="color:var(--fg)">main</b> to confirm</div>
+<input class="filter" value="mai" aria-label="confirm branch name">
+<div style="display:flex;justify-content:flex-end;gap:8px"><button>cancel</button><button class="warn" disabled>merge into main</button></div></div>`;
+S.issue=()=>hdr("anvil-ui")+`<h1 class="title">Build anvil-ui v0.1 <span class="m">#1</span></h1>
+<div class="meta"><span class="tag open">open</span><span class="lbl">feature</span><span class="lbl">ui</span><span>opened 1d</span><span class="grow"></span></div>
+<div class="bar"><span class="grow"></span><button>edit</button><button>close</button></div>
+<div class="md"><p>Design and implement the initial local forge UI served by <code>anvil serve --ui-dir ./dist</code>.</p><h2>Guardrails</h2><ul><li>zero runtime frameworks</li><li>escape all user/git/markdown HTML</li><li>confirm before <code>allow_main</code></li></ul></div>
+<div class="cm"><div class="who"><b>drover/design</b> · 2h</div><div class="md">Design posted in <code>docs/design.md</code>. 3 open questions.</div></div>
+<div class="cm"><div class="who"><b>owner</b> · 1h</div><div class="md">split by availability</div></div>
+<div class="bar" style="border:0"><button class="on">write</button><button>preview</button></div>
+<textarea placeholder="comment  (⌘↵ to send)"></textarea>
+<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px"><button>close with comment</button><button>comment</button></div>`+nav("issues");
+const L=(o,n,sg,t,c="")=>`<tr><td class="ln">${o}</td><td class="sg">${sg}</td><td class="${c}">${t}</td></tr>`;
+S.diff=()=>hdr("anvil-ui")+nav("prs")+prHead.replace('<button class="on">conversation</button><button>files 6</button>','<button>conversation</button><button class="on">files 6</button>')+
+`<div class="bar"><span class="m">6 files · <span class="ok">+184</span> <span class="ba">−22</span></span><span class="grow"></span><button>unified</button><button class="on">split</button></div>
+<div class="fh"><span class="grow">dist/diff.js</span><span class="ok">+41</span> <span class="ba">−6</span><button>x</button></div>
+<table class="diff"><colgroup><col style="width:5ch"><col><col style="width:5ch"><col></colgroup>
+<tr class="hk"><td colspan="4">@@ -10,9 +10,14 @@ export function parseDiff(text) {</td></tr>
+<tr><td class="ln">10</td><td>  const files = [];</td><td class="ln">10</td><td>  const files = [];</td></tr>
+<tr><td class="ln">11</td><td>  let cur = null;</td><td class="ln">11</td><td>  let cur = null;</td></tr>
+<tr><td class="ln">12</td><td class="d">  for (const line of text.<em>split("\\n")</em>) {</td><td class="ln">12</td><td class="a">  for (const line of text.<em>split(/\\r?\\n/)</em>) {</td></tr>
+<tr><td class="ln"></td><td class="e"></td><td class="ln">13</td><td class="a">    if (line.startsWith("diff --git ")) {</td></tr>
+<tr><td class="ln"></td><td class="e"></td><td class="ln">14</td><td class="a">      cur = { path: pathOf(line), hunks: [] };</td></tr>
+<tr><td class="ln"></td><td class="e"></td><td class="ln">15</td><td class="a">      files.push(cur); continue;</td></tr>
+<tr><td class="ln"></td><td class="e"></td><td class="ln">16</td><td class="a">    }</td></tr>
+<tr><td class="ln">13</td><td>    if (line.startsWith("@@")) {</td><td class="ln">17</td><td>    if (line.startsWith("@@")) {</td></tr>
+<tr><td class="ln">14</td><td class="d">      cur.hunks.push(<em>line</em>);</td><td class="ln">18</td><td class="a">      cur.hunks.push(<em>hunkOf(line)</em>);</td></tr>
+<tr><td class="ln">15</td><td>    }</td><td class="ln">19</td><td>    }</td></tr>
+</table>
+<div class="fh"><span class="grow">dist/app.css</span><span class="ok">+96</span> <span class="ba">−0</span><button>show 96 lines</button></div>
+<div class="fh"><span class="grow">scripts/ui.test.mjs</span><span class="ok">+47</span> <span class="ba">−16</span><button>x</button></div>`;
+document.getElementById("app").innerHTML=(S[s]||S.pr)();
+</script>
+</body>
+</html>

@@ -1,0 +1,27 @@
+# Layers of the zero-build UI in dist/@/. Enforced on the import graph by scripts/check-ui.mjs.
+# A layer may import itself and the layers in may_use; nothing else.
+
+[[layer]]
+name = "lib"      # pure: no DOM, no network, no storage, no timers
+paths = ["dist/@/lib/**"]
+may_use = []
+
+[[layer]]
+name = "api"      # HTTP to anvil; fetch is injected
+paths = ["dist/@/api/**"]
+may_use = ["lib"]
+
+[[layer]]
+name = "store"    # cache, live stream, prefs, drafts
+paths = ["dist/@/store/**"]
+may_use = ["lib", "api"]
+
+[[layer]]
+name = "views"    # render(ctx) -> html``; only views/dom.js touches the DOM
+paths = ["dist/@/views/**"]
+may_use = ["lib", "store"]
+
+[[layer]]
+name = "app"      # entry: wires everything, owns DOM events
+paths = ["dist/@/app.js"]
+may_use = ["lib", "api", "store", "views"]
