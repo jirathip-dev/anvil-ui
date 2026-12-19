@@ -1,0 +1,202 @@
+// Unified diff (git diff output) -> files, hunks and numbered lines. Text is never interpreted,
+// only split; views escape it when rendering.
+
+function gitPaths(rest) {
+  // "a/x b/x" when both sides match (the common case, works with spaces); else split at " b/".
+  const unq = (s) => (s.startsWith('"') && s.endsWith('"') ? s.slice(1, -1).replace(/\\(.)/g, "$1") : s);
+  const half = (rest.length - 1) / 2;
+  if (Number.isInteger(half) && rest[half] === " ") {
+    const a = rest.slice(0, half);
+    const b = rest.slice(half + 1);
+    if (a.startsWith("a/") && b.startsWith("b/") && a.slice(2) === b.slice(2)) return [a.slice(2), b.slice(2)];
+  }
+  const m = /^("?a\/.*?"?) ("?b\/.*"?)$/.exec(rest);
+  if (m) return [unq(m[1]).slice(2), unq(m[2]).slice(2)];
+  return [rest, rest];
+}
+
+const stripSide = (p) => {
+  const s = p.startsWith('"') && p.endsWith('"') ? p.slice(1, -1).replace(/\\(.)/g, "$1") : p;
+  if (s === "/dev/null") return null;
+  return s.replace(/^[ab]\//, "").replace(/\t.*$/, "");
+};
+
+function newFile(oldPath, newPath) {
+  return { oldPath, newPath, path: newPath, status: "modified", binary: false, oldMode: null, newMode: null, hunks: [], add: 0, del: 0 };
+}
+
+const HUNK = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@ ?(.*)$/;
+
+export function parseDiff(text) {
+  const files = [];
+  let f = null;
+  let h = null;
+  let o = 0;
+  let n = 0;
+  let leftOld = 0;
+  let leftNew = 0;
+  const lines = String(text ?? "").split("\n");
+  if (lines.length && lines[lines.length - 1] === "") lines.pop();
+  for (const raw of lines) {
+    const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
+    const inHunk = h && (leftOld > 0 || leftNew > 0);
+    if (inHunk) {
+      const c = line[0];
+      if (c === "+" ) {
+        h.lines.push({ t: "+", text: line.slice(1), o: null, n: n++ });
+        f.add++;
+        leftNew--;
+        continue;
+      }
+      if (c === "-") {
+        h.lines.push({ t: "-", text: line.slice(1), o: o++, n: null });
+        f.del++;
+        leftOld--;
+        continue;
+      }
+      if (c === " " || line === "") {
+        h.lines.push({ t: " ", text: line.slice(1), o: o++, n: n++ });
+        leftOld--;
+        leftNew--;
+        continue;
+      }
+      if (c === "\\") {
+        h.lines.push({ t: "\\", text: line.slice(1).trim(), o: null, n: null });
+        continue;
+      }
+      // Anything else means the hunk header lied about its length; fall through to headers.
+    }
+    if (h && line.startsWith("\\")) {
+      h.lines.push({ t: "\\", text: line.slice(1).trim(), o: null, n: null });
+      continue;
+    }
+    if (line.startsWith("diff --git ")) {
+      const [a, b] = gitPaths(line.slice(11));
+      f = newFile(a, b);
+      files.push(f);
+      h = null;
+      continue;
+    }
+    if (!f) {
+      if (line.startsWith("--- ")) {
+        f = newFile(null, null);
+        files.push(f);
+      } else continue;
+    }
+    const hm = HUNK.exec(line);
+    if (hm) {
+      o = Number(hm[1]);
+      n = Number(hm[3]);
+      leftOld = hm[2] === undefined ? 1 : Number(hm[2]);
+      leftNew = hm[4] === undefined ? 1 : Number(hm[4]);
+      h = { header: line, oldStart: o, newStart: n, section: hm[5], lines: [] };
+      f.hunks.push(h);
+      continue;
+    }
+    if (line.startsWith("--- ")) {
+      if (h) {
+        f = newFile(null, null);
+        files.push(f);
+        h = null;
+      }
+      f.oldPath = stripSide(line.slice(4));
+      if (f.oldPath === null) f.status = "added";
+    } else if (line.startsWith("+++ ")) {
+      f.newPath = stripSide(line.slice(4));
+      if (f.newPath === null) f.status = "deleted";
+    } else if (line.startsWith("new file mode ")) {
+      f.status = "added";
+      f.newMode = line.slice(14);
+    } else if (line.startsWith("deleted file mode ")) {
+      f.status = "deleted";
+      f.oldMode = line.slice(18);
+    } else if (line.startsWith("old mode ")) f.oldMode = line.slice(9);
+    else if (line.startsWith("new mode ")) f.newMode = line.slice(9);
+    else if (line.startsWith("rename from ")) {
+      f.oldPath = line.slice(12);
+      f.status = "renamed";
+    } else if (line.startsWith("rename to ")) {
+      f.newPath = line.slice(10);
+      f.status = "renamed";
+    } else if (line.startsWith("copy from ")) {
+      f.oldPath = line.slice(10);
+      f.status = "copied";
+    } else if (line.startsWith("copy to ")) {
+      f.newPath = line.slice(8);
+      f.status = "copied";
+    } else if (line.startsWith("Binary files ") || line === "GIT binary patch") f.binary = true;
+  }
+  for (const file of files) {
+    file.path = file.newPath ?? file.oldPath ?? "";
+    if (file.status === "modified" && !file.hunks.length && file.oldMode && file.newMode && file.oldMode !== file.newMode) file.status = "mode";
+    for (const hunk of file.hunks) markRuns(hunk.lines, (dels, adds) => pairEmphasis(dels, adds));
+  }
+  return files;
+}
+
+// Calls fn(dels, adds) for each run of "-" lines followed by a run of "+" lines.
+function markRuns(lines, fn) {
+  let i = 0;
+  while (i < lines.length) {
+    if (lines[i].t !== "-") {
+      i++;
+      continue;
+    }
+    const dels = [];
+    while (i < lines.length && lines[i].t === "-") dels.push(lines[i++]);
+    while (i < lines.length && lines[i].t === "\\") i++;
+    const adds = [];
+    while (i < lines.length && lines[i].t === "+") adds.push(lines[i++]);
+    if (adds.length) fn(dels, adds);
+  }
+}
+
+// Mark the changed middle of each paired line as [start, end) offsets, unless almost all of it changed.
+export function emphasis(a, b) {
+  let p = 0;
+  const max = Math.min(a.length, b.length);
+  while (p < max && a[p] === b[p]) p++;
+  let s = 0;
+  while (s < max - p && a[a.length - 1 - s] === b[b.length - 1 - s]) s++;
+  const ea = [p, a.length - s];
+  const eb = [p, b.length - s];
+  const changed = Math.max(ea[1] - ea[0], eb[1] - eb[0]);
+  if (p + s === 0 || changed > 0.7 * Math.max(a.length, b.length)) return [null, null];
+  return [ea[1] > ea[0] ? ea : null, eb[1] > eb[0] ? eb : null];
+}
+
+function pairEmphasis(dels, adds) {
+  const k = Math.min(dels.length, adds.length);
+  for (let i = 0; i < k; i++) [dels[i].em, adds[i].em] = emphasis(dels[i].text, adds[i].text);
+}
+
+// Split view rows: [{ l, r }] where l/r are lines or null. Context lines appear on both sides.
+export function splitRows(hunk) {
+  const rows = [];
+  const lines = hunk.lines;
+  let i = 0;
+  while (i < lines.length) {
+    const ln = lines[i];
+    if (ln.t === " ") {
+      rows.push({ l: ln, r: ln });
+      i++;
+    } else if (ln.t === "\\") {
+      rows.push({ meta: ln.text });
+      i++;
+    } else {
+      const dels = [];
+      const adds = [];
+      while (i < lines.length && lines[i].t === "-") dels.push(lines[i++]);
+      while (i < lines.length && lines[i].t === "\\") i++;
+      while (i < lines.length && lines[i].t === "+") adds.push(lines[i++]);
+      for (let k = 0; k < Math.max(dels.length, adds.length); k++) rows.push({ l: dels[k] ?? null, r: adds[k] ?? null });
+    }
+  }
+  return rows;
+}
+
+export const lineCount = (file) => file.hunks.reduce((s, h) => s + h.lines.length, 0);
+
+export function totals(files) {
+  return files.reduce((t, f) => ({ add: t.add + f.add, del: t.del + f.del }), { add: 0, del: 0 });
+}

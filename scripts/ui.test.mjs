@@ -1,7 +1,909 @@
+// Unit tests for anvil-ui. Run: node --test scripts/ui.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
-import { APP_NAME } from "../dist/app.js";
+import http from "node:http";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
-test("app exports name", () => {
-  assert.equal(APP_NAME, "anvil-ui");
+import { esc, html, join, isSafe } from "../dist/@/lib/html.js";
+import { md, safeUrl } from "../dist/@/lib/md.js";
+import { match, href, encPath, SECTION } from "../dist/@/lib/route.js";
+import { step, initial, HELP, GO } from "../dist/@/lib/keys.js";
+import { isProtected, mergeBody, isMergeBody } from "../dist/@/lib/merge.js";
+import { parseDiff, splitRows, emphasis, totals } from "../dist/@/lib/diff.js";
+import { classify, summary, sorted } from "../dist/@/lib/checks.js";
+import { ago, shortSha, size } from "../dist/@/lib/fmt.js";
+import { TOKENS, CHOICES, source, pick, css, next } from "../dist/@/lib/scheme.js";
+import { createClient, ApiError } from "../dist/@/api/client.js";
+import { createAnvil } from "../dist/@/api/anvil.js";
+import { createCaps, detect, BASE } from "../dist/@/api/caps.js";
+import { createCache } from "../dist/@/store/cache.js";
+import { createLive } from "../dist/@/store/live.js";
+import { createPrefs, SCHEMA } from "../dist/@/store/prefs.js";
+import { createDrafts } from "../dist/@/store/drafts.js";
+import { VIEWS } from "../dist/@/views/index.js";
+import { shell } from "../dist/@/views/shell.js";
+import { mergeSheet } from "../dist/@/views/pr.js";
+import { resolver } from "../dist/@/views/code.js";
+import { parseLabels } from "../dist/@/views/issue.js";
+import { createServer, assetPath, isBackend } from "./serve.mjs";
+import { checkSource, imports, parseArch, layerOf } from "./check-ui.mjs";
+
+// ---------- helpers ----------
+
+const XSS = [
+  "<script>alert(1)</script>",
+  "<img src=x onerror=alert(1)>",
+  '"><svg onload=alert(1)>',
+  "'><iframe src=javascript:alert(1)>",
+  "javascript:alert(1)",
+  "&#106;avascript:alert(1)",
+  "`${alert(1)}`",
+  "<a href=\"javascript:alert(1)\">x</a>",
+  " <style>*{}</style>",
+];
+const H = XSS.join(" ");
+
+const TAGS = new Set("a b br code del div em h1 h2 h3 h4 h5 h6 hr input kbd li main nav ol option p pre section select span strong table tbody td th thead tr ul blockquote button colgroup col header aside textarea label h1".split(" "));
+const ATTR = /^(data-[a-z-]+|aria-[a-z-]+|href|rel|class|id|title|value|placeholder|role|type|colspan|start|disabled|checked|selected|hidden|tabindex|autocomplete|autocapitalize|autocorrect|spellcheck|min|step)$/;
+const unent = (s) => s.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&#96;/g, "`").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+
+// Every tag and attribute in the markup is on the allowlist and every href is safe.
+function assertInert(markup) {
+  const s = String(markup);
+  for (const m of s.matchAll(/<\/?([a-zA-Z][a-zA-Z0-9]*)([^>]*)>/g)) {
+    const [whole, tag, attrs] = m;
+    assert.ok(TAGS.has(tag.toLowerCase()), `unexpected tag <${tag}> in ${whole}`);
+    const rest = attrs.replace(/\s([a-zA-Z][\w:-]*)="([^"]*)"/g, (_, name, val) => {
+      assert.match(name, ATTR, `unexpected attribute ${name} in ${whole}`);
+      if (name === "href") {
+        const u = unent(val);
+        assert.ok(!/^\s*(javascript|data|vbscript)\s*:/i.test(u), `unsafe href ${u}`);
+        assert.ok(u.startsWith("/") || u.startsWith("#") || safeUrl(u) === u, `href ${u} not safe`);
+      }
+      return "";
+    });
+    assert.match(rest.replace(/\s([a-zA-Z][\w-]*)(?=\s|\/?$)/g, (_, n) => (assert.match(n, ATTR, `bare attr ${n}`), "")), /^\s*\/?$/, `junk in tag ${whole}`);
+  }
+}
+
+// ---------- lib/html ----------
+
+test("esc escapes the five HTML specials and backtick", () => {
+  assert.equal(esc(`<a href="x" onclick='y'>&\``), "&lt;a href=&quot;x&quot; onclick=&#39;y&#39;&gt;&amp;&#96;");
+  assert.equal(esc(null), "");
+  assert.equal(esc(0), "0");
+});
+
+test("html`` escapes values, nests Safe, flattens arrays, drops null/false", () => {
+  const inner = html`<b>${"<i>"}</b>`;
+  const out = html`<p title="${'"x'}">${inner}${["<", html`<br>`]}${null}${false}${undefined}</p>`;
+  assert.equal(out.html, '<p title="&quot;x"><b>&lt;i&gt;</b>&lt;<br></p>');
+  assert.ok(isSafe(out));
+});
+
+test("Safe values can't be forged from plain objects", () => {
+  const fake = { html: "<script>x</script>", toString: () => "<script>x</script>" };
+  assert.equal(isSafe(fake), false);
+  assert.equal(html`${fake}`.html, "&lt;script&gt;x&lt;/script&gt;");
+  assert.equal(join(["<", html`<i>`], "<").html, "&lt;&lt;<i>");
+});
+
+// ---------- lib/md ----------
+
+test("safeUrl allows http(s), mailto and relative only", () => {
+  for (const ok of ["https://x.io/a?b#c", "http://x", "mailto:a@b.c", "/a/b", "a/b.md", "#L1", "../x", "?q=1"]) assert.equal(safeUrl(ok), ok, ok);
+  for (const bad of ["javascript:alert(1)", "JAVASCRIPT:x", "data:text/html,x", "vbscript:x", "//evil.com", "java\tscript:x", " javascript:x", "\\\\evil", "&#106;avascript:x", "x:y", "", "file:///etc"])
+    assert.equal(safeUrl(bad), null, bad);
+});
+
+test("md renders the supported subset", () => {
+  const out = md(
+    "# Title\n\nSome **bold** _em_ ~~del~~ `code` and [link](https://x.io).\n\n- a\n- [x] done\n- [ ] todo\n\n1. one\n2. two\n\n> quote\n\n```js\nlet a = 1 < 2;\n```\n\n| a | b |\n|---|---|\n| 1 | `|` |\n\n---\nFixes #12 at abc1234f",
+    { repo: "r", commits: true },
+  ).html;
+  for (const want of [
+    "<h1>Title</h1>",
+    "<strong>bold</strong>",
+    "<em>em</em>",
+    "<del>del</del>",
+    "<code>code</code>",
+    '<a href="https://x.io" rel="noopener noreferrer">link</a>',
+    "<ul><li>a</li>",
+    '<li class="task"><input type="checkbox" disabled checked> done</li>',
+    '<li class="task"><input type="checkbox" disabled> todo</li>',
+    "<ol><li>one</li><li>two</li></ol>",
+    "<blockquote><p>quote</p></blockquote>",
+    '<pre><code data-lang="js">let a = 1 &lt; 2;</code></pre>',
+    "<th>a</th>",
+    "<hr>",
+    '<a href="/r/issues/12">#12</a>',
+    '<a class="sha" href="/r/commit/abc1234f">abc1234</a>',
+  ])
+    assert.ok(out.includes(want), `missing ${want} in\n${out}`);
+  assertInert(out);
+});
+
+test("md keeps raw HTML and unsafe links inert, in every construct", () => {
+  const constructs = [
+    (x) => x,
+    (x) => `# ${x}`,
+    (x) => `- ${x}`,
+    (x) => `> ${x}`,
+    (x) => `**${x}**`,
+    (x) => `[${x}](https://ok)`,
+    (x) => `[ok](${x})`,
+    (x) => `\`${x}\``,
+    (x) => `\`\`\`${x}\n${x}\n\`\`\``,
+    (x) => `| ${x} |\n|---|\n| ${x} |`,
+    (x) => `<${x}>`,
+  ];
+  for (const x of XSS) for (const c of constructs) assertInert(md(c(x), { repo: "r", commits: true }));
+  assert.ok(!md("[x](javascript:alert(1))").html.includes("href"));
+  assert.ok(!md("[x](//evil.com)").html.includes("href"));
+  assert.ok(md("<b>hi</b>").html.includes("&lt;b&gt;hi&lt;/b&gt;"));
+});
+
+test("md survives deep nesting and odd input", () => {
+  assertInert(md("> ".repeat(50) + "x"));
+  assertInert(md("- ".repeat(50) + "x"));
+  assertInert(md("*".repeat(500) + "x" + "_".repeat(500)));
+  assert.equal(md("").html, "");
+  assert.equal(md(null).html, "");
+});
+
+test("md rel() rewrites relative links and its output is re-checked", () => {
+  const rel = resolver("r", "main", "docs");
+  assert.ok(md("[d](design.md#x)", { rel }).html.includes('href="/r/blob/main/docs/design.md#x"'));
+  assert.ok(md("[up](../README.md)", { rel }).html.includes('href="/r/blob/main/README.md"'));
+  assert.ok(!md("[x](y)", { rel: () => "javascript:alert(1)" }).html.includes("href"));
+});
+
+// ---------- lib/route ----------
+
+test("route table matches every view", () => {
+  const cases = [
+    ["/", "", "repos", {}],
+    ["/", "?view=events", "events", {}],
+    ["/anvil", "", "repo", { repo: "anvil" }],
+    ["/anvil/pulls", "", "prs", { repo: "anvil", all: false }],
+    ["/anvil/pulls", "?state=all", "prs", { repo: "anvil", all: true }],
+    ["/anvil/pulls/3", "", "pr", { repo: "anvil", n: 3, tab: "conversation" }],
+    ["/anvil/pulls/3/files", "", "pr", { repo: "anvil", n: 3, tab: "files" }],
+    ["/anvil/pulls/3/checks", "", "pr", { repo: "anvil", n: 3, tab: "checks" }],
+    ["/anvil/issues", "?q=bug", "issues", { repo: "anvil", all: false, q: "bug" }],
+    ["/anvil/issues/new", "", "issuenew", { repo: "anvil" }],
+    ["/anvil/issues/7", "", "issue", { repo: "anvil", n: 7 }],
+    ["/anvil/branches", "", "branches", { repo: "anvil" }],
+    ["/anvil/tree", "", "tree", { repo: "anvil", rest: "" }],
+    ["/anvil/tree/drover/issue-1/src/a%20b.rs", "", "tree", { repo: "anvil", rest: "drover/issue-1/src/a b.rs" }],
+    ["/anvil/blob/main/README.md", "", "blob", { repo: "anvil", rest: "main/README.md" }],
+    ["/anvil/commits/main", "?skip=50", "commits", { repo: "anvil", ref: "main", skip: 50 }],
+    ["/anvil/commit/abc1234", "", "commit", { repo: "anvil", sha: "abc1234" }],
+    ["/anvil/compare/main...staging", "", "compare", { repo: "anvil", spec: "main...staging", base: "main", head: "staging", threeDot: true }],
+    ["/anvil/compare/main..drover/x", "", "compare", { repo: "anvil", spec: "main..drover/x", base: "main", head: "drover/x", threeDot: false }],
+  ];
+  for (const [p, q, view, params] of cases) assert.deepEqual(match(p, q), { view, params }, p + q);
+});
+
+test("route rejects bad input", () => {
+  for (const p of ["/anvil/pulls/0", "/anvil/pulls/x", "/anvil/pulls/3/nope", "/anvil/issues/1/2", "/api/x", "/git/x", "/mcp", "/.hidden", "/a..b", "/anvil/nope", "/anvil/commit/zzz", "/anvil/compare/main", "/%E0%A4%A", "/anvil/blob/main"])
+    assert.equal(match(p).view, "notfound", p);
+});
+
+test("href builders round-trip through match", () => {
+  const r = "my.repo";
+  const rt = (u) => {
+    const url = new URL(u, "http://x");
+    return match(url.pathname, url.search);
+  };
+  assert.deepEqual(rt(href.pr(r, 4, "files")).params, { repo: r, n: 4, tab: "files" });
+  assert.deepEqual(rt(href.pr(r, 4)).params, { repo: r, n: 4, tab: "conversation" });
+  assert.deepEqual(rt(href.issues(r, true, "a b")).params, { repo: r, all: true, q: "a b" });
+  assert.equal(rt(href.tree(r, "drover/issue-1", "src/x y.rs")).params.rest, "drover/issue-1/src/x y.rs");
+  assert.equal(rt(href.blob(r, "main", "a/#b?.md")).params.rest, "main/a/#b?.md");
+  assert.deepEqual(rt(href.commits(r, "feat/x", 100)).params, { repo: r, ref: "feat/x", skip: 100 });
+  assert.equal(rt(href.compare(r, "main", "drover/x")).params.head, "drover/x");
+  assert.equal(href.events(), "/?view=events");
+  assert.equal(encPath("/a b/c/"), "a%20b/c");
+});
+
+// ---------- lib/keys ----------
+
+const key = (k, extra = {}) => ({ key: k, ctrl: false, meta: false, alt: false, typing: false, t: 1000, ...extra });
+const run = (...evs) => {
+  let s = initial();
+  const acts = [];
+  for (const e of evs) {
+    const r = step(s, e);
+    s = r.state;
+    acts.push(r.action);
+  }
+  return acts;
+};
+
+test("g sequences go to sections; timeout resets", () => {
+  for (const [k, to] of Object.entries(GO)) assert.deepEqual(run(key("g"), key(k, { t: 1500 }))[1], { type: "go", to });
+  assert.deepEqual(run(key("g"), key("p", { t: 5000 }))[1], { type: "file", dir: -1 });
+});
+
+test("keys are ignored while typing or with modifiers, except Esc and Ctrl/Cmd+Enter", () => {
+  assert.equal(run(key("j", { typing: true }))[0], null);
+  assert.equal(run(key("j", { meta: true }))[0], null);
+  assert.deepEqual(run(key("Escape", { typing: true }))[0], { type: "escape" });
+  assert.deepEqual(run(key("Enter", { typing: true, meta: true }))[0], { type: "submit" });
+  assert.deepEqual(run(key("Enter", { typing: true, ctrl: true }))[0], { type: "submit" });
+  assert.equal(run(key("Enter", { typing: true }))[0], null);
+});
+
+test("no key merges: m only opens the sheet", () => {
+  assert.deepEqual(run(key("m"))[0], { type: "open-merge-sheet" });
+  const all = [];
+  for (const k of "abcdefghijklmnopqrstuvwxyz0123456789?/".split("")) {
+    all.push(...run(key(k)), ...run(key("g"), key(k)), ...run(key("Enter", { meta: true })));
+  }
+  assert.ok(all.every((a) => !a || !/merge/.test(a.type) || a.type === "open-merge-sheet"));
+  assert.ok(HELP.length > 10);
+});
+
+// ---------- lib/merge ----------
+
+test("isProtected mirrors anvil merge_pr exactly", () => {
+  assert.equal(isProtected("main"), true);
+  assert.equal(isProtected("master"), true);
+  for (const b of ["staging", "Main", "main2", " main", "drover/main", ""]) assert.equal(isProtected(b), false, b);
+});
+
+test("mergeBody sends allow_main only when the protected name is typed exactly", () => {
+  assert.deepEqual({ ...mergeBody({ base: "staging", actor: "me" }) }, { actor: "me" });
+  assert.deepEqual({ ...mergeBody({ base: "staging", typed: "staging" }) }, {});
+  for (const typed of ["", "mai", "Main", "main ", " main", "master"]) assert.equal(mergeBody({ base: "main", typed }), null, typed);
+  assert.deepEqual({ ...mergeBody({ base: "main", typed: "main", actor: "me" }) }, { allow_main: true, actor: "me" });
+  assert.deepEqual({ ...mergeBody({ base: "master", typed: "master" }) }, { allow_main: true });
+  const b = mergeBody({ base: "main", typed: "main" });
+  assert.ok(Object.isFrozen(b) && isMergeBody(b));
+  assert.equal(isMergeBody({ allow_main: true }), false);
+});
+
+// ---------- api ----------
+
+function stubFetch(responses = {}) {
+  const calls = [];
+  const f = async (url, init) => {
+    calls.push({ url, method: init.method, body: init.body === undefined ? undefined : JSON.parse(init.body), headers: init.headers });
+    const r = typeof responses === "function" ? responses(url, init) : responses[url] ?? { status: 200, body: "[]" };
+    if (r instanceof Error) throw r;
+    return { ok: r.status < 400, status: r.status, statusText: r.statusText || "", text: async () => r.body };
+  };
+  return { f, calls };
+}
+
+test("api functions hit the right method, path and body", async () => {
+  const { f, calls } = stubFetch(() => ({ status: 200, body: "{}" }));
+  const a = createAnvil(createClient(f), { actor: () => "me" });
+  await a.repos();
+  await a.issues("r", true);
+  await a.issues("r", false);
+  await a.issue("r", 2);
+  await a.createIssue("r", { title: "t", body: "b", labels: ["x"] });
+  await a.updateIssue("r", 2, { state: "closed", nope: 1 });
+  await a.comments("r", 2);
+  await a.comment("r", 2, "hi");
+  await a.prs("r", true);
+  await a.pr("r", 3);
+  await a.prDiff("r", 3);
+  await a.checks("r", "abc");
+  await a.events("r", 50);
+  await a.events("", 10);
+  await a.branches("r");
+  await a.tree("r", "drover/x/src/a b");
+  await a.blob("r", "main/x.md");
+  await a.commits("r", "feat/x", 50, 50);
+  await a.commit("r", "abc");
+  await a.compare("r", "main", "drover/x");
+  await a.merge("r", 3, mergeBody({ base: "main", typed: "main", actor: "me" }));
+  const got = calls.map((c) => [c.method, c.url, c.body]);
+  assert.deepEqual(got, [
+    ["GET", "/api/v1/repos", undefined],
+    ["GET", "/api/v1/repos/r/issues?open=true", undefined],
+    ["GET", "/api/v1/repos/r/issues?open=false", undefined],
+    ["GET", "/api/v1/repos/r/issues/2", undefined],
+    ["POST", "/api/v1/repos/r/issues", { title: "t", body: "b", labels: ["x"], actor: "me" }],
+    ["PATCH", "/api/v1/repos/r/issues/2", { actor: "me", state: "closed" }],
+    ["GET", "/api/v1/repos/r/issues/2/comments", undefined],
+    ["POST", "/api/v1/repos/r/issues/2/comments", { body: "hi", author: "me" }],
+    ["GET", "/api/v1/repos/r/prs?open=true", undefined],
+    ["GET", "/api/v1/repos/r/prs/3", undefined],
+    ["GET", "/api/v1/repos/r/prs/3/diff", undefined],
+    ["GET", "/api/v1/repos/r/checks/abc", undefined],
+    ["GET", "/api/v1/events?limit=50&repo=r", undefined],
+    ["GET", "/api/v1/events?limit=10", undefined],
+    ["GET", "/api/v1/repos/r/branches", undefined],
+    ["GET", "/api/v1/repos/r/tree/drover/x/src/a%20b", undefined],
+    ["GET", "/api/v1/repos/r/blob/main/x.md", undefined],
+    ["GET", "/api/v1/repos/r/commits/feat/x?limit=50&skip=50", undefined],
+    ["GET", "/api/v1/repos/r/commit/abc", undefined],
+    ["GET", "/api/v1/repos/r/compare/main...drover/x", undefined],
+    ["POST", "/api/v1/repos/r/prs/3/merge", { allow_main: true, actor: "me" }],
+  ]);
+  assert.equal(calls[4].headers["Content-Type"], "application/json");
+});
+
+test("merge refuses a hand-built body and never calls the server", async () => {
+  const { f, calls } = stubFetch();
+  const a = createAnvil(createClient(f));
+  await assert.rejects(a.merge("r", 1, { allow_main: true }), TypeError);
+  await assert.rejects(a.merge("r", 1, Object.freeze({ allow_main: true })), TypeError);
+  await assert.rejects(a.merge("r", 1, null), TypeError);
+  assert.equal(calls.length, 0);
+  await a.merge("r", 1, mergeBody({ base: "staging" }));
+  assert.deepEqual(calls[0].body, {});
+});
+
+test("client errors carry the status and the server's message verbatim", async () => {
+  const req = createClient(
+    stubFetch({
+      "/api/v1/a": { status: 400, body: '{"error":"refusing to merge PR #1 directly into `main` without allow_main"}' },
+      "/api/v1/b": { status: 404, body: "" },
+      "/api/v1/c": { status: 200, body: "<html>" },
+      "/api/v1/d": new TypeError("fetch failed"),
+    }).f,
+  );
+  await assert.rejects(req("GET", "/a"), (e) => e instanceof ApiError && e.status === 400 && e.message.includes("without allow_main"));
+  await assert.rejects(req("GET", "/b"), (e) => e.status === 404);
+  await assert.rejects(req("GET", "/c"), (e) => e.message.includes("not json"));
+  await assert.rejects(req("GET", "/d"), (e) => e.status === 0);
+});
+
+test("caps: health features win, else browse is probed via /branches", async () => {
+  const api = (health, branches) => ({ health: async () => health, branches: async () => branches() });
+  assert.ok((await detect(api({ features: ["browse"] }, () => []), [])).has("browse"));
+  assert.ok((await detect(api({ ok: true }, () => []), [{ name: "r" }])).has("browse"));
+  const no = await detect(api({ ok: true }, () => Promise.reject(new ApiError(404, "404"))), [{ name: "r" }]);
+  assert.equal(no.has("browse"), false);
+  assert.ok(no.has("prs"));
+  assert.equal((await detect(api({ ok: true }, () => []), [])).has("browse"), false);
+  assert.deepEqual(createCaps().list(), BASE);
+});
+
+// ---------- lib/diff ----------
+
+const DIFF = [
+  "diff --git a/src/a b.rs b/src/a b.rs",
+  "index 1..2 100644",
+  "--- a/src/a b.rs",
+  "+++ b/src/a b.rs",
+  "@@ -1,4 +1,5 @@ fn main() {",
+  " keep",
+  "-let x = 1;",
+  "+let x = 2;",
+  "+new line",
+  "--- not a header",
+  " tail",
+  "\\ No newline at end of file",
+  "diff --git a/old.txt b/new.txt",
+  "similarity index 90%",
+  "rename from old.txt",
+  "rename to new.txt",
+  "diff --git a/img.png b/img.png",
+  "new file mode 100644",
+  "Binary files /dev/null and b/img.png differ",
+  "diff --git a/gone.txt b/gone.txt",
+  "deleted file mode 100644",
+  "--- a/gone.txt",
+  "+++ /dev/null",
+  "@@ -1 +0,0 @@",
+  "-bye\r",
+  "diff --git a/run.sh b/run.sh",
+  "old mode 100644",
+  "new mode 100755",
+  "",
+].join("\n");
+
+test("parseDiff handles content, rename, binary, delete, mode, CRLF and '---' content lines", () => {
+  const files = parseDiff(DIFF);
+  assert.deepEqual(
+    files.map((f) => [f.path, f.status, f.add, f.del, f.binary]),
+    [
+      ["src/a b.rs", "modified", 2, 2, false],
+      ["new.txt", "renamed", 0, 0, false],
+      ["img.png", "added", 0, 0, true],
+      ["gone.txt", "deleted", 0, 1, false],
+      ["run.sh", "mode", 0, 0, false],
+    ],
+  );
+  const h = files[0].hunks[0];
+  assert.equal(h.section, "fn main() {");
+  assert.deepEqual(
+    h.lines.map((l) => [l.t, l.o, l.n, l.text]),
+    [
+      [" ", 1, 1, "keep"],
+      ["-", 2, null, "let x = 1;"],
+      ["+", null, 2, "let x = 2;"],
+      ["+", null, 3, "new line"],
+      ["-", 3, null, "-- not a header"],
+      [" ", 4, 4, "tail"],
+      ["\\", null, null, "No newline at end of file"],
+    ],
+  );
+  assert.deepEqual(h.lines[1].em, [8, 9]);
+  assert.deepEqual(h.lines[2].em, [8, 9]);
+  assert.equal(files[3].hunks[0].lines[0].text, "bye");
+  assert.equal(files[0].oldPath, "src/a b.rs");
+  assert.equal(files[1].oldPath, "old.txt");
+  assert.deepEqual(totals(files), { add: 2, del: 3 });
+  assert.deepEqual(parseDiff(""), []);
+  assert.deepEqual(parseDiff(null), []);
+});
+
+test("splitRows pairs deletions with additions and keeps context on both sides", () => {
+  const rows = splitRows(parseDiff(DIFF)[0].hunks[0]);
+  assert.deepEqual(
+    rows.map((r) => (r.meta !== undefined ? ["meta"] : [r.l?.text ?? null, r.r?.text ?? null])),
+    [["keep", "keep"], ["let x = 1;", "let x = 2;"], [null, "new line"], ["-- not a header", null], ["tail", "tail"], ["meta"]],
+  );
+});
+
+test("emphasis marks the changed middle, skips near-total rewrites", () => {
+  assert.deepEqual(emphasis("abcXdef", "abcYYdef"), [[3, 4], [3, 5]]);
+  assert.deepEqual(emphasis("abc", "xyz"), [null, null]);
+  assert.deepEqual(emphasis("abc", "abcd"), [null, [3, 4]]);
+});
+
+// ---------- lib/checks, fmt, scheme ----------
+
+test("check states map to ok/warn/bad/other", () => {
+  for (const s of ["success", "pass", "PASSED", "ok"]) assert.equal(classify(s), "ok", s);
+  for (const s of ["pending", "queued", "running", "in_progress"]) assert.equal(classify(s), "warn", s);
+  for (const s of ["fail", "failure", "error", "cancelled"]) assert.equal(classify(s), "bad", s);
+  for (const s of ["skipped", "", null, "weird"]) assert.equal(classify(s), "other", String(s));
+  const runs = [{ name: "b", state: "pass" }, { name: "a", state: "fail" }, { name: "c", state: "running" }, { name: "d", state: "?" }];
+  assert.deepEqual(summary(runs), { ok: 1, warn: 1, bad: 1, other: 1, total: 4 });
+  assert.deepEqual(sorted(runs).map((r) => r.name), ["a", "c", "d", "b"]);
+});
+
+test("fmt", () => {
+  const now = 1_800_000_000;
+  assert.deepEqual([30, 90, 7200, 86400 * 3, 86400 * 60, 86400 * 800].map((d) => ago(now - d, now)), ["now", "1m", "2h", "3d", "2mo", "2y"]);
+  assert.equal(ago(0, now), "");
+  assert.equal(shortSha("abcdef0123"), "abcdef0");
+  assert.equal(size(2048), "2.0 KB");
+});
+
+test("scheme: every shipped file has every token; auto follows the OS", () => {
+  const dir = new URL("../dist/@/schemes/", import.meta.url);
+  const load = (n) => JSON.parse(fs.readFileSync(new URL(`${n}.json`, dir), "utf8"));
+  for (const c of CHOICES) {
+    for (const dark of [true, false]) {
+      const [file, variant] = source(c, dark);
+      const s = pick(load(file), variant);
+      assert.ok(s, `${c} ${dark}`);
+      for (const t of TOKENS) assert.match(s.tokens[t], /^#[0-9a-f]{3,8}$/i, `${c} ${t}`);
+    }
+  }
+  assert.equal(pick(load("clean"), source("auto", true)[1]).colorScheme, "dark");
+  assert.equal(pick(load("clean"), source("auto", false)[1]).colorScheme, "light");
+  assert.deepEqual(source("bogus", true), ["clean", "dark"]);
+  assert.equal(next("paper"), "auto");
+});
+
+test("scheme css drops anything that isn't a known token with a colour value", () => {
+  const out = css({ colorScheme: "dark", tokens: { "--bg": "#000", "--fg": "red;}body{display:none", "--evil": "#fff" } });
+  assert.equal(out, ":root{color-scheme:dark;--bg:#000}");
+});
+
+// ---------- store ----------
+
+const flush = () => new Promise((r) => setImmediate(r));
+
+test("cache: serves stale data, dedupes in-flight, refetches only on-screen keys on tick", async () => {
+  let n = 0;
+  const changes = [];
+  const c = createCache({ onChange: (k) => changes.push(k) });
+  const load = () => Promise.resolve(++n);
+  c.begin();
+  assert.equal(c.read("a", load).loading, true);
+  c.read("a", load);
+  c.end();
+  await flush();
+  assert.equal(n, 1);
+  assert.deepEqual(changes, ["a"]);
+  c.begin();
+  assert.equal(c.read("a", load).data, 1);
+  c.read("b", load);
+  c.read("d@sha", load, { immutable: true });
+  c.end();
+  await flush();
+  assert.equal(n, 3);
+  c.begin();
+  c.read("a", load);
+  c.end();
+  c.tick();
+  await flush();
+  assert.equal(n, 4, "only a (on screen) refetched");
+  assert.equal(c.peek("a"), 4);
+  c.begin();
+  assert.equal(c.read("b", load).data, 2, "stale b served immediately");
+  assert.equal(c.read("d@sha", load, { immutable: true }).loading, false, "immutable not refetched");
+  c.end();
+  await flush();
+  assert.equal(n, 5);
+});
+
+test("cache: aborts requests no render wants, keeps errors without losing data", async () => {
+  const c = createCache();
+  let aborted = false;
+  c.begin();
+  c.read("slow", (signal) => new Promise((_, rej) => signal.addEventListener("abort", () => ((aborted = true), rej(Object.assign(new Error("x"), { name: "AbortError" }))))));
+  c.end();
+  c.begin();
+  c.end();
+  assert.ok(aborted);
+  let fail = false;
+  c.begin();
+  c.read("k", () => (fail ? Promise.reject(new Error("boom")) : Promise.resolve("v")));
+  c.end();
+  await flush();
+  fail = true;
+  c.invalidate("k");
+  await flush();
+  c.begin();
+  const e = c.read("k", () => Promise.reject(new Error("boom")));
+  c.end();
+  assert.equal(e.data, "v");
+  assert.equal(e.error.message, "boom");
+});
+
+test("cache: LRU evicts beyond the cap but never on-screen keys", async () => {
+  const c = createCache({ cap: 3 });
+  for (const k of ["a", "b", "c", "d", "e"]) {
+    c.begin();
+    c.read(k, async () => k);
+    c.end();
+    await flush();
+  }
+  assert.equal(c.size(), 3);
+  assert.deepEqual(c.keys(), ["c", "d", "e"]);
+});
+
+class FakeES {
+  static last = null;
+  constructor(url) {
+    this.url = url;
+    this.readyState = 0;
+    this.h = {};
+    this.closed = false;
+    FakeES.last = this;
+  }
+  addEventListener(t, f) {
+    (this.h[t] ||= []).push(f);
+  }
+  emit(t, ev = {}) {
+    for (const f of this.h[t] || []) f(ev);
+  }
+  close() {
+    this.closed = true;
+    this.readyState = 2;
+  }
+}
+
+test("live: init/tick updates, retry while reconnecting, backoff when closed", () => {
+  const states = [];
+  const updates = [];
+  const timers = [];
+  const live = createLive({
+    EventSourceImpl: FakeES,
+    onUpdate: (k) => updates.push(k),
+    onState: (s) => states.push(s),
+    timers: { set: (f, ms) => (timers.push([f, ms]), timers.length), clear: () => {} },
+  });
+  live.start();
+  const es = FakeES.last;
+  assert.equal(es.url, "/api/v1/stream");
+  es.emit("open");
+  es.emit("update", { data: "init" });
+  es.emit("update", { data: "tick" });
+  assert.deepEqual(updates, ["init", "tick"]);
+  es.readyState = 0;
+  es.emit("error");
+  es.readyState = 2;
+  es.emit("error");
+  assert.deepEqual(states, ["retry", "live", "retry", "down"]);
+  assert.equal(timers[0][1], 1000);
+  timers[0][0]();
+  FakeES.last.readyState = 2;
+  FakeES.last.emit("error");
+  assert.equal(timers[1][1], 2000);
+  live.stop();
+  assert.equal(live.state(), "off");
+});
+
+function memStorage(init = {}) {
+  const m = new Map(Object.entries(init));
+  return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k), m };
+}
+
+test("prefs: defaults, corrupt values fall back, invalid sets refused, no allow_main", () => {
+  const p = createPrefs(memStorage({ "anvil.scheme": '"paper"', "anvil.collapse": "nope", "anvil.diff": "{bad json" }));
+  assert.equal(p.get("scheme"), "paper");
+  assert.equal(p.get("collapse"), 400);
+  assert.equal(p.get("diff"), "unified");
+  assert.equal(p.set("collapse", 5), false);
+  assert.equal(p.set("collapse", 1000), true);
+  assert.equal(p.get("collapse"), 1000);
+  assert.equal(p.set("actor", "<script>"), false);
+  assert.throws(() => p.set("allow_main", true));
+  assert.ok(!Object.keys(SCHEMA).some((k) => /main|merge/.test(k)));
+  const broken = createPrefs({ getItem: () => { throw new Error("denied"); }, setItem: () => { throw new Error("denied"); } });
+  assert.equal(broken.get("scheme"), "auto");
+  assert.equal(broken.set("scheme", "paper"), false);
+});
+
+test("drafts persist, and fall back to memory when storage fails", () => {
+  const s = memStorage();
+  const d = createDrafts(s);
+  d.set("c:r#1", "hello");
+  assert.equal(createDrafts(s).get("c:r#1"), "hello");
+  d.clear("c:r#1");
+  assert.equal(d.get("c:r#1"), "");
+  const dead = createDrafts({ getItem: () => { throw new Error(); }, setItem: () => { throw new Error(); }, removeItem: () => {} });
+  dead.set("k", "v");
+  assert.equal(dead.get("k"), "v");
+});
+
+// ---------- views ----------
+
+const NOW = 1_800_000_000;
+const SHA = "a".repeat(40);
+
+function ctxFor(route, data = {}, opts = {}) {
+  const repos = data.repos;
+  return {
+    route,
+    ui: { open: {}, mdMode: {}, sheet: null, typed: "", busy: null, err: null, q: "", ...opts.ui },
+    prefs: { ...Object.fromEntries(Object.entries(SCHEMA).map(([k, v]) => [k, v.def])), ...opts.prefs },
+    caps: createCaps(opts.browse ? [...BASE, "browse"] : BASE),
+    drafts: createDrafts(memStorage(opts.drafts || {})),
+    now: NOW,
+    wide: opts.wide ?? false,
+    live: "live",
+    repos,
+    reposEntry: { has: Boolean(repos), data: repos },
+    data: (k) => (k in data ? { has: true, data: data[k], error: null, loading: false } : { has: false, data: undefined, error: null, loading: true }),
+  };
+}
+
+const evilRepo = { name: "r", path: H, default_branch: "main", branches: ["main", "staging", H], open_issues: 2, open_prs: 1 };
+const evilIssue = { repo: "r", number: 1, title: H, body: H, state: "open", labels: [H], created_at: NOW - 60, updated_at: NOW, closed_at: null };
+const evilPr = (base = "main") => ({ repo: "r", number: 2, issue: 1, head_branch: H, base_branch: base, title: H, body: H, head_sha: SHA, state: "open", labels: [H], merge_sha: null, created_at: NOW - 99, updated_at: NOW, merged_at: null });
+const evilComment = { id: 1, repo: "r", number: 1, author: H, body: H, created_at: NOW };
+const evilCheck = { repo: "r", sha: SHA, name: H, state: H, summary: H, updated_at: NOW };
+const evilEvents = ["issue.opened", "issue.updated", "issue.commented", "pr.opened", "pr.synchronize", "pr.merged", "check.updated", "repo.mirrored", H].map((kind, i) => ({
+  seq: i,
+  ts: NOW - i,
+  repo: i === 0 ? H : "r",
+  kind,
+  actor: H,
+  data: { number: 2, title: H, state: H, head: H, base: H, sha: SHA, name: H, merge_sha: H, branch: H, remote: H },
+}));
+const evilDiff = { diff: `diff --git a/${H} b/${H}\n--- a/${H}\n+++ b/${H}\n@@ -1 +1 @@ ${H}\n-${H}\n+${H}x\n` };
+const browse = {
+  branches: [{ name: H, sha: SHA, default: false, ahead: 1, behind: 2, summary: H, author: H, timestamp: NOW }, { name: "main", sha: SHA, default: true, ahead: 0, behind: 0, summary: "s", author: "a", timestamp: NOW }],
+  tree: { ref: "main", commit: SHA, path: "", sha: SHA, entries: [{ name: H, path: H, kind: "tree", mode: "040000", size: null, sha: SHA }, { name: H, path: `x/${H}`, kind: "blob", mode: "100644", size: 10, sha: SHA }, { name: H, path: H, kind: "commit", mode: "160000", size: null, sha: SHA }], readme: { name: "README.md", path: "README.md", content: H } },
+  blob: { ref: "main", commit: SHA, path: `x/${H}.rs`, name: `${H}.rs`, sha: SHA, size: 10, binary: false, too_large: false, lines: 2, content: `${H}\n${H}` },
+  commit: { sha: SHA, short_sha: H, parents: [SHA], author_name: H, author_email: H, author_time: NOW, committer_name: H, committer_email: H, committer_time: NOW, summary: H, body: H, files: [], stats: {}, diff: evilDiff.diff, diff_truncated: true },
+};
+browse.log = { ref: "main", commit: SHA, commits: [browse.commit], has_more: true };
+browse.compare = { base: "main", head: "staging", base_sha: SHA, head_sha: SHA, merge_base: SHA, three_dot: true, ahead_by: 1, behind_by: 0, commits: [browse.commit], files: [], stats: {}, diff: evilDiff.diff, diff_truncated: false };
+
+const DATA = {
+  repos: [evilRepo],
+  "events::200": evilEvents,
+  "events::100": evilEvents,
+  "events:r:200": evilEvents,
+  "prs:r:true": [evilPr()],
+  "prs:r:false": [evilPr()],
+  [`checks:r:${SHA}`]: [evilCheck, { ...evilCheck, state: "fail" }],
+  "issues:r:true": [evilIssue],
+  "issue:r:1": evilIssue,
+  "comments:r:1": [evilComment],
+  "pr:r:2": evilPr(),
+  [`diff:r:2@${SHA}`]: evilDiff,
+  "branches:r": browse.branches,
+  "tree:r:main": browse.tree,
+  "blob:r:main/x.rs": browse.blob,
+  "commits:r:main:0": browse.log,
+  [`commit:r:${SHA}`]: browse.commit,
+  "compare:r:main...staging": browse.compare,
+};
+
+const ROUTES = [
+  "/",
+  "/?view=events",
+  "/r/pulls",
+  "/r/pulls/2",
+  "/r/pulls/2/files",
+  "/r/pulls/2/checks",
+  "/r/issues",
+  "/r/issues/1",
+  "/r/issues/new",
+  "/r/branches",
+  "/r/tree",
+  "/r/blob/main/x.rs",
+  "/r/commits",
+  `/r/commit/${SHA}`,
+  "/r/compare/main...staging",
+  "/r/nope",
+];
+
+test("every route view has a renderer", () => {
+  for (const v of [...Object.keys(SECTION), "repo", "notfound"]) assert.equal(typeof VIEWS[v], "function", v);
+});
+
+test("every view renders hostile data inert, phone and desktop, with and without browse", () => {
+  for (const p of ROUTES) {
+    const u = new URL(p, "http://x");
+    const route = match(u.pathname, u.search);
+    for (const opts of [{}, { browse: true, wide: true, prefs: { diff: "split" } }, { browse: true, ui: { sheet: "merge", typed: "main" } }, { ui: { sheet: "settings" } }, { ui: { sheet: "help" } }]) {
+      const ctx = ctxFor(route, DATA, opts);
+      const page = VIEWS[route.view](ctx);
+      assert.ok(isSafe(page.body), `${p} body is html\`\``);
+      const out = shell(ctx, page);
+      assertInert(out.html);
+      assert.ok(!out.html.includes("<script"), p);
+    }
+  }
+});
+
+test("views show loading and empty states", () => {
+  const ctx = ctxFor(match("/r/pulls"), {});
+  assert.ok(VIEWS.prs(ctx).body.html.includes('aria-busy="true"'));
+  const empty = ctxFor(match("/r/issues"), { "issues:r:true": [] });
+  assert.ok(VIEWS.issues(empty).body.html.includes("no open issues"));
+  assert.ok(VIEWS.tree(ctxFor(match("/r/tree"), DATA)).body.html.includes("not available on this server"));
+});
+
+test("browse tabs appear only when the server supports them", () => {
+  const route = match("/r/pulls");
+  const without = shell(ctxFor(route, DATA), VIEWS.prs(ctxFor(route, DATA))).html;
+  const withB = shell(ctxFor(route, DATA, { browse: true }), VIEWS.prs(ctxFor(route, DATA, { browse: true }))).html;
+  assert.ok(!without.includes(">code<") && !without.includes(">commits<"));
+  assert.ok(withB.includes(">code<") && withB.includes(">commits<"));
+});
+
+test("merge sheet: protected base needs the typed name; others don't show the input", () => {
+  const runs = [{ name: "c", state: "fail", summary: "", updated_at: NOW }];
+  const prot = (typed) => mergeSheet(evilPr("main"), runs, { typed, busy: null, err: null }).html;
+  assert.match(prot(""), /data-ui="typed"/);
+  assert.match(prot(""), /<button[^>]*data-act="merge-confirm"[^>]* disabled/);
+  assert.match(prot("mai"), /<button[^>]*data-act="merge-confirm"[^>]* disabled/);
+  assert.doesNotMatch(prot("main"), /<button[^>]*data-act="merge-confirm"[^>]* disabled/);
+  assert.match(prot(""), /merge into main/);
+  const open = mergeSheet(evilPr("staging"), [], { typed: "", busy: null, err: null }).html;
+  assert.doesNotMatch(open, /data-ui="typed"/);
+  assert.doesNotMatch(open, /<button[^>]*data-act="merge-confirm"[^>]* disabled/);
+  assert.match(prot(""), /✕ c/, "failing checks listed");
+});
+
+test("PR files tab collapses large files and uses split only on wide screens", () => {
+  const route = match("/r/pulls/2/files");
+  const big = { diff: `diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,0 +1,30 @@\n${Array.from({ length: 30 }, (_, i) => `+${i}`).join("\n")}\n` };
+  const data = { ...DATA, [`diff:r:2@${SHA}`]: big };
+  assert.match(VIEWS.pr(ctxFor(route, data, { prefs: { collapse: 20 } })).body.html, /show 30 lines/);
+  assert.match(VIEWS.pr(ctxFor(route, data, { prefs: { collapse: 20 }, ui: { open: { x: true } } })).body.html, /table class="diff u"/);
+  assert.match(VIEWS.pr(ctxFor(route, data, { wide: true, prefs: { diff: "split" } })).body.html, /table class="diff s"/);
+  assert.match(VIEWS.pr(ctxFor(route, data, { wide: false, prefs: { diff: "split" } })).body.html, /table class="diff u"/);
+});
+
+test("composer keeps the draft text and previews it as markdown", () => {
+  const route = match("/r/issues/1");
+  const drafts = { "anvil.draft.c:r#1": "**hi** <b>" };
+  assert.ok(VIEWS.issue(ctxFor(route, DATA, { drafts })).body.html.includes("**hi** &lt;b&gt;</textarea>"));
+  const prev = VIEWS.issue(ctxFor(route, DATA, { drafts, ui: { mdMode: { "c:r#1": "preview" } } })).body.html;
+  assert.ok(prev.includes("<strong>hi</strong> &lt;b&gt;"));
+});
+
+test("parseLabels trims, drops empties and duplicates", () => {
+  assert.deepEqual(parseLabels(" a, b,,a ,"), ["a", "b"]);
+  assert.deepEqual(parseLabels(""), []);
+});
+
+// ---------- check-ui rules ----------
+
+test("check-ui flags sinks, impurity, unquoted attributes and stray allow_main", () => {
+  assert.ok(checkSource("dist/@/views/x.js", "el.innerHTML = s").some((p) => p.includes("sink")));
+  assert.deepEqual(checkSource("dist/@/views/dom.js", "root.innerHTML = safe.html"), []);
+  assert.ok(checkSource("dist/@/lib/x.js", "fetch('/x')").some((p) => p.includes("pure")));
+  assert.ok(checkSource("dist/@/views/x.js", "document.body").some((p) => p.includes("DOM")));
+  assert.ok(checkSource("dist/@/views/x.js", "html`<a href=${u}>`").some((p) => p.includes("unquoted")));
+  assert.ok(checkSource("dist/@/views/x.js", "const x = '<b onclick=\"y\">'").some((p) => p.includes("on*")));
+  assert.ok(checkSource("dist/@/views/x.js", "send({ allow_main: true })").some((p) => p.includes("allow_main")));
+  assert.ok(checkSource("dist/@/app.js", "setTimeout('alert(1)', 1)").some((p) => p.includes("sink")));
+  assert.deepEqual(checkSource("dist/@/lib/x.js", "// document and fetch in a comment\nconst s = 'window';"), []);
+});
+
+test("check-ui import parsing and layers", () => {
+  assert.deepEqual(imports('import { a } from "./a.js";\nimport "./b.js";\nexport { c } from "../c.js";\nconst x = await import("y");'), ["./a.js", "./b.js", "../c.js", "import()"]);
+  const layers = parseArch('[[layer]]\nname = "lib" # c\npaths = ["dist/@/lib/**"]\nmay_use = []\n');
+  assert.equal(layerOf(layers, "dist/@/lib/a/b.js"), "lib");
+  assert.equal(layerOf(layers, "dist/@/app.js"), null);
+});
+
+// ---------- dev server ----------
+
+test("serve: asset paths can't escape the root; backend paths are reserved", () => {
+  assert.equal(assetPath("/srv", "/@/app.js"), path.join("/srv", "@/app.js"));
+  for (const bad of ["/../etc/passwd", "/a/%2e%2e/%2e%2e/x", "/a%5cb", "/%00", "/%zz", "/c:x"]) assert.equal(assetPath("/srv", bad), null, bad);
+  for (const p of ["/api", "/api/v1/x", "/git/x.git/info/refs", "/mcp"]) assert.ok(isBackend(p), p);
+  for (const p of ["/", "/apix", "/r/pulls/3", "/gitlab/tree/main"]) assert.ok(!isBackend(p), p);
+});
+
+const listen = (srv) => new Promise((r) => srv.listen(0, "127.0.0.1", () => r(`http://127.0.0.1:${srv.address().port}`)));
+const get = (url, headers = {}) =>
+  new Promise((resolve, reject) => {
+    http.get(url, { headers }, (res) => {
+      let body = "";
+      res.on("data", (c) => {
+        body += c;
+        if (res.headers["content-type"]?.startsWith("text/event-stream") && body.includes("\n\n")) {
+          res.destroy();
+          resolve({ status: res.statusCode, type: res.headers["content-type"], body });
+        }
+      });
+      res.on("end", () => resolve({ status: res.statusCode, type: res.headers["content-type"], body }));
+    }).on("error", reject);
+  });
+
+test("serve: SPA fallback, MIME types, 404 for missing assets, API and SSE proxied", async () => {
+  const dist = fs.mkdtempSync(path.join(os.tmpdir(), "aui-"));
+  fs.mkdirSync(path.join(dist, "@"));
+  fs.writeFileSync(path.join(dist, "index.html"), "<title>anvil</title>");
+  fs.writeFileSync(path.join(dist, "@", "app.js"), "export {}");
+  const upstream = http.createServer((req, res) => {
+    if (req.url === "/api/v1/stream") {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.write("event: update\ndata: init\n\n");
+      return;
+    }
+    res.writeHead(req.url === "/api/v1/missing" ? 404 : 200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ url: req.url, method: req.method }));
+  });
+  const up = await listen(upstream);
+  const srv = createServer({ dist, upstream: up });
+  const base = await listen(srv);
+  try {
+    const deep = await get(`${base}/anvil/pulls/3/files`);
+    assert.equal(deep.status, 200);
+    assert.match(deep.type, /text\/html/);
+    assert.equal(deep.body, "<title>anvil</title>");
+    const js = await get(`${base}/@/app.js`);
+    assert.match(js.type, /text\/javascript/);
+    assert.equal((await get(`${base}/@/nope.js`)).status, 404);
+    // The URL normalises to /etc/passwd, a client route: index.html, never a file outside dist.
+    assert.equal((await get(`${base}/@/../../etc/passwd`)).body, "<title>anvil</title>");
+    assert.equal((await get(`${base}/@/a%5c..%5cindex.html`)).status, 404);
+    const api = await get(`${base}/api/v1/repos?x=1`);
+    assert.deepEqual(JSON.parse(api.body), { url: "/api/v1/repos?x=1", method: "GET" });
+    assert.equal((await get(`${base}/api/v1/missing`)).status, 404, "backend 404 is not turned into index.html");
+    const sse = await get(`${base}/api/v1/stream`);
+    assert.match(sse.body, /data: init/);
+  } finally {
+    srv.close();
+    upstream.closeAllConnections();
+    upstream.close();
+    fs.rmSync(dist, { recursive: true });
+  }
+});
+
+test("serve: upstream down is a 502 with a JSON error", async () => {
+  const srv = createServer({ dist: os.tmpdir(), upstream: "http://127.0.0.1:1" });
+  const base = await listen(srv);
+  try {
+    const r = await get(`${base}/api/v1/repos`);
+    assert.equal(r.status, 502);
+    assert.match(JSON.parse(r.body).error, /anvil unreachable/);
+  } finally {
+    srv.close();
+  }
 });

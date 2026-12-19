@@ -1,0 +1,503 @@
+// Entry: wires prefs, scheme, API, cache, live stream, router, keyboard and actions.
+
+import { html } from "./lib/html.js";
+import { match, href } from "./lib/route.js";
+import { step, initial as keysInitial } from "./lib/keys.js";
+import { mergeBody } from "./lib/merge.js";
+import { source, pick, css, next as nextScheme } from "./lib/scheme.js";
+import { createClient } from "./api/client.js";
+import { createAnvil } from "./api/anvil.js";
+import { createCaps, detect } from "./api/caps.js";
+import { createCache } from "./store/cache.js";
+import { createLive } from "./store/live.js";
+import { createPrefs } from "./store/prefs.js";
+import { createDrafts } from "./store/drafts.js";
+import { VIEWS } from "./views/index.js";
+import { shell } from "./views/shell.js";
+import { mount } from "./views/dom.js";
+import { matches, errLine } from "./views/parts.js";
+import { draftKeys, parseLabels } from "./views/issue.js";
+import { newKeys } from "./views/issuenew.js";
+
+const root = document.getElementById("app");
+const prefs = createPrefs(window.localStorage);
+const drafts = createDrafts(window.sessionStorage);
+const anvil = createAnvil(createClient(window.fetch.bind(window)), { actor: () => prefs.get("actor") });
+const wideMq = window.matchMedia("(min-width:900px)");
+const darkMq = window.matchMedia("(prefers-color-scheme: dark)");
+
+let caps = createCaps();
+let route = match(location.pathname, location.search);
+let routeKey = null;
+let liveState = "off";
+let keyState = keysInitial();
+let pending = false;
+
+const freshUi = () => ({ sheet: null, typed: "", open: {}, mdMode: {}, editing: false, busy: null, err: null, q: "", src: false });
+let ui = freshUi();
+
+const schedule = () => {
+  if (pending) return;
+  pending = true;
+  window.requestAnimationFrame(render);
+};
+const cache = createCache({ cap: prefs.get("cache"), onChange: schedule });
+
+// ---------- render ----------
+
+function makeCtx() {
+  const reposEntry = cache.read("repos", (signal) => anvil.repos({ signal }));
+  return {
+    route,
+    ui,
+    prefs: prefs.all(),
+    caps,
+    drafts,
+    now: Date.now() / 1000,
+    wide: wideMq.matches,
+    live: liveState,
+    repos: reposEntry.data,
+    reposEntry,
+    data: (key, load, opts) => cache.read(key, (signal) => load(anvil, signal), opts),
+  };
+}
+
+function render() {
+  pending = false;
+  cache.begin();
+  const ctx = makeCtx();
+  let page;
+  try {
+    page = (VIEWS[route.view] || VIEWS.notfound)(ctx);
+  } catch (err) {
+    console.error(err);
+    page = { title: "error", body: errLine(err) };
+  }
+  cache.end();
+  mount(root, shell(ctx, page));
+  document.title = page.title ? `${page.title} · anvil` : "anvil";
+  applyFilter();
+}
+
+function applyFilter() {
+  for (const row of root.querySelectorAll("[data-text]")) row.hidden = !matches(row.getAttribute("data-text"), ui.q);
+}
+
+// ---------- routing ----------
+
+function onRoute(scrollTop) {
+  const r = match(location.pathname, location.search);
+  if (r.view === "repo") {
+    const to = caps.has("browse") ? href.tree(r.params.repo) : href.prs(r.params.repo);
+    history.replaceState(null, "", to);
+    onRoute(scrollTop);
+    return;
+  }
+  const key = location.pathname + location.search;
+  if (key !== routeKey) {
+    ui = freshUi();
+    ui.q = r.params.q || "";
+    routeKey = key;
+  }
+  route = r;
+  render();
+  if (location.hash) document.getElementById(decodeURIComponent(location.hash.slice(1)))?.scrollIntoView({ block: "center" });
+  else if (scrollTop) window.scrollTo(0, 0);
+}
+
+function navigate(url, replace = false) {
+  history[replace ? "replaceState" : "pushState"](null, "", url);
+  onRoute(true);
+}
+
+// ---------- schemes ----------
+
+const schemeFiles = new Map();
+let schemeSeq = 0;
+function loadScheme(name) {
+  if (!schemeFiles.has(name)) {
+    schemeFiles.set(
+      name,
+      fetch(`/@/schemes/${encodeURIComponent(name)}.json`)
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+    );
+  }
+  return schemeFiles.get(name);
+}
+
+async function applyScheme() {
+  const seq = ++schemeSeq;
+  const choice = prefs.get("scheme");
+  const [file, variant] = source(choice, darkMq.matches);
+  const s = pick(await loadScheme(file), variant);
+  if (!s || seq !== schemeSeq) return;
+  document.getElementById("sch").textContent = css(s);
+  document.documentElement.dataset.scheme = choice;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", s.tokens["--bg"]);
+}
+
+// ---------- writes ----------
+
+async function write(name, fn) {
+  const mine = ui;
+  mine.busy = name;
+  mine.err = null;
+  render();
+  try {
+    await fn(mine);
+  } catch (err) {
+    mine.err = { act: name, message: err?.message || String(err) };
+  } finally {
+    mine.busy = null;
+    if (ui === mine) render();
+  }
+}
+
+// Text of a draft: the live textarea/input if it is on screen, else the stored draft.
+function draftValue(key) {
+  const el = root.querySelector(`[data-draft="${CSS.escape(key)}"]`);
+  return el ? el.value : drafts.get(key);
+}
+
+const ACTIONS = {
+  sheet(d) {
+    ui.sheet = d.arg;
+    ui.typed = "";
+    if (ui.err?.act === "merge") ui.err = null;
+    render();
+    (root.querySelector(".sheet input") || root.querySelector(".sheet button"))?.focus();
+  },
+  "close-sheet"() {
+    ui.sheet = null;
+    render();
+  },
+  pref(d) {
+    prefs.set(d.pref, d.val);
+    applyScheme();
+    render();
+  },
+  "toggle-file"(d, el) {
+    ui.open[d.arg] = el.getAttribute("aria-expanded") !== "true";
+    render();
+  },
+  "md-mode"(d) {
+    drafts.set(d.dk, draftValue(d.dk));
+    ui.mdMode[d.dk] = d.val;
+    render();
+  },
+  "toggle-src"() {
+    ui.src = !ui.src;
+    render();
+  },
+  "issue-edit"(d) {
+    const it = cache.peek(`issue:${d.repo}:${d.n}`);
+    if (!it) return;
+    const k = draftKeys(d.repo, d.n);
+    drafts.set(k.title, it.title);
+    drafts.set(k.body, it.body);
+    drafts.set(k.labels, it.labels.join(", "));
+    ui.editing = true;
+    ui.err = null;
+    render();
+  },
+  "issue-cancel"() {
+    const { repo, n } = route.params;
+    const k = draftKeys(repo, n);
+    for (const key of [k.title, k.body, k.labels]) drafts.clear(key);
+    ui.editing = false;
+    render();
+  },
+  "issue-save"(d) {
+    const k = draftKeys(d.repo, d.n);
+    return write("issue-save", async (mine) => {
+      const title = draftValue(k.title).trim();
+      if (!title) throw new Error("title is required");
+      await anvil.updateIssue(d.repo, Number(d.n), { title, body: draftValue(k.body), labels: parseLabels(draftValue(k.labels)) });
+      for (const key of [k.title, k.body, k.labels]) drafts.clear(key);
+      mine.editing = false;
+      cache.tick();
+    });
+  },
+  "issue-state"(d) {
+    return write("issue-state", async () => {
+      await anvil.updateIssue(d.repo, Number(d.n), { state: d.val });
+      cache.tick();
+    });
+  },
+  comment(d) {
+    const text = draftValue(d.dk).trim();
+    if (!text && !d.state) return undefined;
+    return write("comment", async (mine) => {
+      if (text) {
+        await anvil.comment(d.repo, Number(d.n), text);
+        drafts.clear(d.dk);
+        mine.mdMode[d.dk] = "write";
+      }
+      if (d.state) await anvil.updateIssue(d.repo, Number(d.n), { state: d.state });
+      cache.tick();
+    });
+  },
+  "issue-create"(d) {
+    const k = newKeys(d.repo);
+    return write("issue-create", async () => {
+      const title = draftValue(k.title).trim();
+      if (!title) throw new Error("title is required");
+      const created = await anvil.createIssue(d.repo, { title, body: draftValue(k.body), labels: parseLabels(draftValue(k.labels)) });
+      for (const key of [k.title, k.body, k.labels]) drafts.clear(key);
+      cache.tick();
+      navigate(href.issue(d.repo, created.number));
+    });
+  },
+  "merge-confirm"() {
+    if (route.view !== "pr") return undefined;
+    const { repo, n } = route.params;
+    const pr = cache.peek(`pr:${repo}:${n}`);
+    if (!pr || pr.state !== "open") return undefined;
+    // The base comes from the server's PR, never from the page.
+    const body = mergeBody({ base: pr.base_branch, typed: ui.typed, actor: prefs.get("actor") });
+    if (!body) return undefined;
+    return write("merge", async (mine) => {
+      await anvil.merge(repo, n, body);
+      mine.sheet = null;
+      mine.typed = "";
+      cache.tick();
+    });
+  },
+};
+
+// ---------- keyboard ----------
+
+function rows() {
+  return [...root.querySelectorAll("[data-row]")].filter((el) => !el.hidden && el.offsetParent !== null);
+}
+
+function moveRow(dir) {
+  const list = rows();
+  if (!list.length) return;
+  const i = list.indexOf(document.activeElement);
+  const nextEl = list[Math.max(0, Math.min(list.length - 1, i === -1 ? (dir > 0 ? 0 : list.length - 1) : i + dir))];
+  nextEl.focus();
+  nextEl.scrollIntoView({ block: "nearest" });
+}
+
+function fileAtTop() {
+  const files = [...root.querySelectorAll("[data-file]")];
+  const top = 2 * 48;
+  return files.find((f) => f.getBoundingClientRect().bottom > top) || null;
+}
+
+function jumpFile(dir) {
+  const files = [...root.querySelectorAll("[data-file]")];
+  if (!files.length) return;
+  const cur = fileAtTop();
+  let i = cur ? files.indexOf(cur) : -1;
+  if (dir > 0 && cur && cur.getBoundingClientRect().top > 100) i -= 1;
+  const target = files[Math.max(0, Math.min(files.length - 1, i + dir))];
+  target.scrollIntoView({ block: "start" });
+  window.scrollBy(0, -2 * 48);
+}
+
+const GO = {
+  repos: () => href.repos(),
+  events: () => href.events(),
+  prs: (r) => r && href.prs(r),
+  issues: (r) => r && href.issues(r),
+  branches: (r) => r && href.branches(r),
+  code: (r) => r && caps.has("browse") && href.tree(r),
+  commits: (r) => r && caps.has("browse") && href.commits(r),
+};
+
+function onKeyAction(a, typing) {
+  const repo = route.params.repo;
+  switch (a.type) {
+    case "go": {
+      const to = GO[a.to]?.(repo);
+      if (to) navigate(to);
+      return Boolean(to);
+    }
+    case "help":
+      ACTIONS.sheet({ arg: "help" });
+      return true;
+    case "next":
+    case "prev":
+      moveRow(a.type === "next" ? 1 : -1);
+      return true;
+    case "open":
+      if (document.activeElement?.hasAttribute("data-row")) document.activeElement.click();
+      return true;
+    case "filter": {
+      const f = root.querySelector("[data-filter]");
+      f?.focus();
+      return Boolean(f);
+    }
+    case "tab":
+      if (route.view !== "pr") return false;
+      navigate(href.pr(repo, route.params.n, a.tab));
+      return true;
+    case "file":
+      jumpFile(a.dir);
+      return true;
+    case "toggle-split":
+      if (!wideMq.matches) return false;
+      ACTIONS.pref({ pref: "diff", val: prefs.get("diff") === "split" ? "unified" : "split" });
+      return true;
+    case "toggle-file": {
+      const b = fileAtTop()?.querySelector('[data-act="toggle-file"]');
+      b?.click();
+      return Boolean(b);
+    }
+    case "comment": {
+      const c = root.querySelector("[data-composer]");
+      c?.focus();
+      return Boolean(c);
+    }
+    case "submit": {
+      const b = root.querySelector("[data-submit]:not([disabled])");
+      b?.click();
+      return Boolean(b);
+    }
+    case "open-merge-sheet": {
+      const pr = route.view === "pr" ? cache.peek(`pr:${repo}:${route.params.n}`) : null;
+      if (!pr || pr.state !== "open") return false;
+      ACTIONS.sheet({ arg: "merge" });
+      return true;
+    }
+    case "scheme":
+      ACTIONS.pref({ pref: "scheme", val: nextScheme(prefs.get("scheme")) });
+      return true;
+    case "escape":
+      if (ui.sheet) {
+        ACTIONS["close-sheet"]();
+        return true;
+      }
+      if (typing) {
+        document.activeElement.blur();
+        return true;
+      }
+      if (ui.q) {
+        ui.q = "";
+        const f = root.querySelector("[data-filter]");
+        if (f) f.value = "";
+        applyFilter();
+        return true;
+      }
+      return false;
+    default:
+      return false;
+  }
+}
+
+// ---------- events ----------
+
+document.addEventListener("click", (ev) => {
+  const actEl = ev.target.closest?.("[data-act]");
+  if (actEl && root.contains(actEl)) {
+    ev.preventDefault();
+    if (!actEl.disabled) ACTIONS[actEl.dataset.act]?.(actEl.dataset, actEl);
+    return;
+  }
+  const a = ev.target.closest?.("a[href]");
+  if (!a || ev.defaultPrevented || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || a.target || a.hasAttribute("download")) return;
+  const url = new URL(a.href, location.href);
+  if (url.origin !== location.origin || /^\/(api|git|mcp)(\/|$)/.test(url.pathname)) return;
+  if (url.pathname === location.pathname && url.search === location.search && url.hash) return;
+  ev.preventDefault();
+  navigate(url.pathname + url.search + url.hash);
+});
+
+root.addEventListener("input", (ev) => {
+  const el = ev.target;
+  if (el.dataset.draft !== undefined) drafts.set(el.dataset.draft, el.value);
+  if (el.hasAttribute("data-filter")) {
+    ui.q = el.value;
+    applyFilter();
+  }
+  if (el.dataset.ui === "typed") {
+    // Update the button in place: re-rendering would close the phone keyboard.
+    ui.typed = el.value;
+    const b = root.querySelector("[data-confirm]");
+    if (b) b.disabled = el.value !== b.dataset.base || ui.busy === "merge";
+  }
+});
+
+root.addEventListener("change", (ev) => {
+  const el = ev.target;
+  if (el.matches("select[data-nav]")) navigate(el.value);
+  else if (el.dataset.pref) {
+    prefs.set(el.dataset.pref, el.type === "number" ? Number(el.value) : el.value);
+    render();
+  }
+});
+
+root.addEventListener("keydown", (ev) => {
+  if (ev.key === "Enter" && ev.target.dataset?.ui === "typed") {
+    ev.preventDefault();
+    const b = root.querySelector("[data-confirm]");
+    if (b && !b.disabled) b.click();
+  }
+});
+
+document.addEventListener("keydown", (ev) => {
+  if (ev.defaultPrevented || ev.isComposing) return;
+  const t = ev.target;
+  const typing = Boolean(t.matches?.("input, textarea, select, [contenteditable]"));
+  const r = step(keyState, { key: ev.key, ctrl: ev.ctrlKey, meta: ev.metaKey, alt: ev.altKey, typing, t: Date.now() });
+  keyState = r.state;
+  if (r.action && onKeyAction(r.action, typing)) ev.preventDefault();
+});
+
+window.addEventListener("popstate", () => onRoute(false));
+darkMq.addEventListener("change", applyScheme);
+wideMq.addEventListener("change", schedule);
+
+// ---------- live ----------
+
+let tickTimer = null;
+const DOT = { live: "live", retry: "reconnecting", down: "offline", off: "paused" };
+const live = createLive({
+  EventSourceImpl: window.EventSource,
+  onUpdate() {
+    clearTimeout(tickTimer);
+    tickTimer = setTimeout(() => cache.tick(), prefs.get("debounce"));
+  },
+  onState(s) {
+    liveState = s;
+    const dot = document.getElementById("dot");
+    if (dot) {
+      dot.className = s;
+      dot.title = DOT[s] || s;
+      dot.setAttribute("aria-label", DOT[s] || s);
+    }
+  },
+  timers: { set: (f, ms) => setTimeout(f, ms), clear: (id) => clearTimeout(id) },
+});
+
+let idleTimer = null;
+document.addEventListener("visibilitychange", () => {
+  clearTimeout(idleTimer);
+  if (document.hidden) {
+    const min = prefs.get("idle");
+    if (min > 0) idleTimer = setTimeout(() => live.stop(), min * 60000);
+  } else if (live.state() === "off") {
+    live.start();
+  }
+});
+
+// ---------- boot ----------
+
+async function boot() {
+  applyScheme();
+  mount(root, html`<div class="empty">…</div>`);
+  try {
+    caps = await detect(anvil, await anvil.repos());
+  } catch {
+    caps = createCaps();
+  }
+  onRoute(false);
+  live.start();
+  // Keep relative times fresh.
+  setInterval(schedule, 60000);
+}
+
+boot();

@@ -2,5 +2,5 @@ about = "syntax, sync, XSS/hygiene lint, scheme/sprite asset integrity, and unit
 fix = "run `node scripts/check-ui.mjs` and fix any reported syntax, asset, hygiene, or unit test failures"
 budget_secs = 60
 setup = ["node"]
-paths = ["dist/**", "web/**", "scripts/**"]
+paths = ["dist/**", "web/**", "scripts/**", ".drover/**"]
 run = "node scripts/check-ui.mjs && node --test scripts/ui.test.mjs"
