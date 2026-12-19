@@ -23,6 +23,6 @@ export function render(ctx) {
   });
   return {
     title: `${repo} issues`,
-    body: html`${head}${issues.data.length ? html`${filterInput("/ filter issues", q)}${rows}` : empty(all ? "no issues" : "no open issues")}`,
+    body: html`${head}${issues.data.length ? html`${filterInput("f filter issues", q)}${rows}` : empty(all ? "no issues" : "no open issues")}`,
   };
 }

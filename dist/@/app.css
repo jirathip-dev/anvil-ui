@@ -119,7 +119,16 @@ table.diff tr.nl td{color:var(--mute);font-size:var(--fs-meta)}
 td.a{background:var(--add-bg)}td.d{background:var(--del-bg)}
 td.a em{background:var(--add-em);font-style:normal}td.d em{background:var(--del-em);font-style:normal}
 td.e{background:color-mix(in srgb,var(--line) 50%,transparent)}
-table.code tr:target td{background:color-mix(in srgb,var(--a) 18%,transparent)}
+table.code tr:target td,table.code tr.hl td{background:color-mix(in srgb,var(--a) 18%,transparent)}
+/* search: on a phone the modal drops from the top, so the keyboard doesn't cover it */
+.sheet.find{top:0;bottom:auto;border-top:0;border-bottom:1px solid var(--edge);border-radius:0 0 12px 12px;padding:var(--s2) var(--s3) var(--s3)}
+.sheet.find .filter{margin-top:0}
+h3.hits{margin:var(--s3) 0 0;font-size:var(--fs-meta);color:var(--mute);font-weight:400}
+.hitfile{margin-top:var(--s2);color:var(--fg);font-weight:700;overflow-wrap:anywhere}
+.row.hit.line{min-height:0;align-items:baseline}
+.row.hit .ln{color:var(--mute);min-width:5ch;text-align:right;flex:none}
+.row.hit code{font:inherit;font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere}
+mark{background:color-mix(in srgb,var(--a) 35%,transparent);color:inherit}
 .readme{margin-top:var(--s3)}
 .wrap{display:block}
 .rail{display:none}
@@ -132,4 +141,5 @@ table.code tr:target td{background:color-mix(in srgb,var(--a) 18%,transparent)}
   .rail div{border-bottom:1px solid var(--line);padding:var(--s2) 0}
   .rail b{color:var(--fg);font-weight:700;display:block}
   .sheet{left:50%;right:auto;width:560px;transform:translateX(-50%)}
+  .sheet.find{top:10vh;width:720px;max-height:75vh;border:1px solid var(--edge);border-radius:12px}
 }

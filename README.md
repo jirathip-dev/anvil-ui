@@ -9,8 +9,9 @@ Fast, minimal local Git forge web UI served by `anvil serve --ui-dir ./dist`.
 - Code browser (`/{repo}/tree/{ref}/{path}`, `/{repo}/blob/{ref}/{path}`, rendered `README.md`)
 - Commits & Compare (`/{repo}/commits/{ref}`, `/{repo}/commit/{sha}`, `/{repo}/compare/{base}...{head}`)
 - Branches (`/{repo}/branches`)
+- Code & file search (`/` or ⌘K modal, `/{repo}/search?q=`, `/?view=search&q=` across all repos)
 
-Code, Commits, Compare and branch details need Anvil's read-only git-browse API (anvil PR #6). The UI detects it at load and hides those views when the server doesn't have it. Mirror status waits on Anvil too.
+Code, Commits, Compare and branch details need Anvil's read-only git-browse API (anvil PR #6). The UI detects it at load and hides those views when the server doesn't have it. Search also needs Anvil's search API (anvil #13); without it the search page says so. Mirror status waits on Anvil too.
 
 ## Run
 ```sh

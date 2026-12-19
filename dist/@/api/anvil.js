@@ -43,6 +43,8 @@ export function createAnvil(request, { actor = () => "ui" } = {}) {
     blob: (repo, rest, o) => get(`${r(repo)}/blob/${encPath(rest)}`, o),
     commits: (repo, ref, skip = 0, limit = 50, o) => get(`${r(repo)}/commits/${encPath(ref)}?limit=${limit}&skip=${skip}`, o),
     commit: (repo, sha, o) => get(`${r(repo)}/commit/${e(sha)}`, o),
+    // Code & file search (anvil #13): one repo, or every repo when repo is empty.
+    search: (repo, q, o) => get(`${repo ? `${r(repo)}/search` : "/search"}?${new URLSearchParams({ q })}`, o),
     compare: (repo, base, head, threeDot = true, o) =>
       get(`${r(repo)}/compare/${encPath(base)}${threeDot ? "..." : ".."}${encPath(head)}`, o),
   };

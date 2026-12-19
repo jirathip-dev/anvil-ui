@@ -117,7 +117,7 @@ export function renderBlob(ctx) {
   } else {
     const lines = b.content.replace(/\n$/, "").split("\n");
     content = html`<table class="code"><colgroup><col class="lnc"><col></colgroup>${lines.map(
-      (l, i) => html`<tr id="L${i + 1}"><td class="ln"><a href="#L${i + 1}">${i + 1}</a></td><td>${l.replace(/\r$/, "")}</td></tr>`,
+      (l, i) => html`<tr id="L${i + 1}"${ctx.target === `L${i + 1}` ? html` class="hl"` : EMPTY}><td class="ln"><a href="#L${i + 1}">${i + 1}</a></td><td>${l.replace(/\r$/, "")}</td></tr>`,
     )}</table>`;
   }
   return {
