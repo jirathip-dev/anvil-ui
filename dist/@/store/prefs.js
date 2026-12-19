@@ -15,6 +15,8 @@ export const SCHEMA = {
   collapse: { def: 400, parse: int(20, 100000) },
   actor: { def: "ui", parse: (v) => (typeof v === "string" && /^[\w.@/ -]{1,64}$/.test(v.trim()) ? v.trim() : undefined) },
   debounce: { def: 300, parse: int(0, 5000) },
+  // ms to wait after the last keystroke before searching.
+  searchDelay: { def: 200, parse: int(0, 5000) },
   cache: { def: 200, parse: int(20, 5000) },
   idle: { def: 5, parse: int(0, 1440) },
 };

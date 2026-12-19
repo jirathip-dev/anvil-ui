@@ -15,6 +15,7 @@ Companion: `docs/design.md` (what the user sees). This doc covers how it is buil
 - **Tests:** fixtures live inline in `scripts/ui.test.mjs` rather than a fixtures folder. Every view is rendered from hostile data and parsed against a tag/attribute allowlist.
 - **Merge sheet:** `[cancel] [merge into main]` on one row, as in the mockup. The base used for `mergeBody` comes from the server's PR object, never from the page.
 - Anvil numbers issues and PRs from one sequence, so PR numbers skip issue numbers.
+- **Search (#9):** `api.search(repo, q)` calls `GET /repos/{r}/search?q=` or, with no repo, `GET /search?q=` (anvil #13). `lib/search.js` normalises `{files, matches:[{path, line, text}]}`; a file may be a path or `{path, repo?, ref?}`, cross-repo items carry `repo` (or come as `{results:[{repo, files, matches}]}`), and anything that can't be linked is dropped. Missing `ref` falls back to the repo's default branch. A 404 shows "search not available on this server". Search is offered only with `browse`, because results open blobs. Blob lines get `class="hl"` from `ctx.target` (the URL fragment), since `pushState` doesn't update `:target`.
 
 ---
 
