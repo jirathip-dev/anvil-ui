@@ -27,6 +27,10 @@ export function createAnvil(request, { actor = () => "ui" } = {}) {
     prs: (repo, open, o) => get(`${r(repo)}/prs?open=${open ? "true" : "false"}`, o),
     pr: (repo, n, o) => get(`${r(repo)}/prs/${n}`, o),
     prDiff: (repo, n, o) => get(`${r(repo)}/prs/${n}/diff`, o),
+    // PR comments (anvil #13). An inline one carries { file_path, line, side: "old"|"new" }.
+    prComments: (repo, n, o) => get(`${r(repo)}/prs/${n}/comments`, o),
+    prComment: (repo, n, { body, file_path, line, side }) =>
+      request("POST", `${r(repo)}/prs/${n}/comments`, { body, file_path, line, side, author: actor() }),
     merge: (repo, n, body) => {
       if (!isMergeBody(body)) return Promise.reject(new TypeError("merge body must come from mergeBody()"));
       return request("POST", `${r(repo)}/prs/${n}/merge`, { ...body });

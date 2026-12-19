@@ -7,6 +7,7 @@ import { ago, shortSha, plural } from "../lib/fmt.js";
 import { classify, summary, sorted } from "../lib/checks.js";
 import { isProtected } from "../lib/merge.js";
 import { parseDiff } from "../lib/diff.js";
+import { byLine, isInline, draftKey } from "../lib/comments.js";
 import { gate, stateTag, labels, btn, errLine, empty, tag, composer } from "./parts.js";
 import { renderFiles } from "./diffview.js";
 import { checkDots } from "./prs.js";
@@ -74,6 +75,52 @@ function comments(list, repo, issueN, now, mdctx) {
         mdctx,
       )}</div></div>`,
   );
+}
+
+// Inline diff comments. A server without the PR comments route (404) has none, and no "+".
+const noRoute = (entry) => entry.error?.status === 404;
+const commentId = (c) => `c${c.id}`;
+
+function lineThread(list, now, mdctx, where = false) {
+  return list.map(
+    (c) =>
+      html`<div class="cm" id="${commentId(c)}"><div class="who"><b>${c.author}</b>${where ? html` on ${c.side} line ${c.line}` : EMPTY} · ${ago(
+        c.created_at,
+        now,
+      )}</div><div class="md">${md(c.body, mdctx)}</div></div>`,
+  );
+}
+
+// Conversation tab: each inline comment, linking to its line on the files tab.
+function inlineSummary(list, repo, n, now, mdctx) {
+  return list.map(
+    (c) =>
+      html`<div class="cm"><div class="who"><b>${c.author}</b> on <a href="${href.pr(repo, n, "files")}#${commentId(c)}">${c.file_path}:${c.line}</a>${
+        c.side === "old" ? html` <span class="m">(old)</span>` : EMPTY
+      } · ${ago(c.created_at, now)}</div><div class="md">${md(c.body, mdctx)}</div></div>`,
+  );
+}
+
+function lineComposer(ctx, repo, n, a, mdctx) {
+  const key = draftKey(repo, n, a);
+  const busy = ctx.ui.busy === "line-comment";
+  return composer({
+    key,
+    text: ctx.drafts.get(key),
+    mode: ctx.ui.mdMode?.[key],
+    mdctx,
+    placeholder: `comment on ${a.file_path}:${a.line}  (⌘↵ to send)`,
+    busy,
+    err: ctx.ui.err?.act === "line-comment" ? ctx.ui.err : null,
+    buttons: html`${btn("cancel", "line-cancel")}${btn("comment", "line-send", {
+      "data-path": a.file_path,
+      "data-side": a.side,
+      "data-line": a.line,
+      "data-dk": key,
+      "data-submit": true,
+      disabled: busy,
+    })}`,
+  });
 }
 
 function mergeBox(pr, s) {
@@ -152,14 +199,28 @@ export function render(ctx) {
     s.total ? `checks ${s.total}` : "checks",
   )}</div>`;
 
+  const prc = tab === "checks" ? null : ctx.data(`prcomments:${repo}:${n}`, (api, signal) => api.prComments(repo, n, { signal }));
+  const inline = prc?.has && Array.isArray(prc.data) ? prc.data.filter(isInline) : [];
   let body;
   if (tab === "files") {
+    const grouped = byLine(inline);
+    // A deep link to a comment opens its file.
+    const target = inline.find((c) => commentId(c) === ctx.target);
+    const lines = {
+      comments: grouped,
+      canAdd: Boolean(prc.has),
+      open: ctx.ui.line || null,
+      thread: (list, where) => lineThread(list, ctx.now, mdctx, where),
+      composer: (a) => lineComposer(ctx, repo, n, a, mdctx),
+    };
+    const warn = prc.error && !noRoute(prc) && !prc.has ? errLine(prc.error) : EMPTY;
     body = diff.has
-      ? renderFiles(files, {
+      ? html`${warn}${renderFiles(files, {
           mode: ctx.wide ? ctx.prefs.diff : "unified",
           wide: ctx.wide,
-          isOpen: (path, lines) => ctx.ui.open?.get(path) ?? lines <= ctx.prefs.collapse,
-        })
+          lines,
+          isOpen: (path, count) => ctx.ui.open?.get(path) ?? (target?.file_path === path || count <= ctx.prefs.collapse),
+        })}`
       : gate(diff);
   } else if (tab === "checks") {
     body = checks.has ? checkRows(runs, ctx.now) : gate(checks);
@@ -191,6 +252,7 @@ export function render(ctx) {
     body = html`<div class="wrap"><div class="col"><div class="md">${p.body.trim() ? md(p.body, mdctx) : html`<p class="m">no description</p>`}</div>
 ${timeline(events.data, p).map((ev) => eventLine(ev, ctx.now))}
 ${thread}
+${inlineSummary(inline, repo, n, ctx.now, mdctx)}
 ${mergeBox(p, s)}
 ${box}</div>${rail}</div>`;
   }

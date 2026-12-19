@@ -22,6 +22,7 @@ import { slots, pct, languages, split, normalize as statsNormalize, segments as 
 import { strip } from "../dist/@/views/stats.js";
 import { createAnchor } from "../dist/@/lib/anchor.js";
 import { normalize, byFile, segments } from "../dist/@/lib/search.js";
+import { isInline, anchorOf, byLine, lineKey, draftKey } from "../dist/@/lib/comments.js";
 import { createCache } from "../dist/@/store/cache.js";
 import { createLive } from "../dist/@/store/live.js";
 import { createPrefs, SCHEMA } from "../dist/@/store/prefs.js";
@@ -375,6 +376,8 @@ test("api functions hit the right method, path and body", async () => {
   await a.prs("r", true);
   await a.pr("r", 3);
   await a.prDiff("r", 3);
+  await a.prComments("r", 3);
+  await a.prComment("r", 3, { body: "why?", file_path: "src/a b.rs", line: 7, side: "old", extra: 1 });
   await a.checks("r", "abc");
   await a.events("r", 50);
   await a.events("", 10);
@@ -401,6 +404,8 @@ test("api functions hit the right method, path and body", async () => {
     ["GET", "/api/v1/repos/r/prs?open=true", undefined],
     ["GET", "/api/v1/repos/r/prs/3", undefined],
     ["GET", "/api/v1/repos/r/prs/3/diff", undefined],
+    ["GET", "/api/v1/repos/r/prs/3/comments", undefined],
+    ["POST", "/api/v1/repos/r/prs/3/comments", { body: "why?", file_path: "src/a b.rs", line: 7, side: "old", author: "me" }],
     ["GET", "/api/v1/repos/r/checks/abc", undefined],
     ["GET", "/api/v1/events?limit=50&repo=r", undefined],
     ["GET", "/api/v1/events?limit=10", undefined],
@@ -944,6 +949,8 @@ const evilEvents = ["issue.opened", "issue.updated", "issue.commented", "pr.open
   data: { number: 2, title: H, state: H, head: H, base: H, sha: SHA, name: H, merge_sha: H, branch: H, remote: H },
 }));
 const evilDiff = { diff: `diff --git a/${H} b/${H}\n--- a/${H}\n+++ b/${H}\n@@ -1 +1 @@ ${H}\n-${H}\n+${H}x\n` };
+const evilLine = (id, side, line, extra = {}) => ({ ...evilComment, id, number: 2, file_path: H, line, side, ...extra });
+const evilPrComments = [evilComment, evilLine(2, "old", 1), evilLine(3, "new", 1), evilLine(4, "new", 99), { ...evilLine(5, "new", 1), side: H }];
 const browse = {
   branches: [{ name: H, sha: SHA, default: false, ahead: 1, behind: 2, summary: H, author: H, timestamp: NOW }, { name: "main", sha: SHA, default: true, ahead: 0, behind: 0, summary: "s", author: "a", timestamp: NOW }],
   tree: { ref: "main", commit: SHA, path: "", sha: SHA, entries: [{ name: H, path: H, kind: "tree", mode: "040000", size: null, sha: SHA }, { name: H, path: `x/${H}`, kind: "blob", mode: "100644", size: 10, sha: SHA }, { name: H, path: H, kind: "commit", mode: "160000", size: null, sha: SHA }], readme: { name: "README.md", path: "README.md", content: H } },
@@ -966,6 +973,7 @@ const DATA = {
   "comments:r:1": [evilComment],
   "pr:r:2": evilPr(),
   [`diff:r:2@${SHA}`]: evilDiff,
+  "prcomments:r:2": evilPrComments,
   "branches:r": browse.branches,
   "tree:r:main": browse.tree,
   "blob:r:main/x.rs": browse.blob,
@@ -1019,7 +1027,7 @@ test("every view renders hostile data inert, phone and desktop, with and without
   for (const p of ROUTES) {
     const u = new URL(p, "http://x");
     const route = match(u.pathname, u.search);
-    for (const opts of [{}, { stats: true }, { browse: true, stats: true, wide: true, prefs: { diff: "split" } }, { browse: true, ui: { sheet: "merge", typed: "main" } }, { ui: { sheet: "settings" } }, { ui: { sheet: "help" } }, { browse: true, ui: { sheet: "search", search: { text: H, q: "x" } } }, { browse: true, target: "L2" }]) {
+    for (const opts of [{}, { stats: true }, { browse: true, stats: true, wide: true, prefs: { diff: "split" } }, { browse: true, ui: { sheet: "merge", typed: "main" } }, { ui: { sheet: "settings" } }, { ui: { sheet: "help" } }, { browse: true, ui: { sheet: "search", search: { text: H, q: "x" } } }, { browse: true, target: "L2" }, { wide: true, prefs: { diff: "split" }, ui: { line: { file_path: H, side: "new", line: 1 }, err: { act: "line-comment", message: H } }, drafts: { [`anvil.draft.${draftKey("r", 2, { file_path: H, side: "new", line: 1 })}`]: H } }, { ui: { line: { file_path: H, side: "old", line: 1 } } }, { target: "c3" }]) {
       const ctx = ctxFor(route, DATA, opts);
       const page = VIEWS[route.view](ctx);
       assert.ok(isSafe(page.body), `${p} body is html\`\``);
@@ -1578,4 +1586,126 @@ test("header search button and modal only with browse; blob highlights the #L li
   assert.ok(blob("L2").includes('<tr id="L2" class="hl">'));
   assert.ok(!blob("L2").includes('<tr id="L1" class="hl">'));
   assert.ok(!blob(null).includes('class="hl"'));
+});
+
+// ---------- inline PR diff comments ----------
+
+test("comments lib: inline anchors, line keys and grouping", () => {
+  assert.ok(isInline({ file_path: "a", line: 1, side: "new" }));
+  for (const bad of [{}, { file_path: "", line: 1, side: "new" }, { file_path: "a", line: 0, side: "new" }, { file_path: "a", line: 1.5, side: "old" }, { file_path: "a", line: 1, side: "left" }, null])
+    assert.ok(!isInline(bad), JSON.stringify(bad));
+  const [f] = parseDiff("diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -3,2 +3,2 @@\n ctx\n-old\n+new\n\\ No newline at end of file\n");
+  const [ctx, del, add, nl] = f.hunks[0].lines;
+  assert.deepEqual(anchorOf("x", ctx), { file_path: "x", side: "new", line: 3 }, "context anchors to the new side");
+  assert.deepEqual(anchorOf("x", del), { file_path: "x", side: "old", line: 4 });
+  assert.deepEqual(anchorOf("x", add), { file_path: "x", side: "new", line: 4 });
+  assert.equal(anchorOf("x", nl), null);
+  const g = byLine([
+    { id: 2, file_path: "x", side: "new", line: 4, created_at: 5 },
+    { id: 1, file_path: "x", side: "new", line: 4, created_at: 5 },
+    { id: 3, file_path: "x", side: "old", line: 4, created_at: 1 },
+    { id: 4, body: "general" },
+  ]);
+  assert.deepEqual([...g.keys()], [lineKey("x", "new", 4), lineKey("x", "old", 4)]);
+  assert.deepEqual(g.get(lineKey("x", "new", 4)).map((c) => c.id), [1, 2], "oldest first, id breaks ties");
+  assert.notEqual(lineKey("a:1", "new", 2), lineKey("a", "new", 12), "keys can't collide across paths");
+});
+
+const LC_DIFF = { diff: "diff --git a/src/x.rs b/src/x.rs\n--- a/src/x.rs\n+++ b/src/x.rs\n@@ -1,3 +1,3 @@\n keep\n-gone\n+here\n tail\n" };
+const lcData = (comments) => ({ ...DATA, [`diff:r:2@${SHA}`]: LC_DIFF, "prcomments:r:2": comments });
+const lc = (id, side, line, body = `body ${id}`) => ({ id, repo: "r", number: 2, author: "ann", body, created_at: NOW - id, file_path: "src/x.rs", line, side });
+// Rows of the diff table in order, each as its text with tags dropped.
+const rowsOf = (out) => [...out.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/g)].map((m) => m[0]);
+
+test("files tab: '+' on every diff line with its side and number, unified and split", () => {
+  const route = match("/r/pulls/2/files");
+  const plusOf = (out) => [...out.matchAll(/data-act="line-comment" data-path="([^"]*)" data-side="(\w+)" data-line="(\d+)"/g)].map((m) => `${m[1]} ${m[2]} ${m[3]}`);
+  const uni = VIEWS.pr(ctxFor(route, lcData([]))).body.html;
+  assert.deepEqual(plusOf(uni), ["src/x.rs new 1", "src/x.rs old 2", "src/x.rs new 2", "src/x.rs new 3"]);
+  const spl = VIEWS.pr(ctxFor(route, lcData([]), { wide: true, prefs: { diff: "split" } })).body.html;
+  assert.match(spl, /table class="diff s"/);
+  assert.deepEqual(plusOf(spl), ["src/x.rs new 1", "src/x.rs old 2", "src/x.rs new 2", "src/x.rs new 3"], "context lines get one '+', on the right");
+  // Commit and compare diffs aren't PRs: no '+'.
+  const commit = VIEWS.commit(ctxFor(match(`/r/commit/${SHA}`), DATA, { browse: true })).body.html;
+  assert.ok(!commit.includes("line-comment"));
+});
+
+test("files tab: comments sit under their exact line, on the right side, in both layouts", () => {
+  const route = match("/r/pulls/2/files");
+  const data = lcData([lc(1, "old", 2, "on gone"), lc(2, "new", 2, "on here"), lc(3, "new", 3, "on tail"), lc(4, "new", 50, "moved on"), { ...lc(5, "new", 1), file_path: undefined, body: "general" }]);
+  const uni = rowsOf(VIEWS.pr(ctxFor(route, data)).body.html);
+  const at = (rows, text) => rows.findIndex((r) => r.includes(text));
+  assert.equal(at(uni, "on gone"), at(uni, ">gone<") + 1, "old-side comment right under the removed line");
+  assert.equal(at(uni, "on here"), at(uni, ">here<") + 1);
+  assert.equal(at(uni, "on tail"), at(uni, ">tail<") + 1);
+  const page = VIEWS.pr(ctxFor(route, data)).body.html;
+  assert.ok(!page.includes("general"), "general comments stay off the diff");
+  assert.match(page, /class="fmeta lcs"[\s\S]*on new line 50[\s\S]*moved on/, "a comment on a line no longer in the diff is kept under the file");
+  assert.match(page, /4 comments/);
+  assert.match(page, /id="c2"/);
+  const spl = rowsOf(VIEWS.pr(ctxFor(route, data, { wide: true, prefs: { diff: "split" } })).body.html);
+  const pair = at(spl, ">gone<");
+  assert.equal(pair, at(spl, ">here<"), "gone/here share a split row");
+  assert.equal(at(spl, "on gone"), pair + 1);
+  assert.equal(at(spl, "on here"), pair + 2);
+  assert.equal(spl.filter((r) => r.includes("on tail")).length, 1, "a context line's comment shows once in split");
+});
+
+test("files tab: '+' opens one composer under that line; send carries the anchor; busy disables it", () => {
+  const route = match("/r/pulls/2/files");
+  const line = { file_path: "src/x.rs", side: "old", line: 2 };
+  const dk = draftKey("r", 2, line);
+  const out = VIEWS.pr(ctxFor(route, lcData([]), { ui: { line }, drafts: { [`anvil.draft.${dk}`]: "draft <b>" } })).body.html;
+  const rows = rowsOf(out);
+  const i = rows.findIndex((r) => r.includes("data-composer"));
+  assert.ok(rows[i - 1].includes(">gone<"), "composer right under the line");
+  assert.equal(out.match(/data-composer/g).length, 1);
+  assert.ok(out.includes("draft &lt;b&gt;</textarea>"));
+  assert.match(out, /data-act="line-send" data-path="src\/x.rs" data-side="old" data-line="2" data-dk="lc:r#2:old:2:src\/x.rs" data-submit/);
+  assert.match(out, /data-act="line-cancel"/);
+  const busy = VIEWS.pr(ctxFor(route, lcData([]), { ui: { line, busy: "line-comment" } })).body.html;
+  assert.match(busy, /<button[^>]*data-act="line-send"[^>]* disabled/);
+  const err = VIEWS.pr(ctxFor(route, lcData([]), { ui: { line, err: { act: "line-comment", message: "comment body is empty" } } })).body.html;
+  assert.match(err, /role="alert">comment body is empty</);
+});
+
+test("files tab: no '+' while comments load or on a server without the route; other errors show", () => {
+  const route = match("/r/pulls/2/files");
+  const withEntry = (entry) => {
+    const ctx = ctxFor(route, { ...DATA, [`diff:r:2@${SHA}`]: LC_DIFF });
+    const base = ctx.data.bind(ctx);
+    ctx.data = (k, ...rest) => (k === "prcomments:r:2" ? entry : base(k, ...rest));
+    return VIEWS.pr(ctx).body.html;
+  };
+  const loading = withEntry({ has: false, data: undefined, error: null, loading: true });
+  assert.ok(!loading.includes("line-comment") && loading.includes(">here<"), "diff shows, '+' waits");
+  const old = withEntry({ has: false, data: undefined, error: new ApiError(404, "not found"), loading: false });
+  assert.ok(!old.includes("line-comment") && !old.includes('role="alert"'), "older anvil: just the diff");
+  const down = withEntry({ has: false, data: undefined, error: new ApiError(500, "db <locked>"), loading: false });
+  assert.match(down, /role="alert">db &lt;locked&gt;</);
+});
+
+test("conversation tab lists inline comments, linking to their line; a deep link opens the file", () => {
+  const data = lcData([lc(7, "old", 2, "**why** gone")]);
+  const conv = VIEWS.pr(ctxFor(match("/r/pulls/2"), data)).body.html;
+  assert.match(conv, /<a href="\/r\/pulls\/2\/files#c7">src\/x.rs:2<\/a> <span class="m">\(old\)<\/span>/);
+  assert.ok(conv.includes("<strong>why</strong> gone"));
+  const route = match("/r/pulls/2/files");
+  assert.match(VIEWS.pr(ctxFor(route, data, { prefs: { collapse: 1 } })).body.html, /show 4 lines/);
+  const deep = VIEWS.pr(ctxFor(route, data, { prefs: { collapse: 1 }, target: "c7" })).body.html;
+  assert.match(deep, /id="c7"/, "the targeted comment's file is opened");
+  assert.ok(!VIEWS.pr(ctxFor(match("/r/pulls/2/checks"), data)).body.html.includes("why"), "checks tab doesn't fetch comments");
+});
+
+test("split toggle shows only on wide screens, follows the pref and is stored", () => {
+  const route = match("/r/pulls/2/files");
+  const toggles = (out) => [...out.matchAll(/<button[^>]*data-pref="diff" data-val="(\w+)"[^>]*class="(\w*)"/g)].map((m) => `${m[1]}:${m[2]}`);
+  assert.deepEqual(toggles(VIEWS.pr(ctxFor(route, lcData([]))).body.html), [], "phone: no toggle");
+  assert.deepEqual(toggles(VIEWS.pr(ctxFor(route, lcData([]), { wide: true })).body.html), ["unified:on", "split:"]);
+  assert.deepEqual(toggles(VIEWS.pr(ctxFor(route, lcData([]), { wide: true, prefs: { diff: "split" } })).body.html), ["unified:", "split:on"]);
+  assert.deepEqual(toggles(VIEWS.commit(ctxFor(match(`/r/commit/${SHA}`), DATA, { browse: true, wide: true })).body.html), ["unified:on", "split:"]);
+  const store = memStorage();
+  assert.ok(createPrefs(store).set("diff", "split"));
+  assert.equal(createPrefs(store).get("diff"), "split", "survives a reload");
+  assert.ok(!createPrefs(store).set("diff", "sideways"));
 });
