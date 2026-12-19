@@ -1,5 +1,5 @@
 // Static checks for dist/: syntax, asset references, import layers (.drover/arch.toml),
-// zero-dependency imports, XSS sinks, DOM/network purity, schemes. Exits non-zero on any finding.
+// PWA manifest and icons, zero-dependency imports, XSS sinks, DOM/network purity, schemes. Exits non-zero on any finding.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -92,6 +92,72 @@ export function checkSource(file, src) {
   return out;
 }
 
+// ---------- PWA: manifest, icons, index.html head ----------
+
+// Width and height from a PNG's IHDR chunk, or null if buf isn't a PNG.
+export function pngSize(buf) {
+  const sig = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  if (buf.length < 24 || sig.some((b, i) => buf[i] !== b) || buf.toString("latin1", 12, 16) !== "IHDR") return null;
+  return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+}
+
+// Checks the installable-app wiring under root; returns ["file: problem", ...].
+export function checkPwa(root) {
+  const out = [];
+  const dist = path.join(root, "dist");
+  const file = (ref) => path.join(dist, ref);
+  if (!fs.existsSync(path.join(root, "assets/logo/anvil.svg"))) out.push("assets/logo/anvil.svg: master logo missing");
+  const html = fs.readFileSync(path.join(dist, "index.html"), "utf8");
+  const tags = [...html.matchAll(/<(?:link|meta)\b[^>]*>/g)].map(([t]) => Object.fromEntries([...t.matchAll(/([\w-]+)="([^"]*)"/g)].map(([, k, v]) => [k, v])));
+  const link = (rel) => tags.filter((t) => t.rel === rel);
+  const meta = (name) => tags.find((t) => t.name === name)?.content;
+  const mf = link("manifest")[0]?.href;
+  if (!mf) out.push('dist/index.html: missing <link rel="manifest">');
+  if (!link("icon").some((t) => t.href?.endsWith(".svg"))) out.push('dist/index.html: missing SVG <link rel="icon">');
+  const touch = link("apple-touch-icon")[0]?.href;
+  if (!touch) out.push('dist/index.html: missing <link rel="apple-touch-icon">');
+  else if (fs.existsSync(file(touch))) {
+    const s = pngSize(fs.readFileSync(file(touch)));
+    if (!s || s.width !== 180 || s.height !== 180) out.push(`dist/index.html: apple-touch-icon ${touch} must be a 180x180 PNG`);
+  }
+  if (meta("apple-mobile-web-app-capable") !== "yes") out.push('dist/index.html: missing <meta name="apple-mobile-web-app-capable" content="yes">');
+  if (!/^#[0-9a-fA-F]{3,8}$/.test(meta("theme-color") ?? "")) out.push('dist/index.html: missing <meta name="theme-color">');
+  if (!mf || !fs.existsSync(file(mf))) return out;
+
+  const where = `dist${mf}`;
+  let m;
+  try {
+    m = JSON.parse(fs.readFileSync(file(mf), "utf8"));
+  } catch (err) {
+    return [...out, `${where}: invalid JSON (${err.message})`];
+  }
+  if (m.display !== "standalone") out.push(`${where}: display must be "standalone"`);
+  if (m.start_url !== "/" || m.scope !== "/") out.push(`${where}: start_url and scope must be "/"`);
+  if (!m.name || !m.short_name) out.push(`${where}: name and short_name are required`);
+  for (const k of ["theme_color", "background_color"]) if (!/^#[0-9a-fA-F]{3,8}$/.test(m[k] ?? "")) out.push(`${where}: ${k} must be a hex colour`);
+  const icons = [...(m.icons || []), ...(m.shortcuts || []).flatMap((s) => s.icons || [])];
+  for (const s of m.shortcuts || []) if (!s.name || typeof s.url !== "string" || !s.url.startsWith("/")) out.push(`${where}: shortcut needs a name and a same-origin url`);
+  for (const icon of icons) {
+    const src = icon.src || "";
+    if (!src.startsWith("/@/")) {
+      out.push(`${where}: icon ${src} must live under /@/`);
+      continue;
+    }
+    if (!fs.existsSync(file(src))) {
+      out.push(`${where}: missing icon ${src}`);
+      continue;
+    }
+    if (!src.endsWith(".png")) continue;
+    const s = pngSize(fs.readFileSync(file(src)));
+    if (!s) out.push(`${where}: ${src} is not a PNG`);
+    else if (icon.sizes !== `${s.width}x${s.height}`) out.push(`${where}: ${src} is ${s.width}x${s.height}, manifest says ${icon.sizes}`);
+  }
+  const has = (n, purpose = "any") => (m.icons || []).some((i) => i.sizes === `${n}x${n}` && i.type === "image/png" && (i.purpose || "any").split(" ").includes(purpose));
+  if (!has(192) || !has(512)) out.push(`${where}: needs 192x192 and 512x512 PNG icons`);
+  if (!has(512, "maskable")) out.push(`${where}: needs a 512x512 maskable PNG icon`);
+  return out;
+}
+
 // ---------- run ----------
 
 async function main() {
@@ -106,6 +172,7 @@ async function main() {
     else if (!fs.existsSync(path.join(dist, ref))) fail("dist/index.html", `missing ${ref}`);
     else if (!ref.startsWith("/@/")) fail("dist/index.html", `asset ${ref} must live under /@/`);
   }
+  for (const p of checkPwa(root)) problems.push(p);
   if (fs.existsSync(path.join(root, "package.json"))) {
     const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
     if (pkg.dependencies && Object.keys(pkg.dependencies).length) fail("package.json", "runtime dependencies are not allowed");

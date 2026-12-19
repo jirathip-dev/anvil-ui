@@ -1,6 +1,8 @@
 # anvil logo + installable PWA — Design (issue #13, design stage)
 
-Status: **design, waiting for the owner to pick a logo.** Target branch: `staging`.
+Status: **implemented with proposal 1 as the default.** No owner pick yet. Target branch: `staging`.
+
+To switch logos: put the chosen SVG in `assets/logo/anvil.svg`, redraw `dist/@/icon.svg` (the simplified favicon), then run `scripts/icons.sh`.
 
 ## Pick a logo
 
@@ -18,7 +20,7 @@ Sources: `docs/design/logos/*.svg`. Sheet source: `docs/design/logo-proposals.ht
 
 **My pick: 1.** It's closest to the drover horse: one object, flat facets, one warm accent. It also reads at every size. Close second: **4** if favicon crispness matters most.
 
-All five use drover's exact tile from `drover-ui/assets/logo/drover.svg`: `#1e2939` slate (between the issue's `#1c2b39` and `#1f2a38`), 512 viewBox, `rx=112`. They also share drover's warm accents (`#e6dcbf` cream, `#c8995a` tan) plus amber `#f0a640` for sparks. The artwork stays inside the centre 80% circle, so it survives Android's maskable crop.
+All five use drover's exact tile from drover-ui (its drover.svg logo): `#1e2939` slate (between the issue's `#1c2b39` and `#1f2a38`), 512 viewBox, `rx=112`. They also share drover's warm accents (`#e6dcbf` cream, `#c8995a` tan) plus amber `#f0a640` for sparks. The artwork stays inside the centre 80% circle, so it survives Android's maskable crop.
 
 ## What the user gets
 
@@ -34,7 +36,7 @@ All five use drover's exact tile from `drover-ui/assets/logo/drover.svg`: `#1e29
 
 | File | What |
 |---|---|
-| `assets/logo/anvil.svg` | master, rounded tile, same layout as drover-ui's `assets/logo/drover.svg` |
+| `assets/logo/anvil.svg` | master, rounded tile, same layout as drover-ui's drover.svg logo |
 | `dist/@/icon.svg` | copy of the master, used as the favicon |
 | `dist/@/icon-180.png` | apple-touch-icon |
 | `dist/@/icon-192.png`, `dist/@/icon-512.png` | manifest icons |
@@ -105,7 +107,7 @@ All five use drover's exact tile from `drover-ui/assets/logo/drover.svg`: `#1e29
 
 ## Open questions
 
-1. **Which logo, 1–5?** Blocks impl. My pick: 1.
+1. **Which logo, 1–5?** Proposal 1 ships as the default. Switching later takes the three steps under Status.
 
 Anvil itself could later use the same mark. That belongs to the anvil repo and isn't part of this issue.
 

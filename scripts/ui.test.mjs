@@ -35,7 +35,7 @@ import { searchSheet, searchKey, SHEET_FILES, SHEET_LINES } from "../dist/@/view
 import { mount } from "../dist/@/views/dom.js";
 import { parseLabels } from "../dist/@/views/issue.js";
 import { createServer, assetPath, isBackend, isOriginForm, proxyTarget } from "./serve.mjs";
-import { checkSource, imports, parseArch, layerOf } from "./check-ui.mjs";
+import { checkSource, imports, parseArch, layerOf, checkPwa, pngSize } from "./check-ui.mjs";
 
 // ---------- helpers ----------
 
@@ -1285,6 +1285,7 @@ test("serve: SPA fallback, MIME types, 404 for missing assets, API and SSE proxi
   fs.mkdirSync(path.join(dist, "@"));
   fs.writeFileSync(path.join(dist, "index.html"), "<title>anvil</title>");
   fs.writeFileSync(path.join(dist, "@", "app.js"), "export {}");
+  fs.writeFileSync(path.join(dist, "@", "manifest.webmanifest"), "{}");
   const upstream = http.createServer((req, res) => {
     if (req.url === "/api/v1/stream") {
       res.writeHead(200, { "content-type": "text/event-stream" });
@@ -1304,6 +1305,7 @@ test("serve: SPA fallback, MIME types, 404 for missing assets, API and SSE proxi
     assert.equal(deep.body, "<title>anvil</title>");
     const js = await get(`${base}/@/app.js`);
     assert.match(js.type, /text\/javascript/);
+    assert.equal((await get(`${base}/@/manifest.webmanifest`)).type, "application/manifest+json");
     assert.equal((await get(`${base}/@/nope.js`)).status, 404);
     // The URL normalises to /etc/passwd, a client route: index.html, never a file outside dist.
     assert.equal((await get(`${base}/@/../../etc/passwd`)).body, "<title>anvil</title>");
@@ -1708,4 +1710,80 @@ test("split toggle shows only on wide screens, follows the pref and is stored", 
   assert.ok(createPrefs(store).set("diff", "split"));
   assert.equal(createPrefs(store).get("diff"), "split", "survives a reload");
   assert.ok(!createPrefs(store).set("diff", "sideways"));
+});
+
+// ---------- PWA ----------
+
+const REPO = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+
+// A throwaway copy of the PWA files (index.html, manifest, icons, master logo) to break on purpose.
+function pwaFixture() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "aui-pwa-"));
+  for (const f of ["dist/index.html", "assets/logo/anvil.svg", ...fs.readdirSync(path.join(REPO, "dist/@")).filter((f) => /^(icon|manifest)/.test(f)).map((f) => `dist/@/${f}`)]) {
+    fs.mkdirSync(path.dirname(path.join(root, f)), { recursive: true });
+    fs.copyFileSync(path.join(REPO, f), path.join(root, f));
+  }
+  const mf = path.join(root, "dist/@/manifest.webmanifest");
+  const edit = (fn) => fs.writeFileSync(mf, JSON.stringify(fn(JSON.parse(fs.readFileSync(mf, "utf8")))));
+  const html = (fn) => fs.writeFileSync(path.join(root, "dist/index.html"), fn(fs.readFileSync(path.join(root, "dist/index.html"), "utf8")));
+  return { root, edit, html, done: () => fs.rmSync(root, { recursive: true }) };
+}
+
+test("pwa: the shipped manifest, icons and head tags pass", () => {
+  assert.deepEqual(checkPwa(REPO), []);
+  const m = JSON.parse(fs.readFileSync(path.join(REPO, "dist/@/manifest.webmanifest"), "utf8"));
+  assert.equal(m.display, "standalone");
+  for (const n of [180, 192, 512]) assert.deepEqual(pngSize(fs.readFileSync(path.join(REPO, `dist/@/icon-${n}.png`))), { width: n, height: n });
+  // Shortcuts open real views.
+  assert.deepEqual(m.shortcuts.map((s) => { const u = new URL(s.url, "http://x"); return match(u.pathname, u.search).view; }), ["repos", "events"]);
+});
+
+test("pwa: pngSize reads IHDR and rejects non-PNGs", () => {
+  const png = Buffer.alloc(24);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(png);
+  png.write("IHDR", 12, "latin1");
+  png.writeUInt32BE(180, 16);
+  png.writeUInt32BE(90, 20);
+  assert.deepEqual(pngSize(png), { width: 180, height: 90 });
+  assert.equal(pngSize(Buffer.from("<svg/>")), null);
+  assert.equal(pngSize(png.subarray(0, 20)), null);
+});
+
+test("pwa: checkPwa catches a broken manifest, icons or head", () => {
+  const cases = [
+    [(f) => f.edit((m) => ({ ...m, display: "browser" })), /display must be "standalone"/],
+    [(f) => f.edit((m) => ({ ...m, start_url: "/x" })), /start_url and scope/],
+    [(f) => f.edit((m) => ({ ...m, icons: m.icons.filter((i) => i.purpose !== "maskable") })), /maskable/],
+    [(f) => f.edit((m) => ({ ...m, icons: m.icons.map((i) => (i.sizes === "192x192" ? { ...i, sizes: "196x196" } : i)) })), /icon-192.png is 192x192, manifest says 196x196/],
+    [(f) => f.edit((m) => ({ ...m, icons: [...m.icons, { src: "/icon.png", sizes: "48x48", type: "image/png" }] })), /\/icon.png must live under \/@\//],
+    [(f) => f.edit((m) => ({ ...m, shortcuts: [{ name: "x", url: "https://evil.example/" }] })), /same-origin url/],
+    [(f) => fs.rmSync(path.join(f.root, "dist/@/icon-512.png")), /missing icon \/@\/icon-512.png/],
+    [(f) => fs.copyFileSync(path.join(f.root, "dist/@/icon-192.png"), path.join(f.root, "dist/@/icon-180.png")), /apple-touch-icon .* 180x180/],
+    [(f) => fs.writeFileSync(path.join(f.root, "dist/@/manifest.webmanifest"), "{"), /invalid JSON/],
+    [(f) => f.html((h) => h.replace(/<link rel="manifest"[^>]*>/, "")), /missing <link rel="manifest">/],
+    [(f) => f.html((h) => h.replace(/<link rel="apple-touch-icon"[^>]*>/, "")), /apple-touch-icon/],
+    [(f) => f.html((h) => h.replace(/<link rel="icon" href="[^"]*\.svg"[^>]*>/, "")), /SVG <link rel="icon">/],
+    [(f) => f.html((h) => h.replace(/<meta name="apple-mobile-web-app-capable"[^>]*>/, "")), /apple-mobile-web-app-capable/],
+    [(f) => f.html((h) => h.replace(/<meta name="theme-color"[^>]*>/, "")), /theme-color/],
+    [(f) => fs.rmSync(path.join(f.root, "assets/logo/anvil.svg")), /master logo missing/],
+  ];
+  for (const [breakIt, want] of cases) {
+    const f = pwaFixture();
+    try {
+      assert.deepEqual(checkPwa(f.root), [], "fixture starts clean");
+      breakIt(f);
+      const got = checkPwa(f.root);
+      assert.ok(got.some((p) => want.test(p)), `${want} not in ${JSON.stringify(got)}`);
+    } finally {
+      f.done();
+    }
+  }
+});
+
+test("pwa: the header and the bars stuck under it clear the iOS status bar", () => {
+  const css = fs.readFileSync(path.join(REPO, "dist/@/app.css"), "utf8");
+  assert.match(css, /header\{[^}]*padding-top:env\(safe-area-inset-top\)/);
+  for (const [, sel, top] of css.matchAll(/([\w.#-]+)\{[^}]*position:sticky;top:([^;]*);/g)) {
+    if (sel !== "header") assert.match(top, /safe-area-inset-top/, `${sel} sticks under the header`);
+  }
 });
