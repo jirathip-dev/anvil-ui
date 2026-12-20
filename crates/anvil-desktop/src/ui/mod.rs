@@ -130,6 +130,16 @@ impl AnvilApp {
             .detach();
         }
 
+        let build_info = crate::model::updater::BuildInfo::current();
+        let app_bundle = crate::model::updater::running_app_bundle_path();
+        if crate::model::updater::should_run_startup_update_check(
+            &build_info,
+            app_bundle.as_deref(),
+            std::env::var_os("ANVIL_NO_UPDATE_CHECK").is_some(),
+        ) {
+            backend.check_for_updates(true);
+        }
+
         Self {
             backend,
             ui,
@@ -165,7 +175,35 @@ impl AnvilApp {
                 });
                 cx.notify();
             }
+            BackendEvent::UpdateStateChanged(state) => {
+                if self.ui.update.apply_backend_state(state) {
+                    cx.notify();
+                }
+            }
+            BackendEvent::UpdateReadyToRelaunch => {
+                cx.quit();
+            }
         }
+    }
+
+    pub(crate) fn check_for_updates(&mut self, cx: &mut Context<Self>) {
+        if !self.ui.update.begin_check() {
+            return;
+        }
+        self.backend.check_for_updates(false);
+        cx.notify();
+    }
+
+    pub(crate) fn install_update(
+        &mut self,
+        update: crate::model::updater::AvailableUpdate,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.ui.update.begin_install(&update.tag) {
+            return;
+        }
+        self.backend.install_update(update);
+        cx.notify();
     }
 
     pub(crate) fn navigate(&mut self, route: Route, cx: &mut Context<Self>) {

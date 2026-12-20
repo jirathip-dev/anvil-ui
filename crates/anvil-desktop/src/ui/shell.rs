@@ -99,6 +99,25 @@ fn render_header_crumb(
     crumb
 }
 
+fn render_header_update_pill(
+    app: &AnvilApp,
+    palette: &Palette,
+    cx: &mut Context<AnvilApp>,
+) -> Option<gpui::Stateful<Div>> {
+    use crate::model::updater::UpdateState;
+    let label = match &app.ui.update {
+        UpdateState::Available(u) => format!("update {}", u.tag),
+        UpdateState::Installing { stage, .. } => format!("update: {}", stage.label()),
+        UpdateState::Restarting { .. } => "relaunching…".to_owned(),
+        _ => return None,
+    };
+    Some(
+        bracket_btn("hdr-update", label, palette, true, false, false).on_click(
+            cx.listener(|this, _, _, cx| this.open_sheet_focus(ActiveSheet::Settings, None, cx)),
+        ),
+    )
+}
+
 fn render_header_controls(
     app: &AnvilApp,
     state: &AppState,
@@ -122,6 +141,9 @@ fn render_header_controls(
                     .child(dot_label),
             ),
     );
+    if let Some(update_pill) = render_header_update_pill(app, palette, cx) {
+        controls = controls.child(update_pill);
+    }
     if has_browse {
         controls = controls.child(
             bracket_btn(

@@ -13,6 +13,10 @@ use tokio::runtime::{Builder, Runtime};
 use tokio::sync::{mpsc, watch};
 
 use super::route::{PrTab, Route};
+use super::updater::{
+    AvailableUpdate, InstallStage, UpdateState, UpdaterConfig, check_for_update,
+    download_verify_and_swap, map_check_outcome, relaunch_app_bundle, running_app_bundle_path,
+};
 
 const EVENTS_DASHBOARD_LIMIT: usize = 200;
 const EVENTS_FEED_LIMIT: usize = 100;
@@ -28,6 +32,8 @@ pub enum BackendEvent {
     CapabilitiesReady,
     StreamTick,
     PromoteProgress(PromotionStep),
+    UpdateStateChanged(UpdateState),
+    UpdateReadyToRelaunch,
 }
 
 /// Manages the dedicated multi-threaded Tokio runtime, [`AnvilStore`], and live SSE loop.
@@ -279,6 +285,82 @@ impl DesktopBackend {
         req: &MirrorPushRequest,
     ) -> Result<MirrorPushResult, ClientError> {
         self.store().mirror_push(repo, req).await
+    }
+
+    /// Checks GitHub Releases in the background for a newer `Anvil.app` build.
+    ///
+    /// When `silent` is `true` (startup check), up-to-date and network-error outcomes emit
+    /// nothing so offline sessions stay quiet and a late startup check cannot clobber a
+    /// manual check result.
+    pub(crate) fn check_for_updates(&self, silent: bool) {
+        self.check_for_updates_with(UpdaterConfig::production(), silent);
+    }
+
+    pub(crate) fn check_for_updates_with(&self, cfg: UpdaterConfig, silent: bool) {
+        let tx = self.event_tx.clone();
+        if !silent {
+            tx.send(BackendEvent::UpdateStateChanged(UpdateState::Checking))
+                .ok();
+        }
+        self.spawn(async move {
+            if let Some(next) = map_check_outcome(check_for_update(&cfg).await, silent) {
+                tx.send(BackendEvent::UpdateStateChanged(next)).ok();
+            }
+        });
+    }
+
+    /// Downloads, verifies against `SHA256SUMS`, atomically swaps the `.app` bundle, and relaunches.
+    pub(crate) fn install_update(&self, update: AvailableUpdate) {
+        let tx = self.event_tx.clone();
+        self.spawn(async move {
+            let Some(live_app) = running_app_bundle_path() else {
+                tx.send(BackendEvent::UpdateStateChanged(UpdateState::Error(
+                    "in-app update requires running from Anvil.app; install via Homebrew or DMG"
+                        .to_owned(),
+                )))
+                .ok();
+                return;
+            };
+            let tag = update.tag.clone();
+            let tx_stage = tx.clone();
+            let tag_stage = tag.clone();
+            let res = download_verify_and_swap(&update, &live_app, move |stage| {
+                tx_stage
+                    .send(BackendEvent::UpdateStateChanged(UpdateState::Installing {
+                        tag: tag_stage.clone(),
+                        stage,
+                    }))
+                    .ok();
+            })
+            .await;
+            if let Err(msg) = res {
+                tx.send(BackendEvent::UpdateStateChanged(UpdateState::Error(msg)))
+                    .ok();
+                return;
+            }
+            tx.send(BackendEvent::UpdateStateChanged(UpdateState::Installing {
+                tag: tag.clone(),
+                stage: InstallStage::Relaunching,
+            }))
+            .ok();
+            match relaunch_app_bundle(&live_app) {
+                Ok(()) => {
+                    tx.send(BackendEvent::UpdateStateChanged(UpdateState::Restarting {
+                        tag,
+                    }))
+                    .ok();
+                    tx.send(BackendEvent::UpdateReadyToRelaunch).ok();
+                }
+                Err(msg) => {
+                    tx.send(BackendEvent::UpdateStateChanged(UpdateState::Error(
+                        format!(
+                            "installed {tag}, but relaunch failed ({msg}); restart Anvil manually"
+                        ),
+                    )))
+                    .ok();
+                }
+            }
+        });
     }
 
     /// Synchronously runs a future on the backend runtime (primarily for tests).
