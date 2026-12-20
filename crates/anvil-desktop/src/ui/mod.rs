@@ -26,7 +26,8 @@ use anvil_client::{
 use gpui::prelude::*;
 use gpui::{
     AnyElement, Application, Bounds, ClipboardItem, Context, FocusHandle, KeyDownEvent,
-    ScrollHandle, Window, WindowAppearance, WindowBounds, WindowOptions, div, px, size,
+    ScrollHandle, TitlebarOptions, Window, WindowAppearance, WindowBounds, WindowOptions, div, px,
+    size,
 };
 
 use crate::model::backend::{BackendEvent, DesktopBackend};
@@ -73,18 +74,31 @@ pub(crate) fn launch(config: LaunchConfig) -> Result<(), String> {
 
     let platform = Rc::new(gpui_platform_macos::MacPlatform::new(false));
     Application::with_platform(platform).run(move |cx| {
+        cx.on_window_closed(|cx, _| {
+            if cx.windows().is_empty() {
+                cx.quit();
+            }
+        })
+        .detach();
+
         let bounds = Bounds::centered(None, size(px(1280.0), px(840.0)), cx);
         let opts = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: Some(TitlebarOptions {
+                title: Some("Anvil".into()),
+                ..TitlebarOptions::default()
+            }),
             ..WindowOptions::default()
         };
         let backend_c = Arc::clone(&backend);
         let cfg_c = config.clone();
-        drop(cx.open_window(opts, move |window, cx| {
+        cx.open_window(opts, move |window, cx| {
             let focus = cx.focus_handle();
             window.focus(&focus, cx);
             cx.new(|cx| AnvilApp::new(backend_c, cfg_c, focus, cx))
-        }));
+        })
+        .detach_and_log_err(cx);
+        cx.activate(true);
     });
     Ok(())
 }

@@ -1351,3 +1351,36 @@ fn backend_search_debounce_coalesces_rapid_keystrokes() {
     drop(backend);
     drop(server);
 }
+
+#[test]
+fn gpui_launch_detaches_open_window_and_activates_app() {
+    let ui_src = include_str!("../ui/mod.rs");
+    let compact: String = ui_src.chars().filter(|c| !c.is_whitespace()).collect();
+
+    assert!(
+        !compact.contains("drop(cx.open_window"),
+        "dropping cx.open_window(...) cancels the GPUI 0.3 Task before the window opens"
+    );
+    assert!(
+        ui_src.contains("cx.open_window("),
+        "launch() must open the main GPUI window"
+    );
+    assert!(
+        ui_src.contains(".detach_and_log_err(cx)"),
+        "cx.open_window(...) Task must be detached with .detach_and_log_err(cx)"
+    );
+    assert!(
+        ui_src.contains("cx.activate(true)"),
+        "launch() must foreground the macOS app with cx.activate(true)"
+    );
+    assert!(
+        ui_src.contains("TitlebarOptions") && ui_src.contains("Some(\"Anvil\".into())"),
+        "WindowOptions must set the initial Anvil titlebar"
+    );
+    assert!(
+        ui_src.contains("cx.on_window_closed(")
+            && ui_src.contains("cx.windows().is_empty()")
+            && ui_src.contains("cx.quit()"),
+        "launch() must quit cleanly when the last window closes"
+    );
+}
