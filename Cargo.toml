@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/anvil-client",
     "crates/anvil-ffi",
+    "crates/anvil-desktop",
 ]
 
 [workspace.package]
@@ -19,6 +20,9 @@ debug = false
 
 [workspace.dependencies]
 anvil-client = { path = "crates/anvil-client" }
+# Native macOS GPUI desktop UI framework (target-gated in anvil-desktop so Linux CI stays headless).
+gpui = { version = "=0.3.0", default-features = false }
+gpui_platform_macos = { version = "=0.3.0", default-features = false, features = ["font-kit"] }
 # HTTP and SSE client over Anvil's /api/v1 API. TLS is enabled on Apple targets only via native-tls
 # (Apple Security.framework), avoiding cross-compiled C crypto on iOS and OpenSSL in Linux CI.
 reqwest = { version = "=0.13.5", default-features = false }

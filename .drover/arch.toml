@@ -35,3 +35,8 @@ may_use = []
 name = "ffi"      # UniFFI 0.33 Swift 6 bridge over anvil-client
 paths = ["crates/anvil-ffi/**"]
 may_use = ["client"]
+
+[[layer]]
+name = "desktop"  # GPUI macOS desktop app over anvil-client
+paths = ["crates/anvil-desktop/**"]
+may_use = ["client"]
