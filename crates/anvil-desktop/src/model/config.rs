@@ -202,10 +202,11 @@ impl std::fmt::Debug for LaunchConfig {
 pub enum CliOutcome {
     Run(LaunchConfig),
     Help(String),
+    Version(String),
 }
 
 /// CLI usage text.
-pub(crate) const CLI_HELP: &str = "Usage: anvil-desktop [--url <URL>] [--token <TOKEN>] [--actor <NAME>]\n\nEnvironment:\n  ANVIL_URL    Base URL of the Anvil server (default: http://127.0.0.1:4100)\n  ANVIL_TOKEN  Optional Bearer token for authenticated proxies\n  ANVIL_ACTOR  Author/actor name for writes (default: ui)\n";
+pub(crate) const CLI_HELP: &str = "Usage: anvil-desktop [--url <URL>] [--token <TOKEN>] [--actor <NAME>] [--version]\n\nEnvironment:\n  ANVIL_URL    Base URL of the Anvil server (default: http://127.0.0.1:4100)\n  ANVIL_TOKEN  Optional Bearer token for authenticated proxies\n  ANVIL_ACTOR  Author/actor name for writes (default: ui)\n";
 
 /// Default path for persisted preferences (`$HOME/.config/anvil-desktop/prefs.json`).
 #[must_use]
@@ -258,6 +259,13 @@ pub(crate) fn parse_launch(
     while let Some(arg) = args.get(idx) {
         match arg.as_str() {
             "-h" | "--help" => return Ok(CliOutcome::Help(CLI_HELP.to_owned())),
+            "-V" | "--version" => {
+                let info = super::updater::BuildInfo::current();
+                return Ok(CliOutcome::Version(format!(
+                    "anvil-desktop {}",
+                    info.display_version()
+                )));
+            }
             "--url" => {
                 idx += 1;
                 let val = next_flag_value(args, idx, "--url")?;

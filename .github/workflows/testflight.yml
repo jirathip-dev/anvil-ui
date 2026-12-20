@@ -1,0 +1,62 @@
+name: testflight
+# #34: manual workflow_dispatch iOS TestFlight archive/export/upload matching beacon/.github/workflows/testflight.yml.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Commit sha to build (default the dispatched ref)
+        required: false
+        default: ""
+        type: string
+      upload:
+        description: Upload the build to TestFlight
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testflight
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  testflight:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - name: Select Xcode
+        run: |
+          shopt -s nullglob
+          candidates=(/Applications/Xcode_*.app /Applications/Xcode.app)
+          if [ "${#candidates[@]}" -eq 0 ]; then
+            echo "::error::no Xcode installed on ${RUNNER_NAME:-runner}"
+            exit 1
+          fi
+          xcode=$(printf '%s\n' "${candidates[@]}" | sort -V | tail -1)
+          echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"
+          DEVELOPER_DIR="$xcode/Contents/Developer" xcodebuild -version
+      - name: Setup Rust iOS target
+        run: |
+          rustup target add aarch64-apple-ios
+          rustc --version
+          cargo --version
+      - uses: Swatinem/rust-cache@v2
+      - name: Build Apple FFI XCFramework
+        run: bash scripts/build-apple-ffi.sh --release --platforms ios
+      - name: Archive and export iOS build (uploading only when requested)
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          TESTFLIGHT_UPLOAD: ${{ inputs.upload }}
+        run: bash scripts/archive-ios-testflight.sh --skip-ffi

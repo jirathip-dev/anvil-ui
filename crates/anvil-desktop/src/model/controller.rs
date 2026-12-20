@@ -7,6 +7,7 @@ use anvil_client::{LineAnchor, PromotionStep, RepoInfo};
 use super::config::{LaunchOverrides, Prefs};
 use super::keys::{GoTarget, KeyState};
 use super::route::{NavHistory, PrTab, Route};
+use super::updater::UpdateState;
 
 /// Active modal sheet overlay.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,6 +80,7 @@ pub struct UiState {
     pub promote: Option<PromoteUiState>,
     pub key_state: KeyState,
     pub protect_reject_co_authored: Option<bool>,
+    pub update: UpdateState,
 }
 
 impl UiState {
@@ -107,6 +109,7 @@ impl UiState {
             promote: None,
             key_state: KeyState::default(),
             protect_reject_co_authored: None,
+            update: UpdateState::Idle,
         }
     }
 

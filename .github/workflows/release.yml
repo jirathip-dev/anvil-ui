@@ -2,28 +2,42 @@ name: release
 # #4: after ci ends green on a push to main or staging, package dist/ as anvil-ui-dist.tar.gz with SHA256SUMS and
 # publish a GitHub release: build-<sha7> on main (kept), build-staging-<sha7> on staging (a prerelease, pruned after
 # 14 days). Same tags and layout as drover-ui's release.yml, so `anvil self-update` can sync anvil-ui beside anvil.
+# #34: on main pushes (after ci + publish succeed), v* tags, or workflow_dispatch, also build/sign/notarize the macOS
+# GPUI Anvil.app + DMG, attach Anvil-<tag>-aarch64.dmg, Anvil-<tag>-aarch64.app.tar.gz, and merged SHA256SUMS, and
+# bump Homebrew Cask. Manual dispatches on main require an existing stable build-<sha7> release with web assets
+# (published after green CI); manual dispatches on non-main branches, non-v* tags, or explicit commit SHAs publish as
+# prereleases with a separate tag (build-<branch>-<sha7> or build-manual-<sha7>) and skip the Homebrew Cask bump.
 on:
   workflow_run:
     workflows: [ci]
     types: [completed]
     branches: [main, staging]
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Commit sha or ref to build (default the dispatched ref)
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
 
-# One publish per commit at a time; a re-run waits for the first instead of racing it to the same tag.
-concurrency:
-  group: release-${{ github.event.workflow_run.head_sha }}
-  cancel-in-progress: false
-
 env:
-  SHA: ${{ github.event.workflow_run.head_sha }}
-  BRANCH: ${{ github.event.workflow_run.head_branch }}
+  SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+  BRANCH: ${{ github.event.workflow_run.head_branch || github.ref_name }}
 
 jobs:
   publish:
-    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
     runs-on: ubuntu-latest
+    # One publish per commit at a time; keyed on the resolved 40-char SHA so it serializes with the macos job.
+    concurrency:
+      group: release-${{ github.event.workflow_run.head_sha }}
+      cancel-in-progress: false
     permissions:
       contents: write
     env:
@@ -39,14 +53,22 @@ jobs:
           # reproducible for one commit.
           tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$(git log -1 --format=%ct)" \
             -cf - dist | gzip -n > anvil-ui-dist.tar.gz
-          sha256sum anvil-ui-dist.tar.gz > SHA256SUMS
+          sha256sum anvil-ui-dist.tar.gz > SHA256SUMS.web
+          cp SHA256SUMS.web SHA256SUMS
           cat SHA256SUMS
       - name: publish
         run: |
           s=$(printf %.7s "$SHA")
           if [ "$BRANCH" = main ]; then tag="build-$s" pre=""; else tag="build-$BRANCH-$s" pre=1; fi
-          # A re-run on the same sha finds the release already there: replace its assets instead of failing.
+          # A re-run on the same sha finds the release already there: merge SHA256SUMS so macOS entries stay intact.
           if gh release view "$tag" -R "$REPO" >/dev/null 2>&1; then
+            : > SHA256SUMS.existing
+            gh release download "$tag" -R "$REPO" -p SHA256SUMS -O SHA256SUMS.existing 2>/dev/null || : > SHA256SUMS.existing
+            {
+              grep -v -F -e "  anvil-ui-dist.tar.gz" SHA256SUMS.existing || true
+              cat SHA256SUMS.web
+            } | awk 'NF' | sort -k2,2 > SHA256SUMS
+            cat SHA256SUMS
             gh release upload "$tag" -R "$REPO" --clobber anvil-ui-dist.tar.gz SHA256SUMS
           else
             gh release create "$tag" -R "$REPO" --target "$SHA" --title "$tag" --notes "anvil-ui $BRANCH @ $SHA" \
@@ -61,3 +83,308 @@ jobs:
             while read -r t; do
               gh release delete "$t" -R "$REPO" --cleanup-tag -y || echo "::error::could not delete $t"
             done || echo "::error::pruning failed"
+
+  macos-meta:
+    needs: [publish]
+    if: >-
+      !cancelled() && (
+        (github.event_name == 'workflow_run' && needs.publish.result == 'success' && github.event.workflow_run.head_branch == 'main') ||
+        (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+        github.event_name == 'workflow_dispatch'
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      sha: ${{ steps.meta.outputs.sha }}
+      sha7: ${{ steps.meta.outputs.sha7 }}
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      require_existing_web: ${{ steps.meta.outputs.require_existing_web }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.ref || env.SHA }}
+          persist-credentials: false
+      - name: Resolve release metadata
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_REF: ${{ inputs.ref }}
+        run: |
+          sha=$(git rev-parse HEAD)
+          sha7=$(printf %.7s "$sha")
+          version=$(sed -n '/^\[workspace\.package\]/,/^\[/{s/^version = "\([^"]*\)"/\1/p;}' Cargo.toml | head -n 1)
+          version=${version:-0.1.0}
+          prerelease="false"
+          require_existing_web="false"
+          input_ref=$(printf '%s' "$INPUT_REF" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+
+          sanitize_slug() {
+            local s
+            s=$(printf '%s' "$1" | tr -c 'A-Za-z0-9._-' '-' | sed 's/^-*//;s/-*$//')
+            printf '%s' "${s:-manual}"
+          }
+
+          if [ "$EVENT_NAME" = "workflow_run" ]; then
+            # Only main reaches this job (see job `if:`).
+            tag="build-$sha7"
+          elif [ "$EVENT_NAME" = "push" ] && [ "$REF_TYPE" = "tag" ]; then
+            tag="$REF_NAME"
+            case "$tag" in
+              *-*) prerelease="true" ;;
+            esac
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            if [ -z "$input_ref" ]; then
+              if [ "$REF_TYPE" = "tag" ] && [[ "$REF_NAME" == v* ]]; then
+                tag="$REF_NAME"
+                case "$tag" in
+                  *-*) prerelease="true" ;;
+                esac
+              elif [ "$REF_TYPE" = "branch" ] && [ "$REF_NAME" = "main" ]; then
+                tag="build-$sha7"
+                require_existing_web="true"
+              else
+                slug=$(sanitize_slug "$REF_NAME")
+                tag="build-${slug}-${sha7}"
+                prerelease="true"
+              fi
+            else
+              vtag="${input_ref#refs/tags/}"
+              if [ "$input_ref" = "main" ] || [ "$input_ref" = "refs/heads/main" ]; then
+                tag="build-$sha7"
+                require_existing_web="true"
+              elif [[ "$vtag" == v* ]] && [ "$(git rev-parse --verify -q "refs/tags/${vtag}^{commit}" 2>/dev/null || true)" = "$sha" ]; then
+                tag="$vtag"
+                case "$tag" in
+                  *-*) prerelease="true" ;;
+                esac
+              else
+                prerelease="true"
+                if [[ "$input_ref" =~ ^[0-9a-fA-F]{7,40}$ ]]; then
+                  tag="build-manual-${sha7}"
+                else
+                  ref_clean="${input_ref#refs/heads/}"
+                  ref_clean="${ref_clean#refs/tags/}"
+                  slug=$(sanitize_slug "$ref_clean")
+                  tag="build-${slug}-${sha7}"
+                fi
+              fi
+            fi
+          else
+            slug=$(sanitize_slug "${REF_NAME:-manual}")
+            tag="build-${slug}-${sha7}"
+            prerelease="true"
+          fi
+
+          {
+            echo "sha=$sha"
+            echo "sha7=$sha7"
+            echo "tag=$tag"
+            echo "version=$version"
+            echo "prerelease=$prerelease"
+            echo "require_existing_web=$require_existing_web"
+          } >> "$GITHUB_OUTPUT"
+          echo "Resolved macOS release: tag=$tag version=$version sha=$sha prerelease=$prerelease require_existing_web=$require_existing_web"
+
+  macos:
+    needs: [macos-meta]
+    runs-on: macos-latest
+    timeout-minutes: 60
+    # Keyed on the resolved 40-char commit SHA so workflow_run, tag pushes, and manual dispatches
+    # (including ref: main or short SHAs) serialize on the same release tag, SHA256SUMS, and Cask bump.
+    concurrency:
+      group: release-${{ needs.macos-meta.outputs.sha }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - name: Verify release prerequisites
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ needs.macos-meta.outputs.tag }}
+          PRERELEASE: ${{ needs.macos-meta.outputs.prerelease }}
+          REQUIRE_EXISTING_WEB: ${{ needs.macos-meta.outputs.require_existing_web }}
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          if [ "$REQUIRE_EXISTING_WEB" = "true" ]; then
+            has_web=$(gh release view "$TAG" -R "$REPO" --json isDraft,isPrerelease,assets \
+              --jq '(.isDraft | not) and (.isPrerelease | not) and ([.assets[].name] | index("anvil-ui-dist.tar.gz") != null)' 2>/dev/null || echo "false")
+            if [ "$has_web" != "true" ]; then
+              echo "::error::Manual release on main requires an existing stable $TAG release containing anvil-ui-dist.tar.gz (published after green CI). Wait for CI or dispatch a commit SHA for a prerelease."
+              exit 1
+            fi
+          fi
+          if [ "$REPO" = "jirathip-dev/anvil-ui" ] && [ "$PRERELEASE" != "true" ]; then
+            missing=()
+            [ -n "${MACOS_CERT_P12:-}" ] || missing+=(MACOS_CERT_P12)
+            [ -n "${MACOS_CERT_PASSWORD:-}" ] || missing+=(MACOS_CERT_PASSWORD)
+            [ -n "${ASC_KEY_ID:-}" ] || missing+=(ASC_KEY_ID)
+            [ -n "${ASC_ISSUER_ID:-}" ] || missing+=(ASC_ISSUER_ID)
+            [ -n "${ASC_KEY_P8:-}" ] || missing+=(ASC_KEY_P8)
+            if ((${#missing[@]} > 0)); then
+              echo "::error::Stable jirathip-dev/anvil-ui release ($TAG) requires macOS signing and notarization secrets; missing: ${missing[*]}"
+              exit 1
+            fi
+          fi
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.macos-meta.outputs.sha }}
+          persist-credentials: false
+      - name: Setup Rust target
+        run: |
+          rustup target add aarch64-apple-darwin
+          rustc --version
+          cargo --version
+      - uses: Swatinem/rust-cache@v2
+      - name: Build anvil-desktop (aarch64-apple-darwin)
+        env:
+          ANVIL_BUILD_SHA: ${{ needs.macos-meta.outputs.sha }}
+          ANVIL_BUILD_TAG: ${{ needs.macos-meta.outputs.tag }}
+          MACOSX_DEPLOYMENT_TARGET: "14.0"
+        run: |
+          cargo build --release --locked -p anvil-desktop --target aarch64-apple-darwin
+          said=$(target/aarch64-apple-darwin/release/anvil-desktop --version)
+          echo "$said"
+          case "$said" in
+            *"${ANVIL_BUILD_SHA:0:7}"*) ;;
+            *) echo "unexpected --version output: $said" >&2; exit 1 ;;
+          esac
+      - name: Package, sign, and notarize Anvil.app + DMG
+        env:
+          REPO: ${{ github.repository }}
+          TAG: ${{ needs.macos-meta.outputs.tag }}
+          VERSION: ${{ needs.macos-meta.outputs.version }}
+          BUILD_NUMBER: ${{ github.run_number }}
+          PRERELEASE: ${{ needs.macos-meta.outputs.prerelease }}
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          args=(
+            --binary target/aarch64-apple-darwin/release/anvil-desktop
+            --tag "$TAG"
+            --version "$VERSION"
+            --build-number "$BUILD_NUMBER"
+            --out-dir release-assets
+          )
+          if [ "$REPO" = "jirathip-dev/anvil-ui" ] && [ "$PRERELEASE" != "true" ]; then
+            args+=(--require-signing)
+          fi
+          bash scripts/package-macos-app.sh "${args[@]}"
+      - name: Publish macOS assets and merged SHA256SUMS
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ needs.macos-meta.outputs.tag }}
+          SHA: ${{ needs.macos-meta.outputs.sha }}
+          PRERELEASE: ${{ needs.macos-meta.outputs.prerelease }}
+        run: |
+          dmg="Anvil-${TAG}-aarch64.dmg"
+          tarball="Anvil-${TAG}-aarch64.app.tar.gz"
+          merged="release-assets/SHA256SUMS"
+          existing="release-assets/SHA256SUMS.existing"
+          : > "$existing"
+          if gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
+            gh release download "$TAG" -R "$REPO" -p SHA256SUMS -O "$existing" 2>/dev/null || : > "$existing"
+          fi
+          {
+            grep -v -F -e "  ${dmg}" -e "  ${tarball}" "$existing" || true
+            cat release-assets/SHA256SUMS.macos
+          } | awk 'NF' | sort -k2,2 > "$merged"
+          cat "$merged"
+
+          if gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" -R "$REPO" --clobber \
+              "release-assets/$dmg" "release-assets/$tarball" "$merged"
+          elif [ "$PRERELEASE" = "true" ]; then
+            gh release create "$TAG" -R "$REPO" --target "$SHA" --title "$TAG" \
+              --notes "anvil-ui $TAG ($SHA)" --prerelease \
+              "release-assets/$dmg" "release-assets/$tarball" "$merged"
+          elif [[ "$TAG" == v* ]]; then
+            gh release create "$TAG" -R "$REPO" --target "$SHA" --title "$TAG" \
+              --notes "anvil-ui $TAG ($SHA)" \
+              "release-assets/$dmg" "release-assets/$tarball" "$merged"
+          else
+            echo "::error::Refusing to create a new stable release $TAG without web assets" >&2
+            exit 1
+          fi
+      - name: Bump Homebrew Cask in jirathip-dev/homebrew-tap
+        if: needs.macos-meta.outputs.prerelease != 'true'
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ needs.macos-meta.outputs.tag }}
+        run: |
+          if [ -z "${HOMEBREW_TAP_TOKEN:-}" ]; then
+            echo "HOMEBREW_TAP_TOKEN not set; skipping Homebrew Cask bump"
+            exit 0
+          fi
+          if [ "$REPO" != "jirathip-dev/anvil-ui" ]; then
+            echo "Skipping Homebrew Cask bump on fork ($REPO)"
+            exit 0
+          fi
+          dmg="Anvil-${TAG}-aarch64.dmg"
+          dmg_sha=$(awk -v f="$dmg" '$2 == f { print $1 }' release-assets/SHA256SUMS.macos)
+          if [ -z "$dmg_sha" ]; then
+            echo "failed to read SHA256 for $dmg" >&2
+            exit 1
+          fi
+          case "$TAG" in
+            v*)
+              cask_version="${TAG#v}"
+              tag_expr='v#{version}'
+              ;;
+            *)
+              cask_version="$TAG"
+              tag_expr='#{version}'
+              ;;
+          esac
+
+          tap_dir=$(mktemp -d)
+          trap 'rm -rf "$tap_dir"' EXIT
+          git clone --depth 1 "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/jirathip-dev/homebrew-tap.git" "$tap_dir"
+          mkdir -p "$tap_dir/Casks"
+          cat > "$tap_dir/Casks/anvil.rb" <<EOF
+          cask "anvil" do
+            arch arm: "aarch64"
+
+            version "${cask_version}"
+            sha256 "${dmg_sha}"
+
+            url "https://github.com/jirathip-dev/anvil-ui/releases/download/${tag_expr}/Anvil-${tag_expr}-#{arch}.dmg"
+            name "Anvil"
+            desc "Native macOS GPUI desktop client for the Anvil local git forge"
+            homepage "https://github.com/jirathip-dev/anvil-ui"
+
+            depends_on arch: :arm64
+            depends_on macos: ">= :sonoma"
+
+            app "Anvil.app"
+
+            zap trash: [
+              "~/.config/anvil-desktop",
+            ]
+          end
+          EOF
+          cd "$tap_dir"
+          if [ -n "$(git status --porcelain Casks/anvil.rb)" ]; then
+            git config user.name "Guy"
+            git config user.email "115384744+jirathip-k@users.noreply.github.com"
+            git add Casks/anvil.rb
+            git commit -m "anvil: bump to ${TAG}"
+            git push origin HEAD
+          else
+            echo "Casks/anvil.rb already up to date for ${TAG}"
+          fi
