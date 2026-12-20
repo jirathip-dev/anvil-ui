@@ -40,3 +40,8 @@ may_use = ["client"]
 name = "desktop"  # GPUI macOS desktop app over anvil-client
 paths = ["crates/anvil-desktop/**"]
 may_use = ["client"]
+
+[[layer]]
+name = "apple"    # thin SwiftUI (@Observable) iPhone & iPad app over AnvilFFI
+paths = ["apple/**"]
+may_use = ["ffi"]
