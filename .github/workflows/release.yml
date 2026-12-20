@@ -369,7 +369,7 @@ jobs:
             homepage "https://github.com/jirathip-dev/anvil-ui"
 
             depends_on arch: :arm64
-            depends_on macos: ">= :sonoma"
+            depends_on macos: :sonoma
 
             app "Anvil.app"
 
