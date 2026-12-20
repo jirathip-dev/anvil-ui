@@ -23,7 +23,7 @@ Companion: `docs/design.md` (what the user sees). This doc covers how it is buil
 
 Checked against `anvil` `staging` @ `cfbd156`:
 
-- REST routes: `crates/server/src/api.rs` `router()`. Types: `crates/core/src/model.rs`.
+- REST routes: `anvil:crates/server/src/api.rs` `router()`. Types: `anvil:crates/core/src/model.rs`.
 - The REST API has **no auth** (only `/mcp` checks a Bearer key). The UI sends no credentials.
 - Every handler error is `400 {"error": "..."}` (500 for internal). There are no 404s.
 - Timestamps are **Unix seconds** (`db.rs` `now_ts`).

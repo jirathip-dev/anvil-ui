@@ -1,3 +1,9 @@
 target/
 node_modules/
 .DS_Store
+apple/AnvilFFI/AnvilFFIRust.xcframework/
+apple/AnvilFFI/Sources/AnvilFFI/anvil_ffi.swift
+apple/**/.build/
+apple/**/.swiftpm/
+*.xcarchive/
+xcuserdata/

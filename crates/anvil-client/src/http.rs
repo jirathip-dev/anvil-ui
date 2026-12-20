@@ -1,0 +1,1325 @@
+//! Typed async HTTP and SSE client for Anvil's `/api/v1` API.
+
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use reqwest::Method;
+use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Map, Value};
+use tokio::sync::watch;
+
+use crate::diff::{DiffFile, parse_diff};
+use crate::error::ClientError;
+use crate::helpers::{
+    MergeConfirmation, PromotionPair, PromotionStep, build_promotion_pr_request, open_promotion_pr,
+};
+use crate::models::{
+    BASE_CAPABILITIES, Blob, Branch, BranchProtection, Capabilities, CheckRun, CommitDetail,
+    CommitLog, CommitSummary, Compare, CreateIssueRequest, CreatePrRequest, ForgeEvent,
+    GlobalSearch, Health, Issue, IssueComment, LineAnchor, MirrorPushRequest, MirrorPushResult,
+    PrDiffResponse, PullRequest, RepoInfo, RepoSearch, StatsReport, Tree, UpdateIssueRequest,
+    UpdatePrRequest, UpdateProtectionRequest,
+};
+use crate::sse::{ConnectionState, SseParser, StreamUpdate};
+
+const API_PREFIX: &str = "/api/v1";
+const DEFAULT_ACTOR: &str = "ui";
+const DEFAULT_TIMEOUT_MS: u64 = 30_000;
+const DEFAULT_RETRY_BASE_MS: u64 = 1_000;
+const DEFAULT_RETRY_MAX_MS: u64 = 30_000;
+const MIN_RETRY_MS: u64 = 50;
+/// 16 MiB body cap: accommodates large diffs and source blobs while preventing unbounded OOM reads.
+const DEFAULT_MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
+const CAP_PROBE_LIMIT: usize = 3;
+const REFUSAL_BODY_CAP: usize = 64 * 1024;
+const REFUSAL_READ_BUDGET: Duration = Duration::from_secs(5);
+const MAX_PLAIN_ERROR_CHARS: usize = 512;
+
+/// Configuration for [`AnvilClient`].
+#[derive(Clone, PartialEq, Eq)]
+pub struct ClientConfig {
+    /// Base URL of the Anvil server (e.g. `http://127.0.0.1:4100` or `https://anvil.example.com`).
+    pub base_url: String,
+    /// Actor/author identity sent on writes (defaults to `"ui"`).
+    pub actor: String,
+    /// Optional Bearer token sent in `Authorization` headers when Anvil is behind an auth proxy.
+    pub token: Option<String>,
+    /// Per-request timeout for plain REST calls in milliseconds.
+    pub timeout_ms: u64,
+    /// Initial reconnect backoff for `/api/v1/stream` in milliseconds.
+    pub retry_base_ms: u64,
+    /// Maximum reconnect backoff for `/api/v1/stream` in milliseconds.
+    pub retry_max_ms: u64,
+    /// Maximum HTTP response body bytes accepted on plain REST calls.
+    pub max_body_bytes: usize,
+}
+
+impl std::fmt::Debug for ClientConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ClientConfig")
+            .field("base_url", &self.base_url)
+            .field("actor", &self.actor)
+            .field("token", &self.token.as_ref().map(|_| "[REDACTED]"))
+            .field("timeout_ms", &self.timeout_ms)
+            .field("retry_base_ms", &self.retry_base_ms)
+            .field("retry_max_ms", &self.retry_max_ms)
+            .field("max_body_bytes", &self.max_body_bytes)
+            .finish()
+    }
+}
+
+impl ClientConfig {
+    /// Creates a config targeting `base_url` with sensible defaults.
+    #[must_use]
+    pub fn new(base_url: impl Into<String>) -> Self {
+        Self {
+            base_url: base_url.into(),
+            actor: DEFAULT_ACTOR.to_owned(),
+            token: None,
+            timeout_ms: DEFAULT_TIMEOUT_MS,
+            retry_base_ms: DEFAULT_RETRY_BASE_MS,
+            retry_max_ms: DEFAULT_RETRY_MAX_MS,
+            max_body_bytes: DEFAULT_MAX_BODY_BYTES,
+        }
+    }
+}
+
+/// Pure-Rust typed HTTP + SSE client over Anvil's `/api/v1` API.
+#[derive(Clone)]
+pub struct AnvilClient {
+    http: reqwest::Client,
+    base_url: String,
+    actor: Arc<Mutex<String>>,
+    token: Arc<Mutex<Option<String>>>,
+    timeout: Duration,
+    retry_base: Duration,
+    retry_max: Duration,
+    max_body_bytes: usize,
+}
+
+impl std::fmt::Debug for AnvilClient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AnvilClient")
+            .field("base_url", &self.base_url)
+            .field("actor", &self.actor())
+            .field("has_token", &self.token().is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+impl AnvilClient {
+    /// Validates `config.base_url` and constructs a new client.
+    pub fn new(config: ClientConfig) -> Result<Self, ClientError> {
+        let normalized_url = validate_base_url(&config.base_url)?;
+        let timeout = Duration::from_millis(config.timeout_ms.max(100));
+        let retry_base = Duration::from_millis(config.retry_base_ms.max(MIN_RETRY_MS));
+        let retry_max = Duration::from_millis(config.retry_max_ms).max(retry_base);
+        let http = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(10))
+            .read_timeout(timeout.max(Duration::from_secs(60)))
+            .build()
+            .map_err(|e| ClientError::Local {
+                message: e.to_string(),
+            })?;
+        let actor = if config.actor.trim().is_empty() {
+            DEFAULT_ACTOR.to_owned()
+        } else {
+            config.actor
+        };
+        Ok(Self {
+            http,
+            base_url: normalized_url,
+            actor: Arc::new(Mutex::new(actor)),
+            token: Arc::new(Mutex::new(config.token.filter(|t| !t.is_empty()))),
+            timeout,
+            retry_base,
+            retry_max,
+            max_body_bytes: config.max_body_bytes.max(1024),
+        })
+    }
+
+    /// Normalized base server URL (without trailing slash or `/api/v1`).
+    #[must_use]
+    pub fn base_url(&self) -> &str {
+        &self.base_url
+    }
+
+    /// Current actor/author identity used for write endpoints.
+    #[must_use]
+    pub fn actor(&self) -> String {
+        self.actor
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Updates the actor/author identity used for future write endpoints.
+    pub fn set_actor(&self, actor: impl Into<String>) {
+        let next = actor.into();
+        let value = if next.trim().is_empty() {
+            DEFAULT_ACTOR.to_owned()
+        } else {
+            next
+        };
+        *self.actor.lock().unwrap_or_else(PoisonError::into_inner) = value;
+    }
+
+    /// Current optional Bearer token.
+    #[must_use]
+    pub fn token(&self) -> Option<String> {
+        self.token
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Replaces or clears the optional Bearer token.
+    pub fn set_token(&self, token: Option<String>) {
+        *self.token.lock().unwrap_or_else(PoisonError::into_inner) =
+            token.filter(|t| !t.is_empty());
+    }
+
+    // -------------------------------------------------------------------------
+    // Health & Capabilities
+    // -------------------------------------------------------------------------
+
+    /// `GET /api/v1/health`.
+    pub async fn health(&self) -> Result<Health, ClientError> {
+        self.get_json("/health").await
+    }
+
+    /// Detects server capabilities from `/api/v1/health` `features`, falling back to route probing
+    /// (`browse` and `protection`) against up to three repositories, matching `dist/@/api/caps.js`.
+    pub async fn detect_capabilities(&self, repos: &[RepoInfo]) -> Capabilities {
+        if let Ok(health) = self.health().await
+            && let Some(listed) = health.features
+        {
+            let mut features: Vec<String> =
+                BASE_CAPABILITIES.iter().map(|s| (*s).to_owned()).collect();
+            features.extend(listed);
+            return Capabilities::new(features, true);
+        }
+        let (browse, protection) = tokio::join!(
+            self.probe_route(repos, false, |r| async move {
+                self.list_branches(&r.name).await
+            }),
+            self.probe_route(repos, false, |r| async move {
+                self.get_protection(&r.name).await
+            }),
+        );
+        let mut caps = Capabilities::default();
+        if browse {
+            caps = caps.with("browse");
+        }
+        if protection {
+            caps = caps.with("protection");
+        }
+        caps
+    }
+
+    /// Probes whether `/stats` is available on the server (tries up to three repos, skipping 404s
+    /// because empty repos also return 404).
+    pub async fn detect_stats(&self, repos: &[RepoInfo], caps: &Capabilities) -> bool {
+        if caps.is_listed() || caps.supports_stats() {
+            return caps.supports_stats();
+        }
+        self.probe_route(repos, true, |r| async move {
+            self.get_stats(&r.name, Some(&r.default_branch)).await
+        })
+        .await
+    }
+
+    async fn probe_route<'a, T, Fut>(
+        &'a self,
+        repos: &'a [RepoInfo],
+        next_on_404: bool,
+        call: impl Fn(&'a RepoInfo) -> Fut,
+    ) -> bool
+    where
+        Fut: std::future::Future<Output = Result<T, ClientError>>,
+    {
+        for repo in repos.iter().take(CAP_PROBE_LIMIT) {
+            match call(repo).await {
+                Err(ClientError::Http { status: 404, .. }) => {
+                    if !next_on_404 && self.list_prs(&repo.name, true).await.is_ok() {
+                        return false;
+                    }
+                }
+                Ok(_) | Err(ClientError::Http { .. }) => return true,
+                Err(_) => return false,
+            }
+        }
+        false
+    }
+
+    // -------------------------------------------------------------------------
+    // Repositories & Events
+    // -------------------------------------------------------------------------
+
+    /// `GET /api/v1/repos`.
+    pub async fn list_repos(&self) -> Result<Vec<RepoInfo>, ClientError> {
+        self.get_json("/repos").await
+    }
+
+    /// `GET /api/v1/events?limit={limit}&repo={repo}`.
+    pub async fn list_events(
+        &self,
+        repo: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<ForgeEvent>, ClientError> {
+        let mut path = format!("/events?limit={limit}");
+        if let Some(name) = repo.filter(|r| !r.is_empty()) {
+            path.push_str("&repo=");
+            path.push_str(&encode_segment(name));
+        }
+        self.get_json(&path).await
+    }
+
+    // -------------------------------------------------------------------------
+    // Issues & Issue Comments
+    // -------------------------------------------------------------------------
+
+    /// `GET /api/v1/repos/{repo}/issues?open={open_only}`.
+    pub async fn list_issues(
+        &self,
+        repo: &str,
+        open_only: bool,
+    ) -> Result<Vec<Issue>, ClientError> {
+        let path = format!("{}/issues?open={open_only}", repo_prefix(repo)?);
+        self.get_json(&path).await
+    }
+
+    /// `GET /api/v1/repos/{repo}/issues/{number}`.
+    pub async fn get_issue(&self, repo: &str, number: u64) -> Result<Issue, ClientError> {
+        let path = format!("{}/issues/{number}", repo_prefix(repo)?);
+        self.get_json(&path).await
+    }
+
+    /// `POST /api/v1/repos/{repo}/issues`.
+    pub async fn create_issue(
+        &self,
+        repo: &str,
+        req: &CreateIssueRequest,
+    ) -> Result<Issue, ClientError> {
+        if req.title.trim().is_empty() {
+            return Err(ClientError::InvalidInput {
+                message: "issue title must not be empty".into(),
+            });
+        }
+        let endpoint = format!("{}/issues", repo_prefix(repo)?);
+        self.send_json(
+            Method::POST,
+            &endpoint,
+            &CreateIssueWire {
+                title: &req.title,
+                body: &req.body,
+                labels: &req.labels,
+                actor: self.actor(),
+            },
+        )
+        .await
+    }
+
+    /// `PATCH /api/v1/repos/{repo}/issues/{number}`.
+    pub async fn update_issue(
+        &self,
+        repo: &str,
+        number: u64,
+        patch: &UpdateIssueRequest,
+    ) -> Result<Issue, ClientError> {
+        let mut body = Map::new();
+        body.insert("actor".into(), Value::String(self.actor()));
+        if let Some(title) = &patch.title {
+            body.insert("title".into(), Value::String(title.clone()));
+        }
+        if let Some(text) = &patch.body {
+            body.insert("body".into(), Value::String(text.clone()));
+        }
+        if let Some(state) = &patch.state {
+            body.insert("state".into(), Value::String(state.clone()));
+        }
+        if let Some(labels) = &patch.labels {
+            body.insert(
+                "labels".into(),
+                Value::Array(labels.iter().cloned().map(Value::String).collect()),
+            );
+        }
+        let endpoint = format!("{}/issues/{number}", repo_prefix(repo)?);
+        self.send_json(Method::PATCH, &endpoint, &Value::Object(body))
+            .await
+    }
+
+    /// `GET /api/v1/repos/{repo}/issues/{number}/comments`.
+    pub async fn list_issue_comments(
+        &self,
+        repo: &str,
+        number: u64,
+    ) -> Result<Vec<IssueComment>, ClientError> {
+        let path = format!("{}/issues/{number}/comments", repo_prefix(repo)?);
+        self.get_json(&path).await
+    }
+
+    /// `POST /api/v1/repos/{repo}/issues/{number}/comments`.
+    pub async fn create_issue_comment(
+        &self,
+        repo: &str,
+        number: u64,
+        body: &str,
+    ) -> Result<IssueComment, ClientError> {
+        if body.trim().is_empty() {
+            return Err(ClientError::InvalidInput {
+                message: "comment body must not be empty".into(),
+            });
+        }
+        let endpoint = format!("{}/issues/{number}/comments", repo_prefix(repo)?);
+        self.send_json(
+            Method::POST,
+            &endpoint,
+            &CreateCommentWire {
+                body,
+                author: self.actor(),
+            },
+        )
+        .await
+    }
+
+    // -------------------------------------------------------------------------
+    // Pull Requests, Diffs, Comments, Merge & Promote
+    // -------------------------------------------------------------------------
+
+    /// `GET /api/v1/repos/{repo}/prs?open={open_only}`.
+    pub async fn list_prs(
+        &self,
+        repo: &str,
+        open_only: bool,
+    ) -> Result<Vec<PullRequest>, ClientError> {
+        let path = format!("{}/prs?open={open_only}", repo_prefix(repo)?);
+        self.get_json(&path).await
+    }
+
+    /// `GET /api/v1/repos/{repo}/prs/{number}`.
+    pub async fn get_pr(&self, repo: &str, number: u64) -> Result<PullRequest, ClientError> {
+        let path = format!("{}/prs/{number}", repo_prefix(repo)?);
+        self.get_json(&path).await
+    }
+
+    /// `POST /api/v1/repos/{repo}/prs`.
+    pub async fn create_pr(
+        &self,
+        repo: &str,
+        req: &CreatePrRequest,
+    ) -> Result<PullRequest, ClientError> {
+        if req.title.trim().is_empty() {
+            return Err(ClientError::InvalidInput {
+                message: "PR title must not be empty".into(),
+            });
+        }
+        let endpoint = format!("{}/prs", repo_prefix(repo)?);
+        self.send_json(
+            Method::POST,
+            &endpoint,
+            &CreatePrWire {
+                issue: req.issue,
+                head_branch: &req.head_branch,
+                base_branch: &req.base_branch,
+                title: &req.title,
+                body: &req.body,
+                actor: self.actor(),
+            },
+        )
+        .await
+    }
+
+    /// `PATCH /api/v1/repos/{repo}/prs/{number}`.
+    pub async fn update_pr(
+        &self,
+        repo: &str,
+        number: u64,
+        patch: &UpdatePrRequest,
+    ) -> Result<PullRequest, ClientError> {
+        let mut body = Map::new();
+        body.insert("actor".into(), Value::String(self.actor()));
+        if let Some(title) = &patch.title {
+            body.insert("title".into(), Value::String(title.clone()));
+        }
+        if let Some(text) = &patch.body {
+            body.insert("body".into(), Value::String(text.clone()));
+        }
+        let endpoint = format!("{}/prs/{number}", repo_prefix(repo)?);
+        self.send_json(Method::PATCH, &endpoint, &Value::Object(body))
+            .await
+    }
+
+    /// `GET /api/v1/repos/{repo}/prs/{number}/diff`.
+    pub async fn get_pr_diff(&self, repo: &str, number: u64) -> Result<String, ClientError> {
+        let path = format!("{}/prs/{number}/diff", repo_prefix(repo)?);
+        let resp: PrDiffResponse = self.get_json(&path).await?;
+        Ok(resp.diff)
+    }
+
+    /// Fetches and parses a PR's unified diff into structured files and hunks.
+    pub async fn get_pr_diff_parsed(
+        &self,
+        repo: &str,
+        number: u64,
+    ) -> Result<(String, Vec<DiffFile>), ClientError> {
+        let raw = self.get_pr_diff(repo, number).await?;
+        let parsed = parse_diff(&raw);
+        Ok((raw, parsed))
+    }
+
+    /// `GET /api/v1/repos/{repo}/prs/{number}/comments`.
+    pub async fn list_pr_comments(
+        &self,
+        repo: &str,
+        number: u64,
+    ) -> Result<Vec<IssueComment>, ClientError> {
+        let path = format!("{}/prs/{number}/comments", repo_prefix(repo)?);
+        self.get_json(&path).await
+    }
+
+    /// `POST /api/v1/repos/{repo}/prs/{number}/comments` (general or inline diff line comment).
+    pub async fn create_pr_comment(
+        &self,
+        repo: &str,
+        number: u64,
+        body: &str,
+        anchor: Option<&LineAnchor>,
+    ) -> Result<IssueComment, ClientError> {
+        if body.trim().is_empty() {
+            return Err(ClientError::InvalidInput {
+                message: "comment body must not be empty".into(),
+            });
+        }
+        if let Some(a) = anchor
+            && (a.file_path.trim().is_empty() || a.line == 0)
+        {
+            return Err(ClientError::InvalidInput {
+                message: "inline diff anchor requires non-empty file_path and line >= 1".into(),
+            });
+        }
+        let endpoint = format!("{}/prs/{number}/comments", repo_prefix(repo)?);
+        self.send_json(
+            Method::POST,
+            &endpoint,
+            &CreatePrCommentWire {
+                body,
+                author: self.actor(),
+                file_path: anchor.map(|a| a.file_path.as_str()),
+                line: anchor.map(|a| a.line),
+                side: anchor.map(|a| a.side.as_str()),
+            },
+        )
+        .await
+    }
+
+    /// `POST /api/v1/repos/{repo}/prs/{number}/merge`.
+    ///
+    /// Fetches the PR to verify `confirmation.base_branch()` matches the PR's actual base branch
+    /// so `MergeConfirmation` stays bound to the target branch on direct merges as well as promotes.
+    pub async fn merge_pr(
+        &self,
+        repo: &str,
+        number: u64,
+        confirmation: &MergeConfirmation,
+    ) -> Result<PullRequest, ClientError> {
+        let pr = self.get_pr(repo, number).await?;
+        if pr.base_branch != confirmation.base_branch() {
+            return Err(ClientError::InvalidInput {
+                message: format!(
+                    "merge confirmation was built for `{}`, but PR #{number} targets `{}`",
+                    confirmation.base_branch(),
+                    pr.base_branch
+                ),
+            });
+        }
+        self.post_merge_pr(repo, number, confirmation).await
+    }
+
+    async fn post_merge_pr(
+        &self,
+        repo: &str,
+        number: u64,
+        confirmation: &MergeConfirmation,
+    ) -> Result<PullRequest, ClientError> {
+        let mut body = Map::new();
+        if confirmation.allow_main() {
+            body.insert("allow_main".into(), Value::Bool(true));
+        }
+        let actor = confirmation
+            .actor()
+            .map_or_else(|| self.actor(), str::to_owned);
+        body.insert("actor".into(), Value::String(actor));
+        let path = format!("{}/prs/{number}/merge", repo_prefix(repo)?);
+        self.send_json(Method::POST, &path, &Value::Object(body))
+            .await
+    }
+
+    /// One-click promotion (e.g. `staging` -> `main`): reuses the oldest open promotion PR or
+    /// opens one from `commits`, validates its base/head branches, and merges it.
+    pub async fn promote(
+        &self,
+        repo: &str,
+        confirmation: &MergeConfirmation,
+        commits: &[CommitSummary],
+        pair: &PromotionPair,
+        mut on_step: impl FnMut(PromotionStep),
+    ) -> Result<PullRequest, ClientError> {
+        if confirmation.base_branch() != pair.to {
+            return Err(ClientError::InvalidInput {
+                message: format!(
+                    "merge confirmation was built for `{}`, not promotion target `{}`",
+                    confirmation.base_branch(),
+                    pair.to
+                ),
+            });
+        }
+        on_step(PromotionStep::Find);
+        let open_prs = self.list_prs(repo, true).await?;
+        let pr = if let Some(existing) = open_promotion_pr(&open_prs, pair) {
+            existing.clone()
+        } else {
+            on_step(PromotionStep::Open);
+            let req = build_promotion_pr_request(commits, pair);
+            self.create_pr(repo, &req).await?
+        };
+        if pr.base_branch != pair.to || pr.head_branch != pair.from {
+            return Err(ClientError::InvalidInput {
+                message: format!(
+                    "PR #{} is {} -> {}, not {} -> {}",
+                    pr.number, pr.head_branch, pr.base_branch, pair.from, pair.to
+                ),
+            });
+        }
+        on_step(PromotionStep::Merge {
+            pr_number: pr.number,
+        });
+        let merged = self.post_merge_pr(repo, pr.number, confirmation).await?;
+        on_step(PromotionStep::Done {
+            pr_number: merged.number,
+            merge_sha: merged.merge_sha.clone(),
+        });
+        Ok(merged)
+    }
+
+    // -------------------------------------------------------------------------
+    // Checks, Branch Protection & Mirror Push
+    // -------------------------------------------------------------------------
+
+    /// `GET /api/v1/repos/{repo}/checks/{sha}`.
+    pub async fn list_checks(&self, repo: &str, sha: &str) -> Result<Vec<CheckRun>, ClientError> {
+        let path = format!(
+            "{}/checks/{}",
+            repo_prefix(repo)?,
+            encode_path_segment("sha", sha)?
+        );
+        self.get_json(&path).await
+    }
+
+    /// `GET /api/v1/repos/{repo}/protection`.
+    pub async fn get_protection(&self, repo: &str) -> Result<BranchProtection, ClientError> {
+        let path = format!("{}/protection", repo_prefix(repo)?);
+        self.get_json(&path).await
+    }
+
+    /// `PATCH /api/v1/repos/{repo}/protection`.
+    pub async fn update_protection(
+        &self,
+        repo: &str,
+        patch: &UpdateProtectionRequest,
+    ) -> Result<BranchProtection, ClientError> {
+        let mut body = Map::new();
+        body.insert("actor".into(), Value::String(self.actor()));
+        if let Some(branches) = &patch.protected_branches {
+            body.insert(
+                "protected_branches".into(),
+                Value::Array(branches.iter().cloned().map(Value::String).collect()),
+            );
+        }
+        if let Some(checks) = &patch.require_checks {
+            body.insert(
+                "require_checks".into(),
+                Value::Array(checks.iter().cloned().map(Value::String).collect()),
+            );
+        }
+        if let Some(reject) = patch.reject_co_authored_by {
+            body.insert("reject_co_authored_by".into(), Value::Bool(reject));
+        }
+        let endpoint = format!("{}/protection", repo_prefix(repo)?);
+        self.send_json(Method::PATCH, &endpoint, &Value::Object(body))
+            .await
+    }
+
+    /// `POST /api/v1/repos/{repo}/mirror`.
+    ///
+    /// Always sends `leak_check: true`; the client never disables Anvil's secret leak check.
+    pub async fn mirror_push(
+        &self,
+        repo: &str,
+        req: &MirrorPushRequest,
+    ) -> Result<MirrorPushResult, ClientError> {
+        if req.remote_url.trim().is_empty() || req.branch.trim().is_empty() {
+            return Err(ClientError::InvalidInput {
+                message: "mirror push requires non-empty remote_url and branch".into(),
+            });
+        }
+        let endpoint = format!("{}/mirror", repo_prefix(repo)?);
+        self.send_json(
+            Method::POST,
+            &endpoint,
+            &MirrorPushWire {
+                remote_url: &req.remote_url,
+                branch: &req.branch,
+                leak_check: true,
+                actor: self.actor(),
+            },
+        )
+        .await
+    }
+
+    // -------------------------------------------------------------------------
+    // Git Browse, Search & Code Stats
+    // -------------------------------------------------------------------------
+
+    /// `GET /api/v1/repos/{repo}/branches`.
+    pub async fn list_branches(&self, repo: &str) -> Result<Vec<Branch>, ClientError> {
+        let path = format!("{}/branches", repo_prefix(repo)?);
+        self.get_json(&path).await
+    }
+
+    /// `GET /api/v1/repos/{repo}/tree/{*ref_and_path}`.
+    pub async fn get_tree(&self, repo: &str, ref_and_path: &str) -> Result<Tree, ClientError> {
+        let path = format!("{}/tree/{}", repo_prefix(repo)?, encode_path(ref_and_path)?);
+        self.get_json(&path).await
+    }
+
+    /// `GET /api/v1/repos/{repo}/blob/{*ref_and_path}`.
+    pub async fn get_blob(&self, repo: &str, ref_and_path: &str) -> Result<Blob, ClientError> {
+        let path = format!("{}/blob/{}", repo_prefix(repo)?, encode_path(ref_and_path)?);
+        self.get_json(&path).await
+    }
+
+    /// `GET /api/v1/repos/{repo}/commits/{*git_ref}?limit={limit}&skip={skip}`.
+    pub async fn list_commits(
+        &self,
+        repo: &str,
+        git_ref: &str,
+        skip: usize,
+        limit: usize,
+    ) -> Result<CommitLog, ClientError> {
+        let path = format!(
+            "{}/commits/{}?limit={limit}&skip={skip}",
+            repo_prefix(repo)?,
+            encode_path(git_ref)?
+        );
+        self.get_json(&path).await
+    }
+
+    /// `GET /api/v1/repos/{repo}/commit/{sha}`.
+    pub async fn get_commit(&self, repo: &str, sha: &str) -> Result<CommitDetail, ClientError> {
+        let path = format!(
+            "{}/commit/{}",
+            repo_prefix(repo)?,
+            encode_path_segment("sha", sha)?
+        );
+        self.get_json(&path).await
+    }
+
+    /// `GET /api/v1/repos/{repo}/compare/{base}...{head}` (or `..` when `three_dot == false`).
+    pub async fn compare(
+        &self,
+        repo: &str,
+        base: &str,
+        head: &str,
+        three_dot: bool,
+    ) -> Result<Compare, ClientError> {
+        let sep = if three_dot { "..." } else { ".." };
+        let path = format!(
+            "{}/compare/{}{sep}{}",
+            repo_prefix(repo)?,
+            encode_path(base)?,
+            encode_path(head)?
+        );
+        self.get_json(&path).await
+    }
+
+    /// `GET /api/v1/repos/{repo}/search?q={query}&ref={git_ref}&limit={limit}`.
+    pub async fn search_repo(
+        &self,
+        repo: &str,
+        query: &str,
+        git_ref: Option<&str>,
+        limit: Option<usize>,
+    ) -> Result<RepoSearch, ClientError> {
+        let mut path = format!("{}/search?q={}", repo_prefix(repo)?, encode_segment(query));
+        if let Some(r) = git_ref.filter(|s| !s.is_empty()) {
+            path.push_str("&ref=");
+            path.push_str(&encode_segment(r));
+        }
+        if let Some(n) = limit {
+            path.push_str("&limit=");
+            path.push_str(&n.to_string());
+        }
+        self.get_json(&path).await
+    }
+
+    /// `GET /api/v1/search?q={query}&limit={limit}`.
+    pub async fn search_all(
+        &self,
+        query: &str,
+        limit: Option<usize>,
+    ) -> Result<GlobalSearch, ClientError> {
+        let mut path = format!("/search?q={}", encode_segment(query));
+        if let Some(n) = limit {
+            path.push_str("&limit=");
+            path.push_str(&n.to_string());
+        }
+        self.get_json(&path).await
+    }
+
+    /// `GET /api/v1/repos/{repo}/stats` or `/stats/{*git_ref}`.
+    pub async fn get_stats(
+        &self,
+        repo: &str,
+        git_ref: Option<&str>,
+    ) -> Result<StatsReport, ClientError> {
+        let prefix = repo_prefix(repo)?;
+        let path = match git_ref.filter(|r| !r.is_empty()) {
+            Some(r) => format!("{prefix}/stats/{}", encode_path(r)?),
+            None => format!("{prefix}/stats"),
+        };
+        self.get_json(&path).await
+    }
+
+    // -------------------------------------------------------------------------
+    // Live SSE Stream (/api/v1/stream)
+    // -------------------------------------------------------------------------
+
+    /// Runs a reconnecting SSE loop against `GET /api/v1/stream` until `cancel` becomes `true`,
+    /// its sender is dropped, or the server returns a terminal non-retryable error (`401`, `404`,
+    /// or `Local`).
+    pub async fn run_stream(
+        &self,
+        mut cancel: watch::Receiver<bool>,
+        mut on_state: impl FnMut(ConnectionState),
+        mut on_update: impl FnMut(StreamUpdate),
+    ) -> Result<(), ClientError> {
+        let mut session = StreamSession::new();
+        let mut backoff = self.retry_base;
+        session.set_state(&mut on_state, ConnectionState::Reconnecting);
+
+        loop {
+            if is_cancelled(&mut cancel) {
+                session.set_state(&mut on_state, ConnectionState::Off);
+                return Ok(());
+            }
+            session.was_live = false;
+            let attempt = self
+                .stream_once(&mut cancel, &mut session, &mut on_state, &mut on_update)
+                .await;
+            if session.was_live {
+                backoff = self.retry_base;
+            }
+            match attempt {
+                Ok(StreamExit::Cancelled) => {
+                    session.set_state(&mut on_state, ConnectionState::Off);
+                    return Ok(());
+                }
+                Ok(StreamExit::Closed) => {
+                    session.set_state(&mut on_state, ConnectionState::Reconnecting);
+                }
+                Err(err) if stream_gives_up(&err) => {
+                    session.set_state(&mut on_state, ConnectionState::Off);
+                    return Err(err);
+                }
+                Err(err) => {
+                    let next_state = match err {
+                        ClientError::Network { offline: true, .. } => ConnectionState::Offline,
+                        _ => ConnectionState::Reconnecting,
+                    };
+                    session.set_state(&mut on_state, next_state);
+                }
+            }
+            tokio::select! {
+                biased;
+                () = wait_for_cancel(&mut cancel) => {
+                    session.set_state(&mut on_state, ConnectionState::Off);
+                    return Ok(());
+                }
+                () = tokio::time::sleep(backoff) => {}
+            }
+            backoff = backoff.saturating_mul(2).min(self.retry_max);
+        }
+    }
+
+    async fn stream_once(
+        &self,
+        cancel: &mut watch::Receiver<bool>,
+        session: &mut StreamSession,
+        on_state: &mut impl FnMut(ConnectionState),
+        on_update: &mut impl FnMut(StreamUpdate),
+    ) -> Result<StreamExit, ClientError> {
+        let mut req = self
+            .build_request(Method::GET, "/stream")
+            .header(ACCEPT, "text/event-stream");
+        if !session.last_id.is_empty() {
+            req = req.header("last-event-id", session.last_id.as_str());
+        }
+        let response = tokio::select! {
+            biased;
+            () = wait_for_cancel(cancel) => return Ok(StreamExit::Cancelled),
+            res = req.send() => res?,
+        };
+        let status = response.status().as_u16();
+        if !(200..300).contains(&status) {
+            let body = read_error_body(response, REFUSAL_BODY_CAP, Some(REFUSAL_READ_BUDGET)).await;
+            return Err(http_error_from_body(status, &body));
+        }
+        session.was_live = true;
+        session.set_state(on_state, ConnectionState::Live);
+        let mut response = response;
+        let mut parser = SseParser::new(&session.last_id);
+        loop {
+            let chunk = tokio::select! {
+                biased;
+                () = wait_for_cancel(cancel) => return Ok(StreamExit::Cancelled),
+                c = response.chunk() => c?,
+            };
+            let Some(bytes) = chunk else {
+                return Ok(StreamExit::Closed);
+            };
+            let frames = parser.feed(&bytes);
+            parser.last_id().clone_into(&mut session.last_id);
+            for frame in frames {
+                on_update(frame.into_update());
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Internal HTTP Transport
+    // -------------------------------------------------------------------------
+
+    fn build_request(&self, method: Method, path: &str) -> reqwest::RequestBuilder {
+        let mut req = self
+            .http
+            .request(method, format!("{}{API_PREFIX}{path}", self.base_url))
+            .header(ACCEPT, "application/json");
+        if let Some(token) = self.token() {
+            req = req.header(AUTHORIZATION, format!("Bearer {token}"));
+        }
+        req
+    }
+
+    async fn get_json<T: DeserializeOwned>(&self, path: &str) -> Result<T, ClientError> {
+        let req = self.build_request(Method::GET, path).timeout(self.timeout);
+        self.execute_json(req).await
+    }
+
+    async fn send_json<B: Serialize + ?Sized, T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &str,
+        body: &B,
+    ) -> Result<T, ClientError> {
+        let encoded = serde_json::to_vec(body).map_err(|e| ClientError::Local {
+            message: format!("failed to serialize request body: {e}"),
+        })?;
+        let req = self
+            .build_request(method, path)
+            .header(CONTENT_TYPE, "application/json")
+            .body(encoded)
+            .timeout(self.timeout);
+        self.execute_json(req).await
+    }
+
+    async fn execute_json<T: DeserializeOwned>(
+        &self,
+        req: reqwest::RequestBuilder,
+    ) -> Result<T, ClientError> {
+        let response = req.send().await?;
+        let status = response.status().as_u16();
+        if !(200..300).contains(&status) {
+            let body = read_error_body(response, REFUSAL_BODY_CAP, Some(REFUSAL_READ_BUDGET)).await;
+            return Err(http_error_from_body(status, &body));
+        }
+        let bytes = read_bounded_body(response, self.max_body_bytes).await?;
+        serde_json::from_slice(&bytes).map_err(|e| ClientError::Decode {
+            message: format!("invalid JSON response: {e}"),
+        })
+    }
+}
+
+#[derive(Serialize)]
+struct CreateIssueWire<'a> {
+    title: &'a str,
+    body: &'a str,
+    labels: &'a [String],
+    actor: String,
+}
+
+#[derive(Serialize)]
+struct CreateCommentWire<'a> {
+    body: &'a str,
+    author: String,
+}
+
+#[derive(Serialize)]
+struct CreatePrWire<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    issue: Option<u64>,
+    head_branch: &'a str,
+    base_branch: &'a str,
+    title: &'a str,
+    body: &'a str,
+    actor: String,
+}
+
+#[derive(Serialize)]
+struct CreatePrCommentWire<'a> {
+    body: &'a str,
+    author: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    file_path: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    line: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    side: Option<&'a str>,
+}
+
+#[derive(Serialize)]
+struct MirrorPushWire<'a> {
+    remote_url: &'a str,
+    branch: &'a str,
+    leak_check: bool,
+    actor: String,
+}
+
+enum StreamExit {
+    Cancelled,
+    Closed,
+}
+
+struct StreamSession {
+    current: Option<ConnectionState>,
+    last_id: String,
+    was_live: bool,
+}
+
+impl StreamSession {
+    const fn new() -> Self {
+        Self {
+            current: None,
+            last_id: String::new(),
+            was_live: false,
+        }
+    }
+
+    fn set_state(&mut self, on_state: &mut impl FnMut(ConnectionState), next: ConnectionState) {
+        if self.current != Some(next) {
+            self.current = Some(next);
+            on_state(next);
+        }
+    }
+}
+
+fn is_cancelled(cancel: &mut watch::Receiver<bool>) -> bool {
+    *cancel.borrow_and_update() || cancel.has_changed().is_err()
+}
+
+async fn wait_for_cancel(cancel: &mut watch::Receiver<bool>) {
+    loop {
+        if *cancel.borrow_and_update() {
+            return;
+        }
+        if cancel.changed().await.is_err() {
+            return;
+        }
+    }
+}
+
+const fn stream_gives_up(err: &ClientError) -> bool {
+    matches!(
+        err,
+        ClientError::Http {
+            status: 401 | 404,
+            ..
+        } | ClientError::BadUrl { .. }
+            | ClientError::Local { .. }
+    )
+}
+
+async fn read_bounded_body(
+    mut response: reqwest::Response,
+    max_bytes: usize,
+) -> Result<Vec<u8>, ClientError> {
+    if response
+        .content_length()
+        .is_some_and(|n| !usize::try_from(n).is_ok_and(|len| len <= max_bytes))
+    {
+        return Err(ClientError::Decode {
+            message: format!("response body exceeds {max_bytes} byte limit"),
+        });
+    }
+    let mut buf = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        if buf.len().saturating_add(chunk.len()) > max_bytes {
+            return Err(ClientError::Decode {
+                message: format!("response body exceeds {max_bytes} byte limit"),
+            });
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    Ok(buf)
+}
+
+async fn read_error_body(
+    mut response: reqwest::Response,
+    max_bytes: usize,
+    budget: Option<Duration>,
+) -> Vec<u8> {
+    let read_fut = async {
+        let mut buf = Vec::new();
+        while let Some(chunk) = response.chunk().await.ok().flatten() {
+            let remaining = max_bytes.saturating_sub(buf.len());
+            if remaining == 0 {
+                break;
+            }
+            let take = chunk.len().min(remaining);
+            if let Some(slice) = chunk.get(..take) {
+                buf.extend_from_slice(slice);
+            }
+            if buf.len() >= max_bytes {
+                break;
+            }
+        }
+        buf
+    };
+    if let Some(limit) = budget {
+        tokio::time::timeout(limit, read_fut)
+            .await
+            .unwrap_or_default()
+    } else {
+        read_fut.await
+    }
+}
+
+fn truncate_error_text(text: &str, max_chars: usize) -> String {
+    let mut chars = text.chars();
+    let prefix: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{prefix}...")
+    } else {
+        prefix
+    }
+}
+
+fn http_error_from_body(status: u16, body: &[u8]) -> ClientError {
+    if let Ok(value) = serde_json::from_slice::<Value>(body)
+        && let Some(msg) = value.get("error").and_then(Value::as_str)
+        && !msg.is_empty()
+    {
+        return ClientError::Http {
+            status,
+            message: msg.to_owned(),
+        };
+    }
+    let decoded = String::from_utf8_lossy(body);
+    let trimmed = decoded.trim();
+    let message = if trimmed.is_empty() {
+        format!("HTTP {status}")
+    } else {
+        truncate_error_text(trimmed, MAX_PLAIN_ERROR_CHARS)
+    };
+    ClientError::Http { status, message }
+}
+
+fn validate_base_url(raw: &str) -> Result<String, ClientError> {
+    let trimmed = raw.trim();
+    let bad = || ClientError::BadUrl {
+        url: raw.to_owned(),
+    };
+    let parsed = reqwest::Url::parse(trimmed).map_err(|_| bad())?;
+    let has_forbidden = parsed.query().is_some()
+        || parsed.fragment().is_some()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some();
+    if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() || has_forbidden
+    {
+        return Err(bad());
+    }
+    Ok(trimmed.trim_end_matches('/').to_owned())
+}
+
+fn encode_path_segment(label: &str, raw: &str) -> Result<String, ClientError> {
+    if raw.is_empty() || matches!(raw, "." | "..") {
+        return Err(ClientError::InvalidInput {
+            message: format!("{label} must not be empty or a dot segment"),
+        });
+    }
+    Ok(encode_segment(raw))
+}
+
+fn repo_prefix(repo: &str) -> Result<String, ClientError> {
+    Ok(format!("/repos/{}", encode_path_segment("repo", repo)?))
+}
+
+fn hex_nibble(nibble: u8) -> char {
+    match nibble & 0x0F {
+        v @ 0..=9 => char::from(b'0' + v),
+        v => char::from(b'A' + (v - 10)),
+    }
+}
+
+/// Percent-encodes one URI path segment or query parameter value (keeps RFC 3986 unreserved bytes).
+#[must_use]
+pub fn encode_segment(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for byte in raw.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            out.push('%');
+            out.push(hex_nibble(byte >> 4));
+            out.push(hex_nibble(byte & 0x0F));
+        }
+    }
+    out
+}
+
+/// Percent-encodes each slash-delimited segment of a git ref/path tail while preserving `/`.
+///
+/// Drops empty segments (matching `dist/@/lib/route.js`'s `encPath`), rejects `.` / `..` segments
+/// so URL normalization can never traverse out of the target API route, and rejects paths with no
+/// non-empty segments.
+pub fn encode_path(raw: &str) -> Result<String, ClientError> {
+    let mut encoded = Vec::new();
+    for segment in raw.split('/').filter(|s| !s.is_empty()) {
+        if matches!(segment, "." | "..") {
+            return Err(ClientError::InvalidInput {
+                message: "path must not contain `.` or `..` segments".into(),
+            });
+        }
+        encoded.push(encode_segment(segment));
+    }
+    if encoded.is_empty() {
+        return Err(ClientError::InvalidInput {
+            message: "path must not be empty".into(),
+        });
+    }
+    Ok(encoded.join("/"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn client_config_and_client_debug_redact_token() {
+        let mut cfg = ClientConfig::new("http://127.0.0.1:4100");
+        cfg.token = Some("super-secret-bearer-token".into());
+        let cfg_debug = format!("{cfg:?}");
+        assert!(!cfg_debug.contains("super-secret-bearer-token"));
+        assert!(cfg_debug.contains("[REDACTED]"));
+
+        let client_debug = AnvilClient::new(cfg).map(|c| format!("{c:?}"));
+        assert!(client_debug.as_ref().is_ok_and(|s| {
+            !s.contains("super-secret-bearer-token") && s.contains("has_token: true")
+        }));
+    }
+
+    #[test]
+    fn validates_base_urls_and_rejects_extras() {
+        assert_eq!(
+            validate_base_url("http://127.0.0.1:4100/").ok().as_deref(),
+            Some("http://127.0.0.1:4100")
+        );
+        assert_eq!(
+            validate_base_url("https://forge.example.com/anvil/")
+                .ok()
+                .as_deref(),
+            Some("https://forge.example.com/anvil")
+        );
+        assert!(validate_base_url("ftp://example.com").is_err());
+        assert!(validate_base_url("http://user:pass@example.com").is_err());
+        assert!(validate_base_url("http://example.com?x=1").is_err());
+        assert!(validate_base_url("http://example.com#frag").is_err());
+        assert!(validate_base_url("not-a-url").is_err());
+    }
+
+    #[test]
+    fn encodes_segments_and_slash_paths_cleanly_and_rejects_dot_segments() {
+        assert_eq!(encode_segment("a b/c?d#e"), "a%20b%2Fc%3Fd%23e");
+        assert_eq!(
+            encode_path("drover/issue-25/src/my file.rs")
+                .ok()
+                .as_deref(),
+            Some("drover/issue-25/src/my%20file.rs")
+        );
+        assert_eq!(
+            encode_path("main/.github/foo..bar.rs").ok().as_deref(),
+            Some("main/.github/foo..bar.rs")
+        );
+        assert_eq!(encode_path("main/src/").ok().as_deref(), Some("main/src"));
+        assert_eq!(encode_path("/main//src/").ok().as_deref(), Some("main/src"));
+        for bad in [
+            "",
+            "/",
+            "///",
+            ".",
+            "..",
+            "main/../protection",
+            "main/./file.rs",
+            "main/..",
+        ] {
+            assert!(
+                matches!(encode_path(bad), Err(ClientError::InvalidInput { .. })),
+                "expected InvalidInput for `{bad}`"
+            );
+        }
+        assert!(matches!(
+            repo_prefix(".."),
+            Err(ClientError::InvalidInput { .. })
+        ));
+        assert!(matches!(
+            repo_prefix("."),
+            Err(ClientError::InvalidInput { .. })
+        ));
+        assert!(matches!(
+            repo_prefix(""),
+            Err(ClientError::InvalidInput { .. })
+        ));
+    }
+
+    #[test]
+    fn extracts_anvil_json_error_truncates_plain_text_and_falls_back_to_status() {
+        let err = http_error_from_body(400, br#"{"error":"PR #5 already merged"}"#);
+        assert_eq!(
+            err,
+            ClientError::Http {
+                status: 400,
+                message: "PR #5 already merged".into(),
+            }
+        );
+        let fallback = http_error_from_body(502, b"");
+        assert_eq!(
+            fallback,
+            ClientError::Http {
+                status: 502,
+                message: "HTTP 502".into(),
+            }
+        );
+        let huge = vec![b'x'; 2000];
+        let plain = http_error_from_body(500, &huge);
+        assert!(matches!(
+            plain,
+            ClientError::Http {
+                status: 500,
+                ref message,
+            } if message.len() == MAX_PLAIN_ERROR_CHARS + 3 && message.ends_with("...")
+        ));
+    }
+}

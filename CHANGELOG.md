@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- A thin native SwiftUI (`@Observable`) iPhone and iPad app under `apple/` backed by `crates/anvil-ffi`, with full
+  Web UI feature parity (repos, live activity, code browser, issues, PRs with unified/split diffs and inline
+  comments, commits, compare, 1-click staging-to-main promote, code stats, search, repo settings, Keychain auth,
+  and TestFlight archive scripting) (#27).
 - A README in the style of the sibling tools, `CONTRIBUTING.md`, `SECURITY.md`, this changelog and a docs index
   (#14).
 - The anvil logo and installable PWA support: a manifest, app icons for iOS, Android and desktop, and Home Screen
