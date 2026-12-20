@@ -25,3 +25,13 @@ may_use = ["lib", "store"]
 name = "app"      # entry: wires everything, owns DOM events
 paths = ["dist/@/app.js"]
 may_use = ["lib", "api", "store", "views"]
+
+[[layer]]
+name = "client"   # pure-Rust HTTP/SSE client, models, diff parser, and state reducer
+paths = ["crates/anvil-client/**"]
+may_use = []
+
+[[layer]]
+name = "ffi"      # UniFFI 0.33 Swift 6 bridge over anvil-client
+paths = ["crates/anvil-ffi/**"]
+may_use = ["client"]

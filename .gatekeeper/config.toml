@@ -1,4 +1,4 @@
-packs = ["core"]
+packs = ["core", "rust"]
 integration = "staging"
 
 [cache]
@@ -7,8 +7,18 @@ integration = "staging"
 platform = "macos"
 
 [scope]
-graphs = []
+graphs = ["cargo"]
 ignore = ["README.md", "docs/**"]
+
+[off]
+"rust/doctest" = "no doctest code blocks in workspace"
+
+[rust]
+unsafe_crates = ["anvil-ffi"]
+
+[rust.exported]
+"crates/anvil-client/src/**" = "Public Rust client library consumed by anvil-ffi and Wave 2 anvil-desktop"
+"crates/anvil-ffi/src/**" = "UniFFI exports consumed from Swift in Wave 3 apple/"
 
 [pin]
 version = "1.15.0"

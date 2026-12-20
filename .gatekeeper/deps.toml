@@ -1,1 +1,12 @@
 growth = 10
+
+[cargo]
+axum = "In-process fake Anvil HTTP/SSE server for integration tests"
+futures-util = "Stream combinators for fake SSE streams in integration tests"
+reqwest = "HTTP/SSE client for Anvil /api/v1 (native-tls on Apple targets)"
+serde = "Typed serialization/deserialization for Anvil API models"
+serde_json = "JSON encoding/decoding for Anvil REST payloads and event data"
+thiserror = "Typed domain and FFI error enums"
+tokio = "Async runtime for HTTP/SSE streaming and the anvil-ffi bridge executor"
+toml = "Manifest lint-parity verification in anvil-ffi tests"
+uniffi = "UniFFI 0.33 Swift 6 scaffolding and bindgen for anvil-ffi"

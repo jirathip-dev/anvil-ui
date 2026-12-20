@@ -1,0 +1,463 @@
+//! End-to-end tests exercising `anvil-ffi`'s exported `UniFFI` surface.
+
+use std::convert::Infallible;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use anvil_ffi::helpers::{
+    anchor_of_diff_line, build_split_rows, classify_check, group_pr_inline_comments,
+    is_protected_merge_base, parse_mirror_leak_hits, parse_protection_list, parse_unified_diff,
+    promotion_pair_for_compare, sort_check_runs, summarize_check_runs,
+};
+use anvil_ffi::models::{
+    FfiCheckClass, FfiCheckRun, FfiDiffSide, FfiIssueComment, FfiLineAnchor, FfiPromotionStep,
+};
+use anvil_ffi::{
+    AnvilEventListener, AnvilFfiClient, FfiAppSnapshot, FfiConnectionState, FfiError,
+    FfiStreamUpdate, PromoteListener, StateObserver, ffi_version,
+};
+use axum::response::sse::{Event, Sse};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use futures_util::stream;
+use serde_json::json;
+use tokio::net::TcpListener;
+use tokio::sync::{Notify, broadcast, mpsc};
+
+struct TestObserver {
+    snapshots: Mutex<Vec<FfiAppSnapshot>>,
+    notify: Notify,
+}
+
+impl StateObserver for TestObserver {
+    fn on_snapshot(&self, snapshot: FfiAppSnapshot) {
+        self.snapshots.lock().unwrap().push(snapshot);
+        self.notify.notify_waiters();
+    }
+}
+
+struct TestStreamListener {
+    states: mpsc::UnboundedSender<FfiConnectionState>,
+    updates: mpsc::UnboundedSender<FfiStreamUpdate>,
+    ends: mpsc::UnboundedSender<Option<FfiError>>,
+}
+
+impl AnvilEventListener for TestStreamListener {
+    fn on_state_change(&self, state: FfiConnectionState) {
+        let _ = self.states.send(state).ok();
+    }
+
+    fn on_update(&self, update: FfiStreamUpdate) {
+        let _ = self.updates.send(update).ok();
+    }
+
+    fn on_end(&self, error: Option<FfiError>) {
+        let _ = self.ends.send(error).ok();
+    }
+}
+
+struct TestPromoteListener {
+    steps: Mutex<Vec<FfiPromotionStep>>,
+}
+
+impl PromoteListener for TestPromoteListener {
+    fn on_step(&self, step: FfiPromotionStep) {
+        self.steps.lock().unwrap().push(step);
+    }
+}
+
+fn mini_pr_json(state: &str, merge_sha: Option<&str>) -> serde_json::Value {
+    json!({
+        "repo": "demo", "number": 4, "issue": null,
+        "head_branch": "staging", "base_branch": "main",
+        "title": "release: promote staging to main", "body": "",
+        "head_sha": "abc1234", "state": state, "labels": [],
+        "merge_sha": merge_sha, "created_at": 1, "updated_at": 2,
+        "merged_at": merge_sha.map(|_| 2)
+    })
+}
+
+fn mini_sse_router(stream_tx: broadcast::Sender<String>) -> Router {
+    Router::new().route(
+        "/api/v1/stream",
+        get(move || {
+            let rx = stream_tx.subscribe();
+            async move {
+                let init = stream::once(async {
+                    Ok::<Event, Infallible>(Event::default().event("update").data("init"))
+                });
+                let ticks = stream::unfold(rx, |mut rx| async move {
+                    rx.recv().await.ok().map(|payload| {
+                        (
+                            Ok::<Event, Infallible>(Event::default().event("update").data(payload)),
+                            rx,
+                        )
+                    })
+                });
+                Sse::new(futures_util::StreamExt::chain(init, ticks))
+            }
+        }),
+    )
+}
+
+fn mini_extra_routes() -> Router {
+    Router::new()
+        .route(
+            "/api/v1/repos/{repo}/prs/{n}",
+            get(|| async { Json(mini_pr_json("open", None)) }),
+        )
+        .route(
+            "/api/v1/events",
+            get(
+                |axum::extract::Query(q): axum::extract::Query<
+                    std::collections::HashMap<String, String>,
+                >| async move {
+                    let seq = if q.contains_key("repo") { 99 } else { 42 };
+                    let repo = q.get("repo").cloned().unwrap_or_else(|| "demo".into());
+                    Json(json!([{
+                        "seq": seq, "ts": 1, "repo": repo,
+                        "kind": "pr.open", "actor": "ui", "data": {}
+                    }]))
+                },
+            ),
+        )
+        .route(
+            "/api/v1/repos/{repo}/compare/{*spec}",
+            get(|| async {
+                Json(json!({
+                    "base": "main", "head": "staging", "base_sha": "000", "head_sha": "111",
+                    "merge_base": "000", "three_dot": true, "ahead_by": 1, "behind_by": 0,
+                    "commits": [], "files": [],
+                    "stats": { "files_changed": 1, "additions": 1, "deletions": 1 },
+                    "diff": "", "diff_truncated": false
+                }))
+            }),
+        )
+}
+
+async fn start_mini_server() -> (
+    String,
+    broadcast::Sender<String>,
+    tokio::task::JoinHandle<()>,
+) {
+    let (tx, _) = broadcast::channel::<String>(16);
+    let app = mini_sse_router(tx.clone())
+        .merge(mini_extra_routes())
+        .route(
+            "/api/v1/health",
+            get(|| async {
+                Json(json!({ "ok": true, "service": "anvil", "features": ["browse", "protection", "stats"] }))
+            }),
+        )
+        .route(
+            "/api/v1/repos",
+            get(|| async {
+                Json(json!([{
+                    "name": "demo", "path": "/forge/demo.git", "default_branch": "staging",
+                    "branches": ["main", "staging"], "open_issues": 1, "open_prs": 1
+                }]))
+            }),
+        )
+        .route(
+            "/api/v1/repos/{repo}/prs",
+            get(|| async { Json(json!([mini_pr_json("open", None)])) }),
+        )
+        .route(
+            "/api/v1/repos/{repo}/prs/{n}/diff",
+            get(|| async {
+                Json(json!({ "diff": "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1 +1 @@\n-old\n+new\n" }))
+            }),
+        )
+        .route(
+            "/api/v1/repos/{repo}/prs/{n}/merge",
+            post(|| async { Json(mini_pr_json("merged", Some("deadbeef"))) }),
+        );
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let task = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await.ok();
+    });
+    (format!("http://{addr}"), tx, task)
+}
+
+#[test]
+fn exported_pure_helpers_roundtrip_cleanly() {
+    assert_eq!(ffi_version(), env!("CARGO_PKG_VERSION"));
+    assert!(is_protected_merge_base("main".into()));
+    assert!(!is_protected_merge_base("staging".into()));
+    assert!(promotion_pair_for_compare("main".into(), "staging".into()).is_some());
+    assert!(promotion_pair_for_compare("staging".into(), "feat".into()).is_none());
+    assert_eq!(classify_check("pass".into()), FfiCheckClass::Ok);
+    assert_eq!(classify_check("running".into()), FfiCheckClass::Warn);
+    assert_eq!(classify_check("failed".into()), FfiCheckClass::Bad);
+    assert_eq!(
+        parse_protection_list("main, staging\nmain".into()),
+        vec!["main", "staging"]
+    );
+    assert_eq!(
+        parse_mirror_leak_hits("potential secret leak detected: .env; key.pem".into()),
+        Some(vec![".env".into(), "key.pem".into()])
+    );
+}
+
+#[test]
+fn exported_diff_and_check_helpers_roundtrip_cleanly() {
+    let files = parse_unified_diff(
+        "diff --git a/x.rs b/x.rs\n--- a/x.rs\n+++ b/x.rs\n@@ -1 +1 @@\n-old\n+new\n".into(),
+    );
+    assert_eq!(files.len(), 1);
+    let hunk = files.first().unwrap().hunks.first().unwrap().clone();
+    assert_eq!(build_split_rows(hunk.clone()).len(), 1);
+    let add_line = hunk.lines.get(1).unwrap().clone();
+    assert_eq!(
+        anchor_of_diff_line("x.rs".into(), add_line),
+        Some(FfiLineAnchor {
+            file_path: "x.rs".into(),
+            line: 1,
+            side: FfiDiffSide::New,
+        })
+    );
+
+    let grouped = group_pr_inline_comments(vec![FfiIssueComment {
+        id: 1,
+        repo: "demo".into(),
+        number: 4,
+        author: "ui".into(),
+        body: "hi".into(),
+        created_at: 10,
+        file_path: Some("x.rs".into()),
+        line: Some(1),
+        side: Some("new".into()),
+    }]);
+    assert_eq!(grouped.len(), 1);
+
+    let runs = vec![
+        FfiCheckRun {
+            repo: "demo".into(),
+            sha: "abc".into(),
+            name: "b".into(),
+            state: "pass".into(),
+            summary: String::new(),
+            updated_at: 1,
+        },
+        FfiCheckRun {
+            repo: "demo".into(),
+            sha: "abc".into(),
+            name: "a".into(),
+            state: "fail".into(),
+            summary: String::new(),
+            updated_at: 1,
+        },
+    ];
+    let sum = summarize_check_runs(runs.clone());
+    assert_eq!((sum.ok, sum.bad, sum.total), (1, 1, 2));
+    assert_eq!(
+        sort_check_runs(runs).first().map(|r| r.name.as_str()),
+        Some("a")
+    );
+}
+
+async fn assert_ffi_stream_receives_init_and_tick(
+    client: &AnvilFfiClient,
+    tick_tx: &broadcast::Sender<String>,
+) {
+    let (state_tx, mut state_rx) = mpsc::unbounded_channel();
+    let (upd_tx, mut upd_rx) = mpsc::unbounded_channel();
+    let (end_tx, _end_rx) = mpsc::unbounded_channel();
+    let listener = Arc::new(TestStreamListener {
+        states: state_tx,
+        updates: upd_tx,
+        ends: end_tx,
+    });
+    let stream_sub = client.start_stream(listener).unwrap();
+
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(3), upd_rx.recv())
+            .await
+            .unwrap(),
+        Some(FfiStreamUpdate::Init)
+    );
+    let _ = tick_tx.send("tick".into()).ok();
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(3), upd_rx.recv())
+            .await
+            .unwrap(),
+        Some(FfiStreamUpdate::Tick)
+    );
+    assert_eq!(client.snapshot().stream_ticks, 1);
+
+    stream_sub.cancel();
+    let mut saw_live = false;
+    while let Ok(s) = state_rx.try_recv() {
+        if s == FfiConnectionState::Live {
+            saw_live = true;
+        }
+    }
+    assert!(saw_live);
+}
+
+#[tokio::test]
+async fn ffi_client_async_actions_observer_sse_and_promote_work_end_to_end() {
+    let (url, tick_tx, server_task) = start_mini_server().await;
+    assert!(matches!(
+        AnvilFfiClient::new("not-a-url".into(), "ui".into(), None),
+        Err(FfiError::BadUrl { .. })
+    ));
+
+    let client = AnvilFfiClient::new(url, "ios-app".into(), None).unwrap();
+    assert_eq!(client.actor(), "ios-app");
+
+    let observer = Arc::new(TestObserver {
+        snapshots: Mutex::new(Vec::new()),
+        notify: Notify::new(),
+    });
+    let observer_ref = Arc::clone(&observer);
+    let observer_dyn: Arc<dyn StateObserver> = observer_ref;
+    let obs_sub = client.subscribe_state(observer_dyn).unwrap();
+
+    assert!(client.health().await.unwrap().ok);
+    assert_eq!(client.list_repos().await.unwrap().len(), 1);
+    let caps = client.detect_capabilities().await.unwrap();
+    assert!(caps.supports_browse && caps.supports_protection && caps.supports_stats);
+
+    let diff = client.get_pr_diff("demo".into(), 4).await.unwrap();
+    assert_eq!((diff.total_additions, diff.total_deletions), (1, 1));
+    assert_eq!(diff.files.len(), 1);
+
+    // Protected base merge refuses without matching typed confirmation before hitting HTTP.
+    let refused = client
+        .merge_pr("demo".into(), 4, "main".into(), "wrong".into())
+        .await
+        .unwrap_err();
+    assert!(matches!(refused, FfiError::InvalidInput { .. }));
+
+    // One-click promote invokes PromoteListener and succeeds with exact typed confirmation.
+    let promo_listener = Arc::new(TestPromoteListener {
+        steps: Mutex::new(Vec::new()),
+    });
+    let promo_ref = Arc::clone(&promo_listener);
+    let promo_dyn: Arc<dyn PromoteListener> = promo_ref;
+    let merged = client
+        .promote(
+            "demo".into(),
+            "main".into(),
+            "staging".into(),
+            "main".into(),
+            Some(promo_dyn),
+        )
+        .await
+        .unwrap();
+    assert_eq!(merged.state, "merged");
+    assert_eq!(
+        *promo_listener.steps.lock().unwrap(),
+        vec![
+            FfiPromotionStep::Find,
+            FfiPromotionStep::Merge { pr_number: 4 },
+            FfiPromotionStep::Done {
+                pr_number: 4,
+                merge_sha: Some("deadbeef".into()),
+            },
+        ]
+    );
+
+    assert_ffi_stream_receives_init_and_tick(&client, &tick_tx).await;
+    obs_sub.cancel();
+    assert!(!observer.snapshots.lock().unwrap().is_empty());
+    server_task.abort();
+}
+
+#[tokio::test]
+async fn ffi_merge_pr_verifies_base_branch_and_events_keep_global_snapshot_isolated() {
+    let (url, _tick_tx, server_task) = start_mini_server().await;
+    let client = AnvilFfiClient::new(url, "ios-app".into(), None).unwrap();
+
+    // PR #4 targets "main", so claiming base_branch="staging" with empty confirmation fails.
+    let mismatch = client
+        .merge_pr("demo".into(), 4, "staging".into(), String::new())
+        .await
+        .unwrap_err();
+    assert!(matches!(mismatch, FfiError::InvalidInput { .. }));
+
+    let global = client.list_events(None, 50).await.unwrap();
+    assert_eq!(global.first().map(|e| e.seq), Some(42));
+    assert_eq!(client.snapshot().events.first().map(|e| e.seq), Some(42));
+
+    // Loading a repo-scoped event feed must not clobber the global snapshot's event feed.
+    let scoped = client.list_events(Some("demo".into()), 25).await.unwrap();
+    assert_eq!(scoped.first().map(|e| e.seq), Some(99));
+    assert_eq!(client.snapshot().events.first().map(|e| e.seq), Some(42));
+
+    server_task.abort();
+}
+
+#[tokio::test]
+async fn ffi_promote_propagates_compare_error_and_cancel_releases_observer() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use axum::http::StatusCode;
+
+    let pr_creates = Arc::new(AtomicUsize::new(0));
+    let creates_ref = Arc::clone(&pr_creates);
+    let app = Router::new()
+        .route(
+            "/api/v1/repos/{repo}/prs",
+            get(|| async { Json(json!([])) }).post(move || {
+                let c = Arc::clone(&creates_ref);
+                async move {
+                    c.fetch_add(1, Ordering::SeqCst);
+                    Json(mini_pr_json("open", None))
+                }
+            }),
+        )
+        .route(
+            "/api/v1/repos/{repo}/compare/{*spec}",
+            get(|| async {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "error": "compare failed" })),
+                )
+            }),
+        );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server_task = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await.ok();
+    });
+
+    let client = AnvilFfiClient::new(format!("http://{addr}"), "ios-app".into(), None).unwrap();
+
+    // 1. promote must propagate /compare failure rather than opening a PR with empty commits.
+    let err = client
+        .promote(
+            "demo".into(),
+            "main".into(),
+            "staging".into(),
+            "main".into(),
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(err, FfiError::Http { status: 500, .. }));
+    assert_eq!(pr_creates.load(Ordering::SeqCst), 0);
+
+    // 2. StreamSubscription::cancel() immediately releases Rust's strong reference to StateObserver
+    //    even while the subscription handle itself is still retained.
+    let observer = Arc::new(TestObserver {
+        snapshots: Mutex::new(Vec::new()),
+        notify: Notify::new(),
+    });
+    let notified = observer.notify.notified();
+    let observer_ref = Arc::clone(&observer);
+    let observer_dyn: Arc<dyn StateObserver> = observer_ref;
+    let sub = client.subscribe_state(observer_dyn).unwrap();
+    tokio::time::timeout(Duration::from_secs(3), notified)
+        .await
+        .unwrap();
+    assert!(Arc::strong_count(&observer) >= 2);
+    sub.cancel();
+    assert_eq!(Arc::strong_count(&observer), 1);
+    drop(sub);
+
+    server_task.abort();
+}

@@ -14,7 +14,7 @@ Mockups (real drover-ui `clean` tokens, rendered by headless Chrome from `docs/d
 
 ## 0. Blocking finding — most of the API the issue assumes does not exist yet
 
-Checked against `anvil` `staging` @ `cfbd156` (`crates/server/src/api.rs:48-71`, `crates/cli/src/main.rs`):
+Checked against `anvil` `staging` @ `cfbd156` (`anvil:crates/server/src/api.rs:48-71`, `anvil:crates/cli/src/main.rs`):
 
 | Needed by | Endpoint | In Anvil today? |
 |---|---|---|
