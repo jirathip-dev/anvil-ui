@@ -3,7 +3,7 @@
 Status: **implemented on `drover/issue-1` (issue #1).** Target branch: `staging`. See "Implementation notes" below for where the build differs from this plan.
 Companion: `docs/design.md` (what the user sees). This doc covers how it is built: layers, module layout, router, API contract, state and caching, the Anvil changes needed, and the implementation plan with tests.
 
-`anvil-ui` is a zero-build static ES-module web UI. It is served by Anvil (`anvil serve --ui-dir ./dist`, once Anvil has that flag) and talks only to Anvil's same-origin REST API. No npm runtime packages, no bundler, no transpiler: the files in `dist/` are exactly what the browser loads.
+`anvil-ui` is a zero-dependency static ES-module web UI. It is served by Anvil (`anvil serve --ui-dir ./dist`, once Anvil has that flag) and talks only to Anvil's same-origin REST API. No npm runtime packages, no third-party bundler, no transpiler: source ES modules live in `dist/@/` and are concatenated into a committed `dist/@/app.bundle.js` by `scripts/bundle-ui.mjs` (Node built-ins only) so the browser loads a single JS file instead of a 40+ module waterfall.
 
 **Boundary.** Forge state (code, commits, diffs, PRs, issues, checks, mirrors) is shown here. Agent orchestration (lanes, queues, asks, scenes) stays in `drover-ui`.
 
@@ -16,6 +16,7 @@ Companion: `docs/design.md` (what the user sees). This doc covers how it is buil
 - **Merge sheet:** `[cancel] [merge into main]` on one row, as in the mockup. The base used for `mergeBody` comes from the server's PR object, never from the page.
 - Anvil numbers issues and PRs from one sequence, so PR numbers skip issue numbers.
 - **Search (#9):** `api.search(repo, q)` calls `GET /repos/{r}/search?q=` or, with no repo, `GET /search?q=` (anvil #13). `lib/search.js` normalises `{files, matches:[{path, line, text}]}`; a file may be a path or `{path, repo?, ref?}`, cross-repo items carry `repo` (or come as `{results:[{repo, files, matches}]}`), and anything that can't be linked is dropped. Missing `ref` falls back to the repo's default branch. A 404 shows "search not available on this server". Search is offered only with `browse`, because results open blobs. Blob lines get `class="hl"` from `ctx.target` (the URL fragment), since `pushState` doesn't update `:target`.
+- **Single-file bundle (#52):** To eliminate the 40+ file ES-module network waterfall on cold loads while keeping zero npm dependencies, readable layered ES modules, and direct Node importability for tests, `scripts/bundle-ui.mjs` (Node built-ins only) concatenates `dist/@/app.js` and its static relative `.js` import graph into the committed `dist/@/app.bundle.js` referenced by `dist/index.html`. After editing any module under `dist/@/`, regenerate the bundle with `node scripts/bundle-ui.mjs`. `node scripts/bundle-ui.mjs --check` and `node scripts/check-ui.mjs` (run by `./.gatekeeper/run check`) fail if `dist/@/app.bundle.js` is missing, contains unbundled imports, or differs from the source modules.
 
 ---
 
@@ -83,9 +84,10 @@ Views do not import `api` directly; they go through `store`. That way every read
 
 ```
 dist/
-  index.html          shell: <meta theme-color>, #app, <script type=module src="/@/app.js">
+  index.html          shell: <meta theme-color>, #app, <script type=module src="/@/app.bundle.js">
   @/                  all static assets live under /@/ (see "Asset prefix" below)
     app.js            entry: boot prefs + scheme, start router + live stream, global key handler
+    app.bundle.js     generated from app.js + static imports via `node scripts/bundle-ui.mjs` (committed)
     app.css           tokens, layout, rows, tags, sheets, diff, markdown (one file)
     schemes/          clean.json  github-dark.json  paper.json   (verbatim from drover-ui)
     lib/

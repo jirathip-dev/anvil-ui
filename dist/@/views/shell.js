@@ -1,11 +1,11 @@
 // Page chrome: header with breadcrumb and live dot, section tab bar, language strip, help and
-// settings sheets. Call it between cache begin() and end(): the strip reads stats.
+// settings sheets. Call it between cache begin() and end(): tabs and strip read cached data.
 
 import { html, EMPTY } from "../lib/html.js";
 import { href, SECTION } from "../lib/route.js";
 import { HELP } from "../lib/keys.js";
 import { CHOICES } from "../lib/scheme.js";
-import { btn } from "./parts.js";
+import { btn, cachedRepo } from "./parts.js";
 import { strip } from "./stats.js";
 import { searchSheet } from "./search.js";
 
@@ -20,7 +20,7 @@ function tabs(ctx) {
     }</a>`;
   if (!params.repo) return html`<nav aria-label="sections">${tab("repos", href.repos())}${tab("events", href.events())}</nav>`;
   const r = params.repo;
-  const info = (ctx.repos || []).find((x) => x.name === r);
+  const info = cachedRepo(ctx, r);
   const browse = ctx.caps.has("browse");
   return html`<nav aria-label="sections">${browse ? tab("code", href.tree(r)) : EMPTY}${tab("prs", href.prs(r), info?.open_prs)}${tab(
     "issues",

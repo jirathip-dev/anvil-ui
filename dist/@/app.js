@@ -1,7 +1,7 @@
 // Entry: wires prefs, scheme, API, cache, live stream, router, keyboard and actions.
 
 import { html } from "./lib/html.js";
-import { match, href, hashId } from "./lib/route.js";
+import { match, href, hashId, needsCaps } from "./lib/route.js";
 import { step, initial as keysInitial } from "./lib/keys.js";
 import { mergeBody } from "./lib/merge.js";
 import { createAnchor } from "./lib/anchor.js";
@@ -11,7 +11,7 @@ import { createAnvil } from "./api/anvil.js";
 import { promote } from "./api/promote.js";
 import { promotionPair } from "./lib/promote.js";
 import { parseList } from "./lib/settings.js";
-import { createCaps, detect, detectStats } from "./api/caps.js";
+import { BASE, createCaps, detect, detectStats } from "./api/caps.js";
 import { createCache } from "./store/cache.js";
 import { createLive } from "./store/live.js";
 import { createPrefs } from "./store/prefs.js";
@@ -28,11 +28,42 @@ import { settingKeys } from "./views/settings.js";
 const root = document.getElementById("app");
 const prefs = createPrefs(window.localStorage);
 const drafts = createDrafts(window.sessionStorage);
-const anvil = createAnvil(createClient(window.fetch.bind(window)), { actor: () => prefs.get("actor") });
+const baseAnvil = createAnvil(createClient(window.fetch.bind(window)), { actor: () => prefs.get("actor") });
 const wideMq = window.matchMedia("(min-width:900px)");
 const darkMq = window.matchMedia("(prefers-color-scheme: dark)");
 
 let caps = createCaps();
+let capsReady = false;
+let browseConfirmed = false;
+let waitingCaps = false;
+let deferredScrollTop = false;
+
+const confirmBrowse = () => {
+  browseConfirmed = true;
+  if (capsReady && !caps.listed && !caps.absent("browse") && !caps.has("browse")) {
+    caps = caps.with("browse");
+    schedule();
+  }
+};
+const wrapBrowse = (fn) => (...args) =>
+  fn(...args).then(
+    (res) => {
+      confirmBrowse();
+      return res;
+    },
+    (err) => {
+      if (err?.status && err.status !== 404) confirmBrowse();
+      throw err;
+    },
+  );
+const anvil = {
+  ...baseAnvil,
+  tree: wrapBrowse(baseAnvil.tree),
+  blob: wrapBrowse(baseAnvil.blob),
+  commits: wrapBrowse(baseAnvil.commits),
+  commit: wrapBrowse(baseAnvil.commit),
+  compare: wrapBrowse(baseAnvil.compare),
+};
 let route = match(location.pathname, location.search);
 let routeKey = null;
 let liveState = "off";
@@ -42,6 +73,12 @@ const anchor = createAnchor();
 
 const freshUi = () => ({ sheet: null, typed: "", open: new Map(), mdMode: {}, editing: false, busy: null, err: null, done: null, promote: null, q: "", src: false, line: null, search: { text: "", q: "" } });
 let ui = freshUi();
+let viewCtrl = new AbortController();
+const resetView = () => {
+  viewCtrl.abort();
+  viewCtrl = new AbortController();
+  ui = freshUi();
+};
 
 const schedule = () => {
   if (pending) return;
@@ -53,28 +90,31 @@ const cache = createCache({ cap: prefs.get("cache"), onChange: schedule });
 // ---------- render ----------
 
 function makeCtx() {
-  const reposEntry = cache.read("repos", (signal) => anvil.repos({ signal }));
   return {
     route,
     ui,
     prefs: prefs.all(),
     caps,
+    capsReady,
     drafts,
     now: Date.now() / 1000,
     // The URL fragment's element id (a blob line "L12" is highlighted).
     target: location.hash ? hashId(location.hash) : null,
     wide: wideMq.matches,
     live: liveState,
-    repos: reposEntry.data,
-    reposEntry,
+    // Cached repos without triggering /api/v1/repos; views that display or rely on it call
+    // cachedRepo(ctx, repo) or ctx.data("repos", ...) so cache.tick() refreshes it.
+    repos: cache.peek("repos"),
     data: (key, load, opts) => cache.read(key, (signal) => load(anvil, signal), opts),
     // Cached data without fetching it or keeping it on screen.
     peek: (key) => cache.peek(key),
+    pending: (key) => cache.pending(key),
   };
 }
 
 function render() {
   pending = false;
+  if (waitingCaps) return;
   cache.begin();
   const ctx = makeCtx();
   let page;
@@ -100,6 +140,20 @@ function applyFilter() {
 
 function onRoute(scrollTop) {
   const r = match(location.pathname, location.search);
+  if (!capsReady && needsCaps(r)) {
+    if (routeKey !== null) {
+      resetView();
+      cache.begin();
+      cache.end();
+    }
+    route = r;
+    routeKey = null;
+    waitingCaps = true;
+    deferredScrollTop = scrollTop;
+    mount(root, html`<div class="empty">…</div>`);
+    return;
+  }
+  waitingCaps = false;
   if (r.view === "repo") {
     const to = caps.has("browse") ? href.tree(r.params.repo) : href.prs(r.params.repo);
     history.replaceState(null, "", to);
@@ -108,7 +162,7 @@ function onRoute(scrollTop) {
   }
   const key = location.pathname + location.search;
   if (key !== routeKey) {
-    ui = freshUi();
+    resetView();
     ui.q = r.params.q || "";
     routeKey = key;
   }
@@ -185,6 +239,14 @@ async function write(name, fn) {
 function draftValue(key) {
   const el = root.querySelector(`[data-draft="${CSS.escape(key)}"]`);
   return el ? el.value : drafts.get(key);
+}
+
+// User-entered text for a draft key, ignoring prefilled fallback values when no draft exists.
+function explicitDraftValue(key) {
+  if (drafts.has(key)) return draftValue(key);
+  const el = root.querySelector(`[data-draft="${CSS.escape(key)}"]`);
+  if (el && typeof el.defaultValue === "string" && el.value !== el.defaultValue) return el.value;
+  return "";
 }
 
 const ACTIONS = {
@@ -369,16 +431,99 @@ const ACTIONS = {
   },
   "mirror-push"(d) {
     const k = settingKeys(d.repo);
+    const signal = viewCtrl.signal;
     return write("mirror-push", async (mine) => {
       const remote_url = draftValue(k.url).trim();
       if (!remote_url) throw new Error("remote URL is required");
-      const def = cache.peek("repos")?.find((r) => r.name === d.repo)?.default_branch || "main";
-      const branch = draftValue(k.branch).trim() || def;
+      const branch = explicitDraftValue(k.branch).trim() || (await resolveDefaultBranch(d.repo, signal));
+      if (ui !== mine || signal.aborted) return;
+      if (!branch) throw new Error("branch is required");
       const res = await anvil.mirror(d.repo, { remote_url, branch });
       mine.done = { act: "mirror-push", branch, sha: res?.sha || "" };
     });
   },
 };
+
+function flushTick() {
+  if (tickTimer === null) return false;
+  clearTimeout(tickTimer);
+  tickTimer = null;
+  cache.tick();
+  return true;
+}
+
+const STALE_BRANCH_MSG = "default branch kept changing; retry or enter branch";
+
+async function resolveDefaultBranch(repo, signal, maxAttempts = 5) {
+  const fromRepos = (list) => (Array.isArray(list) ? list.find((r) => r.name === repo)?.default_branch || "" : "");
+  const fromBranches = (list) => (Array.isArray(list) ? list.find((b) => b.default)?.name || "" : "");
+  const loadFresh = (key, loader, budget) => {
+    if (liveState !== "live") cache.bump(key);
+    return cache.load(key, loader, { fresh: true, maxFresh: budget, signal });
+  };
+  const retryOnTick = (attempt) => {
+    if (tickTimer === null) return false;
+    if (attempt + 1 >= maxAttempts) throw new Error(STALE_BRANCH_MSG);
+    return flushTick();
+  };
+
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    if (signal?.aborted) return "";
+    flushTick();
+    const budget = maxAttempts - attempt;
+
+    let triedRepos = false;
+    const cachedRepos = cache.peek("repos");
+    if (Array.isArray(cachedRepos) && cachedRepos.some((r) => r.name === repo)) {
+      triedRepos = true;
+      try {
+        const list = await loadFresh("repos", (sig) => anvil.repos({ signal: sig }), budget);
+        if (signal?.aborted) return "";
+        if (retryOnTick(attempt)) continue;
+        const def = fromRepos(list);
+        if (def) return def;
+      } catch (err) {
+        if (signal?.aborted) return "";
+        if (err?.code === "STALE" || err?.message === STALE_BRANCH_MSG) throw new Error(STALE_BRANCH_MSG);
+        if (retryOnTick(attempt)) continue;
+        // fall through to /branches if available
+      }
+    }
+
+    if (caps.has("browse")) {
+      try {
+        const br = await loadFresh(`branches:${repo}`, (sig) => anvil.branches(repo, { signal: sig }), budget);
+        if (signal?.aborted) return "";
+        if (retryOnTick(attempt)) continue;
+        const def = fromBranches(br);
+        if (def) return def;
+      } catch (err) {
+        if (signal?.aborted) return "";
+        if (err?.code === "STALE" || err?.message === STALE_BRANCH_MSG) throw new Error(STALE_BRANCH_MSG);
+        if (retryOnTick(attempt)) continue;
+        // fall through to /repos
+      }
+    }
+
+    if (!triedRepos) {
+      try {
+        const list = await loadFresh("repos", (sig) => anvil.repos({ signal: sig }), budget);
+        if (signal?.aborted) return "";
+        if (retryOnTick(attempt)) continue;
+        return fromRepos(list);
+      } catch (err) {
+        if (signal?.aborted) return "";
+        if (err?.code === "STALE" || err?.message === STALE_BRANCH_MSG) throw new Error(STALE_BRANCH_MSG);
+        if (retryOnTick(attempt)) continue;
+        // no confirmed default branch
+      }
+    }
+
+    if (!retryOnTick(attempt)) return "";
+  }
+
+  throw new Error(STALE_BRANCH_MSG);
+}
 
 // ---------- keyboard ----------
 
@@ -644,10 +789,15 @@ const live = createLive({
   EventSourceImpl: window.EventSource,
   onUpdate() {
     clearTimeout(tickTimer);
-    tickTimer = setTimeout(() => cache.tick(), prefs.get("debounce"));
+    tickTimer = setTimeout(() => {
+      tickTimer = null;
+      cache.tick();
+    }, prefs.get("debounce"));
   },
   onState(s) {
+    const prev = liveState;
     liveState = s;
+    if (prev !== "off") cache.bump();
     const dot = document.getElementById("dot");
     if (dot) {
       dot.className = s;
@@ -674,18 +824,47 @@ document.addEventListener("visibilitychange", () => {
 
 async function boot() {
   applyScheme();
-  mount(root, html`<div class="empty">…</div>`);
-  let repos = [];
-  try {
-    repos = await anvil.repos();
-    caps = await detect(anvil, repos);
-  } catch {
-    caps = createCaps();
-  }
+  const initial = match(location.pathname, location.search);
   onRoute(false);
+
+  const probedBranches = new Map();
+  const probeApi = {
+    ...anvil,
+    branches: async (repo, opts) => {
+      const res = await cache.load(`branches:${repo}`, (signal) => anvil.branches(repo, { ...opts, signal }));
+      if (Array.isArray(res)) probedBranches.set(repo, res);
+      return res;
+    },
+    protection: (repo, opts) => cache.load(`protection:${repo}`, (signal) => anvil.protection(repo, { ...opts, signal })),
+    prs: (repo, open, opts) => cache.load(`prs:${repo}:${Boolean(open)}`, (signal) => anvil.prs(repo, open, { ...opts, signal })),
+    stats: (repo, ref, opts) => cache.load(`stats:${repo}:${ref}`, (signal) => anvil.stats(repo, ref, { ...opts, signal })),
+  };
+  const loadReposForProbe = () => cache.load("repos", (signal) => anvil.repos({ signal }));
+  const repoFromUrl = initial.params.repo;
+  const detectTarget = repoFromUrl ? [{ name: repoFromUrl }] : loadReposForProbe;
+
+  try {
+    caps = await detect(probeApi, detectTarget, repoFromUrl ? loadReposForProbe : null);
+  } catch {
+    caps = createCaps(BASE, false, []);
+  }
+  if (!caps.listed && !caps.absent("browse") && browseConfirmed && !caps.has("browse")) caps = caps.with("browse");
+  capsReady = true;
+  if (waitingCaps) onRoute(deferredScrollTop);
+  else schedule();
   live.start();
   // Stats can be slow to compute, so it is probed after the first render, not before.
-  detectStats(anvil, repos, caps)
+  const statsTarget = () => {
+    const cached = cache.peek("repos");
+    if (Array.isArray(cached) && cached.length) return cached;
+    if (repoFromUrl) {
+      const br = cache.peek(`branches:${repoFromUrl}`) || probedBranches.get(repoFromUrl);
+      const def = Array.isArray(br) ? br.find((b) => b.default)?.name : null;
+      return def ? [{ name: repoFromUrl, default_branch: def }] : [];
+    }
+    return [];
+  };
+  detectStats(probeApi, statsTarget, caps, repoFromUrl ? loadReposForProbe : null)
     .then((ok) => {
       if (ok && !caps.has("stats")) {
         caps = caps.with("stats");

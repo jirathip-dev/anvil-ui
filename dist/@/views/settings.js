@@ -4,7 +4,7 @@
 import { html, EMPTY } from "../lib/html.js";
 import { ago, shortSha } from "../lib/fmt.js";
 import { showList, leakHits } from "../lib/settings.js";
-import { gate, btn, errLine, empty } from "./parts.js";
+import { gate, btn, errLine, empty, repoDefaultBranch } from "./parts.js";
 
 // Draft keys for the inputs; app.js reads the same keys when saving or pushing.
 export const settingKeys = (repo) => ({
@@ -53,10 +53,10 @@ function mirrorResult(ui) {
 
 function mirror(ctx, repo, k) {
   const { ui, drafts } = ctx;
-  const def = (ctx.repos || []).find((r) => r.name === repo)?.default_branch || "main";
+  const { branch: def, loading } = repoDefaultBranch(ctx, repo);
   return html`<h3>mirror</h3>
 ${field("remote URL", k.url, drafts.get(k.url), html` placeholder="git@host:owner/repo.git"`)}
-${field("branch", k.branch, shown(drafts, k.branch, def), html` placeholder="${def}"`)}
+${field("branch", k.branch, shown(drafts, k.branch, def), html` placeholder="${loading ? "…" : def || "branch"}"`)}
 <div class="m small">secret leak check runs before every push</div>
 ${mirrorResult(ui)}<div class="acts">${busyDots(ui, "mirror-push")}${btn("push", "mirror-push", { "data-repo": repo, disabled: Boolean(ui.busy) })}</div>`;
 }

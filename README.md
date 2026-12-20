@@ -4,9 +4,10 @@
 
 anvil-ui is a fast, minimal web front end for [anvil](https://github.com/jirathip-dev/anvil), the local git forge.
 It shows repos, pull requests with unified or split diffs, checks and a protected merge, issues, a code browser,
-commits and compares, branches, code stats and search. It is a zero-build app: the ES modules in `dist/` are
-exactly what the browser loads, with no bundler and no npm packages, and it talks only to anvil's same-origin
-REST API. It installs as an app on iPhone, Android and desktop.
+commits and compares, branches, code stats and search. It is a zero-dependency app with no npm packages,
+third-party bundler or transpiler: plain ES modules in `dist/@/` are bundled by `scripts/bundle-ui.mjs` (Node
+built-ins only) into a single committed `dist/@/app.bundle.js` that the browser loads, and it talks only to
+anvil's same-origin REST API. It installs as an app on iPhone, Android and desktop.
 
 > **0.x:** views and settings may change between minors; anvil-ui follows anvil's API and hides views the server
 > does not offer yet. anvil-ui is developed on a local anvil (with [drover](https://github.com/jirathip-dev/drover)
@@ -18,8 +19,9 @@ REST API. It installs as an app on iPhone, Android and desktop.
 
 ## Why anvil-ui
 
-- **Zero build.** `dist/` is the app: ES modules, one stylesheet and a few icons. No bundler, no transpiler, no
-  npm packages, so what you review is what runs.
+- **Zero dependencies.** `dist/` is the app: plain ES modules concatenated into one committed `app.bundle.js` by
+  a small Node built-ins-only script (`scripts/bundle-ui.mjs`), one stylesheet and a few icons. No npm packages,
+  no third-party bundler, no transpiler, so what you review is what runs.
 - **Built for the phone first.** Every view works at 390px; the desktop gets side-by-side diffs and wider tables.
   Add it to the Home Screen or the Dock and it opens full screen with the anvil icon ([docs/pwa.md](docs/pwa.md)).
 - **Review where the code lives.** Pull requests with conversation, unified or split diffs, inline line comments,
@@ -40,7 +42,7 @@ REST API. It installs as an app on iPhone, Android and desktop.
 
 ## Non-goals
 
-- No build step, framework or npm dependency.
+- No npm packages, framework, third-party bundler or transpiler.
 - No agent orchestration: lanes, queues and asks belong in drover-ui.
 - No authentication of its own: it is served by anvil, on loopback or a private network
   ([SECURITY.md](SECURITY.md)).
@@ -72,9 +74,10 @@ Or run it from a clone: `anvil serve --ui-dir ./dist`.
 
 ```sh
 anvil serve --ui-dir ./dist                    # the UI and the API on http://127.0.0.1:7781
+node scripts/bundle-ui.mjs                     # regenerate dist/@/app.bundle.js after editing dist/@/
 node scripts/serve.mjs --upstream http://127.0.0.1:7781   # dev: serve dist/ on :7790, proxy an existing anvil
 node scripts/serve.mjs --bind 0.0.0.0:7790     # open it from a phone on the same private network
-./.gatekeeper/run check                        # syntax, layers, hygiene and unit tests
+./.gatekeeper/run check                        # syntax, layers, bundle sync, hygiene and unit tests
 ```
 
 The URLs follow anvil's repo names, so a link is easy to type or share:
@@ -88,7 +91,7 @@ The URLs follow anvil's repo names, so a link is easy to type or share:
 | `/{repo}/commits/{ref}`, `/{repo}/commit/{sha}`, `/{repo}/compare/{base}...{head}` | history and compares |
 | `/{repo}/branches`, `/{repo}/stats`, `/{repo}/search?q=` | branches, code stats, search in a repo |
 
-Static files live under `/@/` (`/@/app.js`, `/@/app.css`, `/@/icon.svg`). `@` cannot appear in an anvil repo
+Static files live under `/@/` (`/@/app.bundle.js`, `/@/app.css`, `/@/icon.svg`). `@` cannot appear in an anvil repo
 name, so no asset path can collide with a repo URL. How it is built: [docs/architecture.md](docs/architecture.md).
 Everything else: [docs/README.md](docs/README.md).
 

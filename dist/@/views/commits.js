@@ -5,9 +5,9 @@ import { html, EMPTY } from "../lib/html.js";
 import { href } from "../lib/route.js";
 import { ago, day, shortSha, plural } from "../lib/fmt.js";
 import { parseDiff } from "../lib/diff.js";
-import { gate, empty, stateTag } from "./parts.js";
+import { empty, stateTag, repoRef } from "./parts.js";
 import { renderFiles } from "./diffview.js";
-import { unavailable } from "./code.js";
+import { unavailable, browseOff, browseGate } from "./code.js";
 import { promotionPair, openPromotion } from "../lib/promote.js";
 import { promoteButton, promoteSheet } from "./promote.js";
 
@@ -44,13 +44,19 @@ export function commitRows(repo, commits, now) {
 }
 
 export function renderCommits(ctx) {
-  if (!ctx.caps.has("browse")) return unavailable("commits");
-  const { repo, skip } = ctx.route.params;
-  const info = (ctx.repos || []).find((r) => r.name === repo);
-  const ref = ctx.route.params.ref || info?.default_branch;
-  if (!ref) return { title: repo, body: ctx.reposEntry?.has ? empty("no such repo") : gate(ctx.reposEntry) };
+  if (browseOff(ctx)) return unavailable("commits");
+  const { repo, ref: explicit, skip } = ctx.route.params;
+  let ref = explicit;
+  let info = null;
+  if (!explicit) {
+    const r = repoRef(ctx, repo);
+    if (r.gate) return { title: repo, body: r.gate };
+    ref = r.ref;
+    info = r.info;
+  }
   const log = ctx.data(`commits:${repo}:${ref}:${skip}`, (api, signal) => api.commits(repo, ref, skip, 50, { signal }));
-  const g = gate(log);
+  if (explicit && (ctx.caps.has("browse") || log.has)) info = repoRef(ctx, repo, explicit).info;
+  const g = browseGate(ctx, log);
   if (g) return { title: `${repo} commits`, body: g };
   const l = log.data;
   const names = info?.branches || [ref];
@@ -69,10 +75,10 @@ export function renderCommits(ctx) {
 }
 
 export function renderCommit(ctx) {
-  if (!ctx.caps.has("browse")) return unavailable("commits");
+  if (browseOff(ctx)) return unavailable("commits");
   const { repo, sha } = ctx.route.params;
   const c = ctx.data(`commit:${repo}:${sha}`, (api, signal) => api.commit(repo, sha, { signal }), { immutable: /^[0-9a-f]{40,64}$/i.test(sha) });
-  const g = gate(c);
+  const g = browseGate(ctx, c);
   if (g) return { title: `${repo} ${sha}`, body: g };
   const d = c.data;
   const mdctx = { repo, commits: true };
@@ -89,11 +95,12 @@ ${renderFiles(filesOf(d), diffOpts(ctx, d.diff_truncated))}`,
 }
 
 export function renderCompare(ctx) {
-  if (!ctx.caps.has("browse")) return unavailable("compare");
+  if (browseOff(ctx)) return unavailable("compare");
   const { repo, base, head, threeDot } = ctx.route.params;
-  const cmp = ctx.data(`compare:${repo}:${base}${threeDot ? "..." : ".."}${head}`, (api, signal) => api.compare(repo, base, head, threeDot, { signal }));
+  const key = `compare:${repo}:${base}${threeDot ? "..." : ".."}${head}`;
+  const cmp = ctx.data(key, (api, signal) => api.compare(repo, base, head, threeDot, { signal }));
   const prs = ctx.data(`prs:${repo}:true`, (api, signal) => api.prs(repo, true, { signal }));
-  const g = gate(cmp);
+  const g = browseGate(ctx, cmp);
   if (g) return { title: `${repo} compare`, body: g };
   const c = cmp.data;
   const pr = (prs.data || []).find((p) => p.head_branch === head && p.base_branch === base);

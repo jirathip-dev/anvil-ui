@@ -149,3 +149,17 @@ export const SECTION = {
   settings: "settings",
   search: "code",
 };
+
+// Views whose first render depends on capability probing (browse / protection / stats)
+// or redirecting /{repo}. Direct code links with explicit refs/targets (tree/ref, blob,
+// commits/ref, commit, compare) and core views (pr, prs, issue, issues, repos, events, etc.)
+// can render and fire their API requests immediately on boot in parallel with detect().
+export const CAPS_VIEWS = new Set(["repo", "tree", "commits", "branches", "search", "settings", "stats"]);
+export function needsCaps(route) {
+  if (!route) return false;
+  if (typeof route === "string") return CAPS_VIEWS.has(route);
+  const { view, params = {} } = route;
+  if (view === "tree") return !params.rest;
+  if (view === "commits") return !params.ref;
+  return CAPS_VIEWS.has(view);
+}

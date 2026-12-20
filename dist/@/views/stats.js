@@ -7,7 +7,7 @@ import { count, shortSha } from "../lib/fmt.js";
 import { summary } from "../lib/checks.js";
 import { normalize, segments, pct } from "../lib/stats.js";
 import { refPicker } from "./code.js";
-import { gate, empty } from "./parts.js";
+import { gate, empty, repoDefaultBranch, repoRef } from "./parts.js";
 
 const load = (ctx, repo, ref) => ctx.data(`stats:${repo}:${ref}`, (api, signal) => api.stats(repo, ref, { signal }));
 
@@ -28,7 +28,7 @@ export function strip(ctx) {
   const { view, params } = ctx.route;
   const repo = params.repo;
   if (!repo || view === "stats" || !ctx.caps.has("stats")) return EMPTY;
-  const ref = (ctx.repos || []).find((r) => r.name === repo)?.default_branch;
+  const { branch: ref } = repoDefaultBranch(ctx, repo);
   if (!ref) return EMPTY;
   const e = load(ctx, repo, ref);
   if (!e.has) return EMPTY;
@@ -77,9 +77,8 @@ export function render(ctx) {
   const { repo } = ctx.route.params;
   const title = `${repo} stats`;
   if (!ctx.caps.has("stats")) return { title, body: empty("stats not available on this server") };
-  const info = (ctx.repos || []).find((r) => r.name === repo);
-  const ref = ctx.route.params.ref || info?.default_branch;
-  if (!ref) return { title, body: ctx.reposEntry?.has ? empty("no such repo") : gate(ctx.reposEntry) };
+  const { ref, info, gate: rg } = repoRef(ctx, repo, ctx.route.params.ref);
+  if (rg) return { title, body: rg };
   const e = load(ctx, repo, ref);
   const g = gate(e);
   if (g) return { title, body: g };

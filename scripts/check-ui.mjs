@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
+import { bundle, BUNDLE_REL } from "./bundle-ui.mjs";
 
 const root = process.cwd();
 const rel = (p) => path.relative(root, p).split(path.sep).join("/");
@@ -177,6 +178,7 @@ async function main() {
     else if (!fs.existsSync(path.join(dist, ref))) fail("dist/index.html", `missing ${ref}`);
     else if (!ref.startsWith("/@/")) fail("dist/index.html", `asset ${ref} must live under /@/`);
   }
+  if (!html.includes('src="/@/app.bundle.js"')) fail("dist/index.html", 'must load the single bundle src="/@/app.bundle.js"');
   for (const p of checkPwa(root)) problems.push(p);
   if (fs.existsSync(path.join(root, "package.json"))) {
     const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
@@ -185,6 +187,7 @@ async function main() {
 
   const layers = parseArch(fs.readFileSync(path.join(root, ".drover/arch.toml"), "utf8"));
   const files = walk(dist).filter((f) => f.endsWith(".js"));
+  let sawBundle = false;
   for (const full of files) {
     const file = rel(full);
     try {
@@ -194,6 +197,20 @@ async function main() {
       continue;
     }
     const src = fs.readFileSync(full, "utf8");
+    if (file === BUNDLE_REL) {
+      sawBundle = true;
+      const specs = imports(src);
+      if (specs.length) fail(file, `bundle must be self-contained (found imports: ${specs.join(", ")})`);
+      let expected;
+      try {
+        expected = bundle(root);
+      } catch (err) {
+        fail(file, `bundle build failed: ${err.message}`);
+        continue;
+      }
+      if (src !== expected) fail(file, "out of sync with source modules; run `node scripts/bundle-ui.mjs`");
+      continue;
+    }
     for (const p of checkSource(file, src)) fail(file, p);
     const from = layerOf(layers, file);
     if (!from) {
@@ -212,6 +229,7 @@ async function main() {
       if (!allowed.has(to)) fail(file, `layer ${from} may not import ${to} (${spec})`);
     }
   }
+  if (!sawBundle) fail(BUNDLE_REL, "missing bundle; run `node scripts/bundle-ui.mjs`");
 
   await checkSchemes(dist);
 
@@ -219,7 +237,7 @@ async function main() {
     console.error(problems.map((p) => `check-ui: ${p}`).join("\n"));
     process.exit(1);
   }
-  console.log(`anvil-ui check-ui OK (${files.length} modules)`);
+  console.log(`anvil-ui check-ui OK (${files.length - 1} modules + bundle)`);
 }
 
 async function checkSchemes(dist) {
