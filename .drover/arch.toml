@@ -1,5 +1,5 @@
-# Layers of the zero-build UI in dist/@/. Enforced on the import graph by scripts/check-ui.mjs.
-# A layer may import itself and the layers in may_use; nothing else.
+# Layers of the zero-dependency UI in dist/@/ (bundled into dist/@/app.bundle.js by scripts/bundle-ui.mjs).
+# Enforced on the import graph by scripts/check-ui.mjs. A layer may import itself and the layers in may_use; nothing else.
 
 [[layer]]
 name = "lib"      # pure: no DOM, no network, no storage, no timers

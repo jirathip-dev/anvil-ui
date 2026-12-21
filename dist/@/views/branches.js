@@ -19,9 +19,11 @@ export function promoteLink(repo, names) {
 
 export function render(ctx) {
   const { repo } = ctx.route.params;
-  const info = (ctx.repos || []).find((r) => r.name === repo);
   if (!ctx.caps.has("browse")) {
-    if (!info) return { title: `${repo} branches`, body: ctx.reposEntry && !ctx.reposEntry.has ? gate(ctx.reposEntry) : empty("no such repo") };
+    const repos = ctx.data("repos", (api, signal) => api.repos({ signal }));
+    if (!repos.has) return { title: `${repo} branches`, body: gate(repos) };
+    const info = (repos.data || []).find((r) => r.name === repo);
+    if (!info) return { title: `${repo} branches`, body: empty("no such repo") };
     return {
       title: `${repo} branches`,
       body: html`${info.branches.map(

@@ -5,7 +5,7 @@ import { html, EMPTY } from "../lib/html.js";
 import { href } from "../lib/route.js";
 import { normalize, byFile, segments } from "../lib/search.js";
 import { count } from "../lib/fmt.js";
-import { empty, errLine, loading } from "./parts.js";
+import { empty, errLine, loading, cachedDefaultBranch } from "./parts.js";
 import { unavailable } from "./code.js";
 
 // How much the modal shows before "all results".
@@ -25,7 +25,13 @@ function lookup(ctx, repo, q) {
   return ctx.data(searchKey(repo, needle), (api, signal) => api.search(repo || "", needle, { signal }));
 }
 
-const refOf = (ctx) => (r) => (ctx.repos || []).find((x) => x.name === r)?.default_branch || "";
+const refOf = (ctx) => {
+  const seen = new Map();
+  return (r) => {
+    if (!seen.has(r)) seen.set(r, cachedDefaultBranch(ctx, r));
+    return seen.get(r);
+  };
+};
 
 // Rows for one search. limit: {files, lines} or null for everything. A 404 means this Anvil has
 // no search route.

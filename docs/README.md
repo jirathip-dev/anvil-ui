@@ -5,8 +5,8 @@ They are reviewed in pull requests like the code; there is no separate wiki.
 
 ## Start here
 
-- [Architecture](architecture.md): the zero-build ES-module layout, the layers in `.drover/arch.toml`, the
-  router and the `/@/` asset prefix, the API contract with anvil, state and caching, and the tests.
+- [Architecture](architecture.md): the zero-dependency ES-module layout and single-file bundle workflow, the layers in
+  `.drover/arch.toml`, the router and the `/@/` asset prefix, the API contract with anvil, state and caching, and the tests.
 - [Design](design.md): what each view shows on the phone and the desktop, with the mockups and screenshots of the
   built UI.
 - [Logo and installable PWA](pwa.md): the logo proposals, the icons, the manifest and how to add anvil-ui to a

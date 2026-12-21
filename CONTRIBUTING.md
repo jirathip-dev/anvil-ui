@@ -22,13 +22,15 @@ It runs every gate through the pinned [gatekeeper](https://github.com/jirathip-d
 itself (checked against the sha256 in `.gatekeeper/config.toml`): the core pack (actionlint, docs, hygiene against
 a private-names list, and the duplication and test-ratio ratchets) and anvil-ui's own gate in
 `.gatekeeper/gates/ui-checks.toml`, which runs `node scripts/check-ui.mjs` (syntax, the layer check in
-`.drover/arch.toml`, the HTML-escaping lint, scheme and icon assets) and `node --test scripts/ui.test.mjs`. One
-gate runs alone with `--gate`, e.g. `./.gatekeeper/run check --gate local/ui-checks`; `./.gatekeeper/run list`
-lists them. You need Node 22 or newer and nothing else: there is no `npm install`.
+`.drover/arch.toml`, the HTML-escaping lint, scheme and icon assets, and `dist/@/app.bundle.js` freshness) and
+`node --test scripts/ui.test.mjs`. One gate runs alone with `--gate`, e.g. `./.gatekeeper/run check --gate local/ui-checks`;
+`./.gatekeeper/run list` lists them. You need Node 22 or newer and nothing else: there is no `npm install`.
 
-To see a change, serve `dist/` against a running anvil:
+After editing any JS module under `dist/@/`, regenerate the committed single-file bundle before serving or testing:
 
 ```sh
+node scripts/bundle-ui.mjs                              # rebuild dist/@/app.bundle.js from dist/@/app.js
+node scripts/bundle-ui.mjs --check                      # verify dist/@/app.bundle.js matches the sources
 node scripts/serve.mjs --upstream http://127.0.0.1:7781   # http://127.0.0.1:7790
 ```
 
@@ -36,7 +38,9 @@ node scripts/serve.mjs --upstream http://127.0.0.1:7781   # http://127.0.0.1:779
 
 - Only when invited (see above). Open the PR against `staging`; `main` is reached by promotion.
 - New behaviour comes with a test in `scripts/ui.test.mjs` that fails without it.
-- Keep it zero-build: no npm packages, bundler or transpiler. Files in `dist/` are what the browser loads.
+- Keep it zero-dependency: no npm packages, third-party bundler or transpiler. Source ES modules live under `dist/@/`
+  and are concatenated into the committed `dist/@/app.bundle.js` by `node scripts/bundle-ui.mjs` (Node built-ins only;
+  `scripts/check-ui.mjs` verifies the bundle matches the sources).
 - Keep the layers in `.drover/arch.toml`: `lib` is pure, `api` only does HTTP, `store` holds state, `views`
   render with `html` and only `views/dom.js` touches the DOM, `app.js` wires them.
 - Every value from the server goes through the `html` tag, which escapes it; no `innerHTML` with server data.

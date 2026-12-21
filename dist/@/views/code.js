@@ -4,9 +4,12 @@ import { html, EMPTY } from "../lib/html.js";
 import { href } from "../lib/route.js";
 import { md } from "../lib/md.js";
 import { size, count, shortSha } from "../lib/fmt.js";
-import { gate, btn, empty } from "./parts.js";
+import { gate, btn, empty, loading, repoRef, repoBranches } from "./parts.js";
 
 export const unavailable = (what) => ({ title: what, body: empty(`${what} not available on this server`) });
+export const browseOff = (ctx) =>
+  ctx.capsReady !== false && !ctx.caps.has("browse") && (ctx.caps.absent ? ctx.caps.absent("browse") : true);
+export const browseGate = (ctx, entry) => (!entry.has && entry.error?.status === 404 && ctx.capsReady === false ? loading() : gate(entry));
 
 // Resolve a relative markdown link against the directory of the file it is in. A target ending
 // in "/" (or ".", "..") or listed in dirs (known directory paths) is a tree link, else a blob link.
@@ -60,13 +63,19 @@ export function refPicker(ref, info, urlFor) {
 const byKind = (a, b) => (a.kind === "tree" ? 0 : 1) - (b.kind === "tree" ? 0 : 1) || a.name.localeCompare(b.name);
 
 export function renderTree(ctx) {
-  if (!ctx.caps.has("browse")) return unavailable("code");
-  const { repo } = ctx.route.params;
-  const info = (ctx.repos || []).find((r) => r.name === repo);
-  const rest = ctx.route.params.rest || info?.default_branch;
-  if (!rest) return { title: repo, body: ctx.reposEntry?.has ? empty("no such repo") : gate(ctx.reposEntry) };
+  if (browseOff(ctx)) return unavailable("code");
+  const { repo, rest: explicit } = ctx.route.params;
+  let rest = explicit;
+  let info = null;
+  if (!explicit) {
+    const r = repoRef(ctx, repo);
+    if (r.gate) return { title: repo, body: r.gate };
+    rest = r.ref;
+    info = r.info;
+  }
   const tree = ctx.data(`tree:${repo}:${rest}`, (api, signal) => api.tree(repo, rest, { signal }));
-  const g = gate(tree);
+  if (explicit && (ctx.caps.has("browse") || tree.has)) info = repoRef(ctx, repo, explicit).info;
+  const g = browseGate(ctx, tree);
   if (g) return { title: repo, body: g };
   const t = tree.data;
   const rows = [...t.entries].sort(byKind).map((e) => {
@@ -101,11 +110,12 @@ export function renderTree(ctx) {
 const isMarkdown = (name) => /\.(md|markdown)$/i.test(name);
 
 export function renderBlob(ctx) {
-  if (!ctx.caps.has("browse")) return unavailable("code");
+  if (browseOff(ctx)) return unavailable("code");
   const { repo, rest } = ctx.route.params;
-  const info = (ctx.repos || []).find((r) => r.name === repo);
   const blob = ctx.data(`blob:${repo}:${rest}`, (api, signal) => api.blob(repo, rest, { signal }));
-  const g = gate(blob);
+  const branches = ctx.caps.has("browse") || blob.has ? repoBranches(ctx, repo) : null;
+  const info = branches ? { branches } : null;
+  const g = browseGate(ctx, blob);
   if (g) return { title: repo, body: g };
   const b = blob.data;
   const rendered = isMarkdown(b.name) && !ctx.ui.src;

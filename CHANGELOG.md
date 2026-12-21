@@ -25,6 +25,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- Single-repo routes now skip eager `/api/v1/repos` fetches and render immediately in parallel with capability
+  detection, and `dist/index.html` loads a single zero-dependency bundle (`dist/@/app.bundle.js`, built by
+  `scripts/bundle-ui.mjs`) instead of a 43-file ES module waterfall (#52).
 - The app icon is now G1, the approved full-bleed suite icon: new master logo, favicon and PWA PNGs, and the
   `#152336` brand navy in the manifest and `theme-color` (#20).
 - anvil-ui is now dual-licensed `MIT OR Apache-2.0` (#14).
