@@ -13,10 +13,13 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  WASM_BINDGEN_VERSION: "0.2.130"
+
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -24,6 +27,25 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: install wasm32 target and wasm-opt
+        run: |
+          rustup target add wasm32-unknown-unknown
+          if ! command -v wasm-opt >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends binaryen
+          fi
+          wasm-opt --version
+      - name: cache pinned wasm-bindgen-cli
+        id: cache-bindgen
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/wasm-bindgen
+          key: wasm-bindgen-cli-${{ runner.os }}-${{ env.WASM_BINDGEN_VERSION }}
+      - name: install pinned wasm-bindgen-cli
+        if: steps.cache-bindgen.outputs.cache-hit != 'true'
+        run: |
+          cargo install --locked --version "${WASM_BINDGEN_VERSION}" wasm-bindgen-cli
+          wasm-bindgen --version
       - name: gates
         env:
           BASE: ${{ github.event.pull_request.base.sha }}

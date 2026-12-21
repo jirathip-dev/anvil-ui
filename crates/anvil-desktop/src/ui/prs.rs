@@ -401,6 +401,7 @@ fn render_pr_conversation(
         git_ref: Some(pr.head_branch.clone()),
         base_dir: String::new(),
         commits_enabled: state.capabilities.supports_browse(),
+        ..MdContext::default()
     };
     let all_comments = detail.comments.data.as_deref().unwrap_or(&[]);
     let general: Vec<&IssueComment> = all_comments
@@ -780,6 +781,7 @@ fn render_pr_files(
         git_ref: Some(pr.head_branch.clone()),
         base_dir: String::new(),
         commits_enabled: true,
+        ..MdContext::default()
     };
     let inline = InlineDiffContext {
         repo: &pr.repo,

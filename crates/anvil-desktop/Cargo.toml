@@ -20,7 +20,7 @@ anvil-client.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "net", "time"] }
 
 # HTTPS on Apple via Security.framework (same TLS choice as anvil-client; keeps Linux CI OpenSSL-free).
 [target.'cfg(target_vendor = "apple")'.dependencies]

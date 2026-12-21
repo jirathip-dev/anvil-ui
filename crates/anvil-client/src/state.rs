@@ -7,7 +7,8 @@ mod store;
 use std::collections::BTreeMap;
 
 pub use cache::{
-    BoundedCache, CommitLogKey, DEFAULT_CACHE_CAP, EventsKey, FilteredList, Loadable, SearchKey,
+    BoundedCache, CommitLogKey, DEFAULT_CACHE_CAP, DEFAULT_PR_DIFF_CACHE_CAP, EventsKey,
+    FilteredList, Loadable, PrDiffCache, SearchKey,
 };
 pub use store::AnvilStore;
 

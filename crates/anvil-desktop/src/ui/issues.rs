@@ -199,6 +199,7 @@ fn issue_md_ctx(state: &AppState, repo: &str) -> MdContext {
         git_ref: Some(default_branch),
         base_dir: String::new(),
         commits_enabled: state.capabilities.supports_browse(),
+        ..MdContext::default()
     }
 }
 

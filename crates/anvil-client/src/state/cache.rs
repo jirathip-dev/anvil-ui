@@ -1,11 +1,17 @@
 //! Stale-while-revalidate `Loadable` container, typed cache keys, and bounded LRU cache.
 
 use std::borrow::Borrow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+
+use crate::diff::DiffFile;
 
 /// Default maximum number of cached entries per dynamic map (mirrors `dist/@/store/cache.js`).
 pub const DEFAULT_CACHE_CAP: usize = 200;
+
+/// Default maximum number of parsed PR diffs kept in [`PrDiffCache`].
+pub const DEFAULT_PR_DIFF_CACHE_CAP: usize = 16;
 
 /// Stale-while-revalidate container for one fetched slice of forge state.
 ///
@@ -441,9 +447,132 @@ impl<K: Ord, V> BoundedCache<K, V> {
     }
 }
 
+#[derive(Debug, Clone)]
+struct PrDiffEntry {
+    repo: String,
+    number: u64,
+    head_sha: String,
+    files: Arc<Vec<DiffFile>>,
+}
+
+/// Bounded cache of parsed pull-request diffs keyed by `(repo, number, head_sha)`.
+///
+/// Reuses parsed diffs when switching tabs or revisiting a PR at the same head SHA, and
+/// automatically invalidates whenever `head_sha` advances.
+#[derive(Debug, Clone)]
+pub struct PrDiffCache {
+    cap: usize,
+    entries: VecDeque<PrDiffEntry>,
+}
+
+impl Default for PrDiffCache {
+    fn default() -> Self {
+        Self::with_capacity(DEFAULT_PR_DIFF_CACHE_CAP)
+    }
+}
+
+impl PrDiffCache {
+    /// Creates an empty cache holding at most `cap` entries (minimum 1).
+    #[must_use]
+    pub fn with_capacity(cap: usize) -> Self {
+        Self {
+            cap: cap.max(1),
+            entries: VecDeque::new(),
+        }
+    }
+
+    /// Number of cached PR diff entries.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Returns `true` when the cache holds no entries.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Returns cached parsed diff files if `(repo, number, head_sha)` matches.
+    #[must_use]
+    pub fn get(&self, repo: &str, number: u64, head_sha: &str) -> Option<Arc<Vec<DiffFile>>> {
+        if head_sha.is_empty() {
+            return None;
+        }
+        self.entries
+            .iter()
+            .find(|e| e.repo == repo && e.number == number && e.head_sha == head_sha)
+            .map(|e| Arc::clone(&e.files))
+    }
+
+    /// Stores parsed diff files for `(repo, number, head_sha)`, replacing any older SHA for the
+    /// same PR and evicting the oldest entry if the cache is full.
+    pub fn insert(
+        &mut self,
+        repo: String,
+        number: u64,
+        head_sha: String,
+        files: Arc<Vec<DiffFile>>,
+    ) {
+        if head_sha.is_empty() {
+            return;
+        }
+        self.entries
+            .retain(|e| !(e.repo == repo && e.number == number));
+        while self.entries.len() >= self.cap {
+            self.entries.pop_front();
+        }
+        self.entries.push_back(PrDiffEntry {
+            repo,
+            number,
+            head_sha,
+            files,
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::diff::parse_diff;
+
+    #[test]
+    fn pr_diff_cache_hits_same_sha_invalidates_on_new_sha_and_evicts_oldest() {
+        let mut cache = PrDiffCache::with_capacity(2);
+        let diff_a = Arc::new(parse_diff(
+            "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1 +1 @@\n-old\n+new\n",
+        ));
+        let diff_b = Arc::new(parse_diff(
+            "diff --git a/b.rs b/b.rs\n--- a/b.rs\n+++ b/b.rs\n@@ -1 +1 @@\n-x\n+y\n",
+        ));
+
+        // Empty head_sha is never cached or matched.
+        cache.insert("demo".into(), 1, String::new(), Arc::clone(&diff_a));
+        assert!(cache.is_empty());
+        assert!(cache.get("demo", 1, "").is_none());
+
+        cache.insert("demo".into(), 1, "sha1".into(), Arc::clone(&diff_a));
+        assert_eq!(cache.len(), 1);
+        assert!(cache.get("demo", 1, "sha1").is_some());
+        assert!(cache.get("demo", 1, "sha2").is_none());
+
+        // Updating head SHA for the same PR replaces the previous SHA entry.
+        cache.insert("demo".into(), 1, "sha2".into(), Arc::clone(&diff_b));
+        assert_eq!(cache.len(), 1);
+        assert!(cache.get("demo", 1, "sha1").is_none());
+        assert_eq!(
+            cache.get("demo", 1, "sha2").map(|f| f.len()),
+            Some(diff_b.len())
+        );
+
+        // Filling past capacity evicts the oldest entry.
+        cache.insert("demo".into(), 2, "shaA".into(), Arc::clone(&diff_a));
+        cache.insert("demo".into(), 3, "shaB".into(), Arc::clone(&diff_a));
+        assert_eq!(cache.len(), 2);
+        assert!(cache.get("demo", 1, "sha2").is_none());
+        assert!(cache.get("demo", 2, "shaA").is_some());
+        assert!(cache.get("demo", 3, "shaB").is_some());
+    }
 
     #[test]
     fn loadable_ignores_superseded_fetch_and_keeps_newer_fresh() {

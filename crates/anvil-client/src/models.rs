@@ -149,7 +149,7 @@ pub struct UpdateIssueRequest {
 }
 
 /// Side of a unified diff an inline PR comment is anchored to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DiffSide {
     Old,

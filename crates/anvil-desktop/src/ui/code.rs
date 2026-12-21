@@ -189,6 +189,7 @@ fn render_tree_readme(
         git_ref: Some(git_ref.to_owned()),
         base_dir,
         commits_enabled: true,
+        ..MdContext::default()
     };
     card(palette, false)
         .mt(px(8.0))
@@ -336,6 +337,7 @@ fn render_blob_body(
             git_ref: Some(blob.git_ref.clone()),
             base_dir,
             commits_enabled: true,
+            ..MdContext::default()
         };
         return card(palette, false)
             .child(render_markdown(content, &md_ctx, palette, "blob-md", cx))

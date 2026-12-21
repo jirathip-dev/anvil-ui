@@ -1,9 +1,10 @@
-//! Safe pure-Rust Markdown subset parser matching `dist/@/lib/md.js`.
+//! Safe pure-Rust Markdown subset parser shared across Web, Desktop, and iOS.
 //!
-//! Raw HTML is treated as plain text and only `http://`, `https://`, `mailto:`, and safe
-//! relative repository links are parsed as clickable links (`javascript:` etc. stay plain text).
+//! Raw HTML is treated as plain text and only `http://`, `https://`, `mailto:`, `#fragment`, and
+//! safe relative repository links are parsed as clickable links (`javascript:`, `data:`, etc. stay
+//! plain text).
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 /// Context for resolving `#123` issue/PR autolinks, short-SHA commit links, and relative paths.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -12,12 +13,16 @@ pub struct MdContext {
     pub git_ref: Option<String>,
     pub base_dir: String,
     pub commits_enabled: bool,
+    /// Optional set of known directory names/paths in the current tree so relative README links
+    /// without trailing `/` still resolve to `tree` instead of `blob`.
+    pub known_dirs: BTreeSet<String>,
 }
 
 /// Platform-agnostic destination of a parsed Markdown link.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MdLinkTarget {
     External(String),
+    Fragment(String),
     Tree {
         repo: String,
         git_ref: String,
@@ -45,6 +50,7 @@ pub enum MdSpan {
     Text(String),
     Bold(String),
     Italic(String),
+    Strikethrough(String),
     Code(String),
     Link { label: String, target: MdLinkTarget },
 }
@@ -72,6 +78,10 @@ pub enum MdBlock {
     List {
         ordered: bool,
         items: Vec<MdListItem>,
+    },
+    Table {
+        headers: Vec<Vec<MdSpan>>,
+        rows: Vec<Vec<Vec<MdSpan>>>,
     },
     Rule,
 }
@@ -103,6 +113,9 @@ pub fn parse_markdown(input: &str, ctx: &MdContext) -> Vec<MdBlock> {
             idx = next;
         } else if list_marker(trimmed).is_some() {
             let (block, next) = parse_list(&lines, idx, ctx);
+            blocks.push(block);
+            idx = next;
+        } else if let Some((block, next)) = try_parse_table(&lines, idx, ctx) {
             blocks.push(block);
             idx = next;
         } else {
@@ -260,6 +273,53 @@ fn parse_list(lines: &[&str], start: usize, ctx: &MdContext) -> (MdBlock, usize)
     )
 }
 
+fn split_table_cells(line: &str) -> Vec<&str> {
+    let trimmed = line.trim();
+    let without_leading = trimmed.strip_prefix('|').unwrap_or(trimmed);
+    let inner = without_leading.strip_suffix('|').unwrap_or(without_leading);
+    inner.split('|').map(str::trim).collect()
+}
+
+fn is_table_separator(line: &str) -> bool {
+    let trimmed = line.trim();
+    if !trimmed.contains('-') {
+        return false;
+    }
+    let cells = split_table_cells(trimmed);
+    !cells.is_empty()
+        && cells.iter().all(|c| {
+            let core = c.trim_matches(':');
+            !core.is_empty() && core.bytes().all(|b| b == b'-')
+        })
+}
+
+fn try_parse_table(lines: &[&str], start: usize, ctx: &MdContext) -> Option<(MdBlock, usize)> {
+    let header_line = lines.get(start)?.trim();
+    let sep_line = lines.get(start + 1)?.trim();
+    if !header_line.contains('|') || !is_table_separator(sep_line) {
+        return None;
+    }
+    let headers: Vec<Vec<MdSpan>> = split_table_cells(header_line)
+        .into_iter()
+        .map(|cell| parse_inlines(cell, ctx))
+        .collect();
+    let mut rows = Vec::new();
+    let mut idx = start + 2;
+    while let Some(&line) = lines.get(idx) {
+        let t = line.trim();
+        if t.is_empty() || !t.contains('|') {
+            break;
+        }
+        let row: Vec<Vec<MdSpan>> = split_table_cells(t)
+            .into_iter()
+            .map(|cell| parse_inlines(cell, ctx))
+            .collect();
+        rows.push(row);
+        idx += 1;
+    }
+    Some((MdBlock::Table { headers, rows }, idx))
+}
+
 fn parse_paragraph(lines: &[&str], start: usize, ctx: &MdContext) -> (MdBlock, usize) {
     let mut acc = Vec::new();
     let mut idx = start;
@@ -272,6 +332,7 @@ fn parse_paragraph(lines: &[&str], start: usize, ctx: &MdContext) -> (MdBlock, u
             || is_rule(trimmed)
             || try_parse_heading(trimmed, ctx).is_some()
             || list_marker(trimmed).is_some()
+            || (idx > start && try_parse_table(lines, idx, ctx).is_some())
         {
             break;
         }
@@ -317,7 +378,7 @@ impl InlineCodeIndex {
     }
 }
 
-/// Parses inline Markdown spans (code, bold, italic, links, `#N` and SHA autolinks).
+/// Parses inline Markdown spans (code, bold, italic, strikethrough, links, `#N` and SHA autolinks).
 #[must_use]
 pub fn parse_inlines(text: &str, ctx: &MdContext) -> Vec<MdSpan> {
     let inline_codes = InlineCodeIndex::build(text);
@@ -371,6 +432,49 @@ fn flush_text(out: &mut Vec<MdSpan>, buf: &mut String) {
     }
 }
 
+fn at_word_boundary(offset: usize, full: &str) -> bool {
+    offset == 0
+        || full
+            .get(..offset)
+            .and_then(|s| s.chars().next_back())
+            .is_some_and(|c| !c.is_alphanumeric() && c != '_')
+}
+
+fn try_emphasis_token(rest: &str, offset: usize, full: &str) -> Option<(MdSpan, usize)> {
+    if rest.starts_with("**") {
+        return try_delimited(rest, "**", MdSpan::Bold);
+    }
+    if rest.starts_with("__") {
+        return try_delimited(rest, "__", MdSpan::Bold);
+    }
+    if rest.starts_with("~~") {
+        return try_delimited(rest, "~~", MdSpan::Strikethrough);
+    }
+    if rest.starts_with('*') && !rest.starts_with("* ") {
+        return try_delimited(rest, "*", MdSpan::Italic);
+    }
+    if rest.starts_with('_') && !rest.starts_with("_ ") && at_word_boundary(offset, full) {
+        return try_delimited(rest, "_", MdSpan::Italic);
+    }
+    None
+}
+
+fn try_angle_autolink(rest: &str, ctx: &MdContext) -> Option<(MdSpan, usize)> {
+    let close = rest.find('>')?;
+    let inner = rest.get(1..close)?;
+    if !has_allowed_scheme(inner) {
+        return None;
+    }
+    let target = resolve_link_target(inner, ctx)?;
+    Some((
+        MdSpan::Link {
+            label: inner.to_owned(),
+            target,
+        },
+        close + 1,
+    ))
+}
+
 fn try_inline_token(
     rest: &str,
     offset: usize,
@@ -378,23 +482,20 @@ fn try_inline_token(
     links: &mut LinkIndex,
     ctx: &MdContext,
 ) -> Option<(MdSpan, usize)> {
-    if rest.starts_with("**") {
-        return try_delimited(rest, "**", MdSpan::Bold);
-    }
-    if rest.starts_with('*') && !rest.starts_with("* ") {
-        return try_delimited(rest, "*", MdSpan::Italic);
+    if let Some(hit) = try_emphasis_token(rest, offset, full) {
+        return Some(hit);
     }
     if rest.starts_with('[')
         && let Some(link) = try_link(full, offset, links, ctx)
     {
         return Some(link);
     }
-    let at_boundary = offset == 0
-        || full
-            .get(..offset)
-            .and_then(|s| s.chars().next_back())
-            .is_some_and(|c| !c.is_alphanumeric() && c != '_');
-    if at_boundary {
+    if rest.starts_with('<')
+        && let Some(link) = try_angle_autolink(rest, ctx)
+    {
+        return Some(link);
+    }
+    if at_word_boundary(offset, full) {
         if rest.starts_with('#')
             && let Some(hit) = try_issue_autolink(rest, ctx)
         {
@@ -1328,6 +1429,9 @@ fn is_valid_candidate_url(
     {
         return false;
     }
+    if let Some(frag) = raw_url.strip_prefix('#') {
+        return !frag.is_empty();
+    }
     if has_allowed_scheme(raw_url) {
         return true;
     }
@@ -1379,6 +1483,9 @@ fn resolve_link_target(url: &str, ctx: &MdContext) -> Option<MdLinkTarget> {
     {
         return None;
     }
+    if let Some(frag) = url.strip_prefix('#') {
+        return (!frag.is_empty()).then(|| MdLinkTarget::Fragment(frag.to_owned()));
+    }
     if has_allowed_scheme(url) {
         return Some(MdLinkTarget::External(url.to_owned()));
     }
@@ -1390,8 +1497,11 @@ fn resolve_link_target(url: &str, ctx: &MdContext) -> Option<MdLinkTarget> {
     let git_ref = ctx.git_ref.as_deref()?;
     let (path_part, frag) = url.split_once('#').unwrap_or((url, ""));
     let resolved = join_relative_path(&ctx.base_dir, path_part);
-    let is_dir =
-        resolved.is_empty() || path_part.ends_with('/') || path_part == "." || path_part == "..";
+    let is_dir = resolved.is_empty()
+        || path_part.ends_with('/')
+        || path_part == "."
+        || path_part == ".."
+        || ctx.known_dirs.contains(&resolved);
     if is_dir {
         Some(MdLinkTarget::Tree {
             repo: repo.to_owned(),

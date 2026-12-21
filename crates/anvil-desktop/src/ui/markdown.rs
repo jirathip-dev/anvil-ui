@@ -78,6 +78,9 @@ fn render_block(
         MdBlock::List { ordered, items } => {
             render_list_block(*ordered, items, palette, id_prefix, cx).into_any_element()
         }
+        MdBlock::Table { headers, rows } => {
+            render_table_block(headers, rows, palette, id_prefix, cx).into_any_element()
+        }
         MdBlock::Rule => div()
             .w_full()
             .h(px(1.0))
@@ -85,6 +88,61 @@ fn render_block(
             .bg(hsla(palette.line))
             .into_any_element(),
     }
+}
+
+fn render_table_block(
+    headers: &[Vec<MdSpan>],
+    rows: &[Vec<Vec<MdSpan>>],
+    palette: &Palette,
+    id_prefix: &str,
+    cx: &mut Context<AnvilApp>,
+) -> Div {
+    let mut table = div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .border_1()
+        .border_color(hsla(palette.line))
+        .rounded(px(4.0));
+    let mut header_row = div()
+        .flex()
+        .flex_row()
+        .bg(hsla(palette.card))
+        .border_b_1()
+        .border_color(hsla(palette.line));
+    for (ci, cell) in headers.iter().enumerate() {
+        header_row = header_row.child(
+            div()
+                .flex_1()
+                .px(px(8.0))
+                .py(px(4.0))
+                .font_weight(FontWeight::BOLD)
+                .child(render_spans(
+                    cell,
+                    palette,
+                    &format!("{id_prefix}-th{ci}"),
+                    cx,
+                )),
+        );
+    }
+    table = table.child(header_row);
+    for (ri, row) in rows.iter().enumerate() {
+        let mut rdiv = div()
+            .flex()
+            .flex_row()
+            .border_b_1()
+            .border_color(hsla(palette.line));
+        for (ci, cell) in row.iter().enumerate() {
+            rdiv = rdiv.child(div().flex_1().px(px(8.0)).py(px(4.0)).child(render_spans(
+                cell,
+                palette,
+                &format!("{id_prefix}-r{ri}c{ci}"),
+                cx,
+            )));
+        }
+        table = table.child(rdiv);
+    }
+    table
 }
 
 fn render_list_block(
@@ -176,6 +234,11 @@ fn render_one_span(
             .child(t.clone())
             .into_any_element(),
         MdSpan::Italic(t) => div().italic().child(t.clone()).into_any_element(),
+        MdSpan::Strikethrough(t) => div()
+            .line_through()
+            .text_color(hsla(palette.mute))
+            .child(t.clone())
+            .into_any_element(),
         MdSpan::Code(t) => div()
             .px(px(4.0))
             .rounded(px(3.0))
@@ -191,6 +254,7 @@ fn render_one_span(
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _, _window, cx| match &target {
                     MdLinkTarget::External(url) => cx.open_url(url),
+                    MdLinkTarget::Fragment(_) => {}
                     other => {
                         if let Some(route) = Route::from_md_link(other) {
                             this.navigate(route, cx);

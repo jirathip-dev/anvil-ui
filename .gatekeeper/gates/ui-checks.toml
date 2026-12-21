@@ -1,6 +1,6 @@
-about = "syntax, sync, XSS/hygiene lint, scheme/sprite asset integrity, and unit tests for drover-ui"
-fix = "run `node scripts/check-ui.mjs` and fix any reported syntax, asset, hygiene, or unit test failures"
-budget_secs = 60
-setup = ["node"]
-paths = ["dist/**", "web/**", "scripts/**", ".drover/**"]
-run = "node scripts/check-ui.mjs && node --test scripts/ui.test.mjs"
+about = "CSP/asset/scheme/PWA checks for dist/ WASM bundle plus wasm32-unknown-unknown compile verification"
+fix = "run `node scripts/check-ui.mjs && cargo check --target wasm32-unknown-unknown -p anvil-web` (rebuild dist/ with `./scripts/build-web.sh`)"
+budget_secs = 180
+setup = ["node", "rust"]
+paths = ["dist/**", "crates/anvil-web/**", "crates/anvil-client/**", "scripts/**", ".drover/**", "Cargo.toml", "Cargo.lock"]
+run = "node scripts/check-ui.mjs && cargo check --target wasm32-unknown-unknown -p anvil-web"

@@ -1,9 +1,9 @@
 # anvil-ui Architecture
 
-Status: **implemented on `drover/issue-1` (issue #1).** Target branch: `staging`. See "Implementation notes" below for where the build differs from this plan.
+Status: **migrated to Leptos CSR WASM (`crates/anvil-web`) in issue #59.** Target branch: `staging`. Sections 0–9 below preserve the original design/contract notes from issue #1; see "Implementation notes" for the current build.
 Companion: `docs/design.md` (what the user sees). This doc covers how it is built: layers, module layout, router, API contract, state and caching, the Anvil changes needed, and the implementation plan with tests.
 
-`anvil-ui` is a zero-dependency static ES-module web UI. It is served by Anvil (`anvil serve --ui-dir ./dist`, once Anvil has that flag) and talks only to Anvil's same-origin REST API. No npm runtime packages, no third-party bundler, no transpiler: source ES modules live in `dist/@/` and are concatenated into a committed `dist/@/app.bundle.js` by `scripts/bundle-ui.mjs` (Node built-ins only) so the browser loads a single JS file instead of a 40+ module waterfall.
+`anvil-ui` is a zero-hand-written-JS web UI compiled from Rust (`crates/anvil-web`, Leptos CSR over `crates/anvil-client`) to WebAssembly. It is served by Anvil (`anvil serve --ui-dir ./dist`) and talks only to Anvil's same-origin REST API. No npm runtime packages: `scripts/build-web.sh` builds `crates/anvil-web` for `wasm32-unknown-unknown`, runs `wasm-bindgen` + `wasm-opt -Oz`, and emits `dist/@/anvil_web.js` + `dist/@/anvil_web_bg.wasm`.
 
 **Boundary.** Forge state (code, commits, diffs, PRs, issues, checks, mirrors) is shown here. Agent orchestration (lanes, queues, asks, scenes) stays in `drover-ui`.
 
@@ -12,11 +12,11 @@ Companion: `docs/design.md` (what the user sees). This doc covers how it is buil
 - **Scope:** every view in the issue is built. Code, Commits, Compare and full Branches use the git-browse API from anvil PR #6 (anvil issue #3, open, not merged at the time of writing). The UI probes `GET /repos/{first}/branches` at boot: 200 turns those views on; 404 (today's `staging`) hides them. Nothing is mocked. Mirror status (A5) and native PR comments (A6) still don't exist, so they are not shown; the PR conversation shows the linked issue's thread and posts comments there.
 - **Browse shapes follow PR #6, not the §4.2 proposal:** ref and path are one path tail (`tree/{ref}/{path}`, server resolves slash refs); tree entries use `kind`; blobs carry `content`, `binary`, `too_large`, `lines`; commits use `limit`/`skip` and return `{commits, has_more}`; compare returns `ahead_by`/`behind_by`, `commits`, `diff`, `diff_truncated`.
 - **Serving:** PR #6's `--ui-dir` serves real files and falls back to `index.html`, including for missing assets. The dev server mirrors that, except it returns 404 for a missing file under `/@/`.
-- **Tests:** fixtures live inline in `scripts/ui.test.mjs` rather than a fixtures folder. Every view is rendered from hostile data and parsed against a tag/attribute allowlist.
+- **Tests:** unit and integration tests run natively via `cargo nextest run --workspace` across `crates/anvil-client`, `crates/anvil-web`, `crates/anvil-ffi`, and `crates/anvil-desktop`, supplemented by `scripts/check-ui.mjs` for CSP, theme tokens, and `dist/` WASM output invariants.
 - **Merge sheet:** `[cancel] [merge into main]` on one row, as in the mockup. The base used for `mergeBody` comes from the server's PR object, never from the page.
 - Anvil numbers issues and PRs from one sequence, so PR numbers skip issue numbers.
 - **Search (#9):** `api.search(repo, q)` calls `GET /repos/{r}/search?q=` or, with no repo, `GET /search?q=` (anvil #13). `lib/search.js` normalises `{files, matches:[{path, line, text}]}`; a file may be a path or `{path, repo?, ref?}`, cross-repo items carry `repo` (or come as `{results:[{repo, files, matches}]}`), and anything that can't be linked is dropped. Missing `ref` falls back to the repo's default branch. A 404 shows "search not available on this server". Search is offered only with `browse`, because results open blobs. Blob lines get `class="hl"` from `ctx.target` (the URL fragment), since `pushState` doesn't update `:target`.
-- **Single-file bundle (#52):** To eliminate the 40+ file ES-module network waterfall on cold loads while keeping zero npm dependencies, readable layered ES modules, and direct Node importability for tests, `scripts/bundle-ui.mjs` (Node built-ins only) concatenates `dist/@/app.js` and its static relative `.js` import graph into the committed `dist/@/app.bundle.js` referenced by `dist/index.html`. After editing any module under `dist/@/`, regenerate the bundle with `node scripts/bundle-ui.mjs`. `node scripts/bundle-ui.mjs --check` and `node scripts/check-ui.mjs` (run by `./.gatekeeper/run check`) fail if `dist/@/app.bundle.js` is missing, contains unbundled imports, or differs from the source modules.
+- **Leptos CSR WASM build (#59):** Replaced the retired vanilla JS SPA with `crates/anvil-web` (Leptos CSR over `crates/anvil-client`). Run `./scripts/build-web.sh` after editing `crates/anvil-web` or `crates/anvil-client` to regenerate `dist/@/anvil_web.js` and `dist/@/anvil_web_bg.wasm`. `node scripts/check-ui.mjs` (run by `./.gatekeeper/run check`) verifies `dist/index.html`, `dist/@/anvil_web.js`, `dist/@/anvil_web_bg.wasm`, scheme JSON tokens, CSP compliance, and the absence of retired hand-written JS modules.
 
 ---
 
@@ -87,7 +87,7 @@ dist/
   index.html          shell: <meta theme-color>, #app, <script type=module src="/@/app.bundle.js">
   @/                  all static assets live under /@/ (see "Asset prefix" below)
     app.js            entry: boot prefs + scheme, start router + live stream, global key handler
-    app.bundle.js     generated from app.js + static imports via `node scripts/bundle-ui.mjs` (committed)
+    app.bundle.js     (retired in #59; replaced by compiled `anvil_web.js` + `anvil_web_bg.wasm` via `scripts/build-web.sh`)
     app.css           tokens, layout, rows, tags, sheets, diff, markdown (one file)
     schemes/          clean.json  github-dark.json  paper.json   (verbatim from drover-ui)
     lib/
@@ -301,7 +301,7 @@ Priority for the UI: **A1** (unblocks phone acceptance for everything), then A8 
 
 Each step lands with its tests and keeps `./.gatekeeper/run check` green. Everything is on `drover/issue-1`, and one PR goes to `staging` that references #1.
 
-| # | Step | Tests added (`scripts/ui.test.mjs` unless noted) |
+| # | Step | Tests added (originally JS unit tests; superseded in #59 by `cargo nextest run --workspace`) |
 |---|---|---|
 | 1 | **Skeleton.** `.drover/arch.toml`; move the placeholder app.js to `dist/@/app.js`; folders from §2; index.html absolute `/@/` URLs. Add `.drover/**` to the `ui-checks` gate paths. | `check-ui.mjs`: `node --check` every `dist/**/*.js`; index.html references resolve; import graph obeys arch.toml (minimal parser for this file's `[[layer]] name/paths/may_use` shape only); relative-`.js`-only imports; no `package.json` `dependencies`; `lib/**` has no DOM or network globals |
 | 2 | **`lib/html.js`.** `esc` (`& < > " '`), `html\`\`` auto-escapes every interpolation unless it's a `Safe`; `Safe` only comes from `html` and `md`; attribute values are always quoted by the template. `views/dom.js` `mount()` throws on non-`Safe`. | XSS corpus (`<script>`, `<img src=x onerror>`, `"><svg onload>`, `javascript:`, `&#106;avascript:`, backticks, ` `) through `esc` and `html` comes out inert. `check-ui.mjs` lint: `innerHTML`/`outerHTML`/`insertAdjacentHTML`/`document.write`/`eval`/`new Function`/string `setTimeout` are banned outside `views/dom.js`; no inline `on…=` attributes in templates |
@@ -314,7 +314,7 @@ Each step lands with its tests and keeps `./.gatekeeper/run check` green. Everyt
 | 9 | **Repos + events views.** | `render()` from inline model fixtures in the test file; empty state is one line; hostile repo or actor names arrive escaped |
 | 10 | **Issues: list, detail, composer, create/edit/close.** | `render()` with hostile title, body, labels and comment author; write/preview toggle uses `md`; close/reopen builds the right PATCH |
 | 11 | **PRs: list, conversation (body + linked issue thread + timeline from events), checks tab, merge sheet; `lib/diff.js` + `views/diffview.js`.** | diff parser: add/del/context, multiple hunks, `\ No newline`, renames, binary, mode-only, `+++ /dev/null` deletes, CRLF, empty diff; split pairing; intra-line emphasis stays escaped; files over the collapse threshold start collapsed; `lib/checks.js` maps every listed state plus unknown → other with raw text; merge sheet renders the typed-name input only for protected bases |
-| 12 | **`serve.mjs` (new, in scripts) dev server** (Node built-ins only, not shipped in `dist/`): serves `dist/` with SPA fallback and proxies `/api/v1/*` (including SSE) to an Anvil URL. This is the stopgap for A1, so the UI is usable and phone-testable before Anvil has `--ui-dir`, and the e2e smoke test uses it too. **Needs owner OK (§8).** | `ui.test.mjs`: start it on an ephemeral port against a tiny in-test stub upstream; deep path → index.html; `/@/app.js` → JS with the right MIME; `/api/v1/repos` proxied; SSE passes through |
+| 12 | **`serve.mjs` (new, in scripts) dev server** (Node built-ins only, not shipped in `dist/`): serves `dist/` with SPA fallback and proxies `/api/v1/*` (including SSE) to an Anvil URL. This is the stopgap for A1, so the UI is usable and phone-testable before Anvil has `--ui-dir`, and the e2e smoke test uses it too. **Needs owner OK (§8).** | dev server smoke check: deep path → index.html; `/@/anvil_web.js` + `/@/anvil_web_bg.wasm` served with right MIME; `/api/v1/repos` proxied; SSE passes through |
 | 13 | **Branches view (names, default, protected mark).** | protected mark uses `isProtected` (one rule, three places: server, merge sheet, branches) |
 | 14 | **Visual check.** Render each design-mockup view headless at 390 px and 1280 px, dark and light, using the cached Playwright headless shell, with no new dependency. Post the images in the PR next to `docs/design/` mockups. | manual comparison, images in the PR |
 

@@ -20,6 +20,7 @@ fn markdown_parses_blocks_and_autolinks() {
         git_ref: Some("main".into()),
         base_dir: "docs".into(),
         commits_enabled: true,
+        ..MdContext::default()
     };
     let doc = "# Heading\n\nSee #42 and commit abcdef1234 plus [rel](guide.md).\n\n- [x] done\n\n```rust\nfn main() {}\n```\n";
     let blocks = parse_markdown(doc, &ctx);
@@ -273,6 +274,11 @@ fn md_has_any_link(doc: &str, ctx: &MdContext) -> bool {
         let spans = match block {
             MdBlock::Paragraph(s) | MdBlock::Blockquote(s) | MdBlock::Heading { spans: s, .. } => s,
             MdBlock::List { items, .. } => items.into_iter().flat_map(|i| i.spans).collect(),
+            MdBlock::Table { headers, rows } => headers
+                .into_iter()
+                .chain(rows.into_iter().flatten())
+                .flatten()
+                .collect(),
             MdBlock::CodeBlock { .. } | MdBlock::Rule => Vec::new(),
         };
         spans.iter().any(|s| matches!(s, MdSpan::Link { .. }))
@@ -2502,6 +2508,7 @@ fn bug_50_markdown_links_rules_and_safe_urls() {
         git_ref: Some("main".into()),
         base_dir: "docs".into(),
         commits_enabled: true,
+        ..MdContext::default()
     };
     assert_bug_50_link_bracket_boundaries(&ctx);
     assert_bug_50_balanced_link_labels(&ctx);
@@ -2521,4 +2528,49 @@ fn bug_50_markdown_links_rules_and_safe_urls() {
     assert_bug_50_link_linear_time(&ctx);
     assert_bug_50_horizontal_rule_markers(&ctx);
     assert_bug_50_safe_url_validation(&ctx);
+}
+
+#[test]
+fn markdown_parses_tables_strikethrough_known_dirs_and_fragments() {
+    let ctx = MdContext {
+        repo: Some("anvil-ui".into()),
+        git_ref: Some("main".into()),
+        base_dir: String::new(),
+        commits_enabled: true,
+        known_dirs: std::collections::BTreeSet::from(["crates".to_owned()]),
+    };
+    let md = "See [xss](javascript:alert(1)), ~~old~~, [crates](crates), [sec](#top), <https://example.com>, and #59\n\n| Col | Val |\n| --- | --- |\n| a | `b` |";
+    let blocks = parse_markdown(md, &ctx);
+    assert_eq!(blocks.len(), 2);
+    let Some(MdBlock::Paragraph(spans)) = blocks.first() else {
+        panic!("expected leading paragraph block");
+    };
+    assert!(!spans.iter().any(|s| matches!(
+        s,
+        MdSpan::Link {
+            target: MdLinkTarget::External(u),
+            ..
+        } if u.contains("javascript")
+    )));
+    assert!(spans.contains(&MdSpan::Strikethrough("old".into())));
+    assert!(spans.contains(&MdSpan::Link {
+        label: "crates".into(),
+        target: MdLinkTarget::Tree {
+            repo: "anvil-ui".into(),
+            git_ref: "main".into(),
+            path: "crates".into(),
+        },
+    }));
+    assert!(spans.contains(&MdSpan::Link {
+        label: "sec".into(),
+        target: MdLinkTarget::Fragment("top".into()),
+    }));
+    assert!(spans.contains(&MdSpan::Link {
+        label: "https://example.com".into(),
+        target: MdLinkTarget::External("https://example.com".into()),
+    }));
+    assert!(matches!(
+        blocks.get(1),
+        Some(MdBlock::Table { headers, rows }) if headers.len() == 2 && rows.len() == 1
+    ));
 }

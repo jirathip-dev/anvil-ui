@@ -186,6 +186,138 @@ impl SseParser {
     }
 }
 
+/// Exponential reconnect backoff tracker (milliseconds) shared by SSE transports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReconnectBackoff {
+    base: u64,
+    max: u64,
+    current: u64,
+}
+
+impl ReconnectBackoff {
+    /// Creates a backoff starting at `base_ms` (minimum 50ms) and capping at `max_ms`.
+    #[must_use]
+    pub fn new(base_ms: u64, max_ms: u64) -> Self {
+        let base = base_ms.max(50);
+        let max = max_ms.max(base);
+        Self {
+            base,
+            max,
+            current: base,
+        }
+    }
+
+    /// Returns the next delay in milliseconds and doubles the internal delay up to `max_ms`.
+    pub fn next_delay_ms(&mut self) -> u64 {
+        let delay = self.current;
+        self.current = self.current.saturating_mul(2).min(self.max);
+        delay
+    }
+
+    /// Resets the delay back to `base_ms` after a successful live connection.
+    pub const fn reset(&mut self) {
+        self.current = self.base;
+    }
+}
+
+/// Tracks SSE lifecycle transitions to decide when an incoming [`StreamUpdate`] should trigger a
+/// UI data refresh.
+///
+/// - The initial `StreamUpdate::Init` on a healthy first connection does not need a redundant
+///   refresh because views have just fetched fresh data.
+/// - Every `StreamUpdate::Tick` refreshes data.
+/// - Any `StreamUpdate::Init` after a disconnect (`Offline`, `Reconnecting` after being live, or
+///   a subsequent `Init` after already connecting) refreshes data so mutations missed during the
+///   outage are never left stale.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct StreamRefreshTracker {
+    connected_once: bool,
+    saw_disconnect: bool,
+}
+
+impl StreamRefreshTracker {
+    /// Records an SSE connection-state transition.
+    pub const fn on_state(&mut self, state: ConnectionState) {
+        match state {
+            ConnectionState::Offline => self.saw_disconnect = true,
+            ConnectionState::Reconnecting if self.connected_once => self.saw_disconnect = true,
+            ConnectionState::Live | ConnectionState::Reconnecting | ConnectionState::Off => {}
+        }
+    }
+
+    /// Returns `true` when the UI should refresh active queries for `update`.
+    pub fn should_refresh(&mut self, update: &StreamUpdate) -> bool {
+        match update {
+            StreamUpdate::Tick => {
+                self.connected_once = true;
+                self.saw_disconnect = false;
+                true
+            }
+            StreamUpdate::Init => {
+                let refresh = self.connected_once || self.saw_disconnect;
+                self.connected_once = true;
+                self.saw_disconnect = false;
+                refresh
+            }
+            StreamUpdate::Unknown { .. } => false,
+        }
+    }
+}
+
+/// Default idle pause delay (in minutes) when a browser tab is hidden (`0` = never pause).
+pub const DEFAULT_IDLE_PAUSE_MINS: u64 = 5;
+
+/// Maximum configurable hidden-tab idle pause delay in minutes (24 hours).
+pub const MAX_IDLE_PAUSE_MINS: u64 = 1_440;
+
+/// Clamps hidden-tab idle pause minutes to `0..=1440` (`0` disables idle pausing).
+#[must_use]
+pub fn clamp_idle_pause_mins(mins: u64) -> u64 {
+    mins.min(MAX_IDLE_PAUSE_MINS)
+}
+
+/// Converts a hidden-tab idle pause preference in minutes into a timer delay in milliseconds,
+/// or `None` when set to `0` (stay connected while hidden).
+#[must_use]
+pub fn idle_pause_delay_ms(mins: u64) -> Option<u64> {
+    let clamped = clamp_idle_pause_mins(mins);
+    (clamped > 0).then(|| clamped.saturating_mul(60_000))
+}
+
+/// Action to take on the live SSE connection when tab visibility changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VisibilityStreamAction {
+    /// Cancel any pending idle pause timer and leave the live stream as-is.
+    KeepAlive,
+    /// Schedule pausing the live stream after `delay_ms` milliseconds.
+    SchedulePause { delay_ms: u64 },
+    /// Cancel any pending idle pause timer and reconnect the paused stream.
+    Resume,
+}
+
+/// Computes the SSE lifecycle action for a visibility transition given whether the tab is
+/// `hidden`, whether the stream is currently `paused`, and the user's `idle_pause_mins` setting.
+#[must_use]
+pub fn visibility_stream_action(
+    hidden: bool,
+    paused: bool,
+    idle_pause_mins: u64,
+) -> VisibilityStreamAction {
+    if hidden {
+        if paused {
+            VisibilityStreamAction::KeepAlive
+        } else if let Some(delay_ms) = idle_pause_delay_ms(idle_pause_mins) {
+            VisibilityStreamAction::SchedulePause { delay_ms }
+        } else {
+            VisibilityStreamAction::KeepAlive
+        }
+    } else if paused {
+        VisibilityStreamAction::Resume
+    } else {
+        VisibilityStreamAction::KeepAlive
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -287,6 +419,77 @@ mod tests {
                 event: "ping".into(),
                 data: String::new(),
             }]
+        );
+    }
+
+    #[test]
+    fn reconnect_backoff_doubles_caps_and_resets() {
+        let mut backoff = ReconnectBackoff::new(1_000, 5_000);
+        assert_eq!(backoff.next_delay_ms(), 1_000);
+        assert_eq!(backoff.next_delay_ms(), 2_000);
+        assert_eq!(backoff.next_delay_ms(), 4_000);
+        assert_eq!(backoff.next_delay_ms(), 5_000);
+        assert_eq!(backoff.next_delay_ms(), 5_000);
+        backoff.reset();
+        assert_eq!(backoff.next_delay_ms(), 1_000);
+    }
+
+    #[test]
+    fn stream_refresh_tracker_refreshes_after_reconnect_and_outage() {
+        let mut tracker = StreamRefreshTracker::default();
+        // Healthy initial connection: first Init does not trigger redundant refresh.
+        tracker.on_state(ConnectionState::Reconnecting);
+        tracker.on_state(ConnectionState::Live);
+        assert!(!tracker.should_refresh(&StreamUpdate::Init));
+        assert!(tracker.should_refresh(&StreamUpdate::Tick));
+
+        // Server restart / transient disconnect followed by reconnect Init MUST refresh.
+        tracker.on_state(ConnectionState::Reconnecting);
+        tracker.on_state(ConnectionState::Live);
+        assert!(tracker.should_refresh(&StreamUpdate::Init));
+
+        // Closed EventSource -> Offline -> Reconnecting -> Live -> Init MUST refresh.
+        tracker.on_state(ConnectionState::Offline);
+        tracker.on_state(ConnectionState::Reconnecting);
+        tracker.on_state(ConnectionState::Live);
+        assert!(tracker.should_refresh(&StreamUpdate::Init));
+
+        // Initial page load while server was temporarily offline MUST refresh once connected.
+        let mut cold_outage = StreamRefreshTracker::default();
+        cold_outage.on_state(ConnectionState::Reconnecting);
+        cold_outage.on_state(ConnectionState::Offline);
+        cold_outage.on_state(ConnectionState::Live);
+        assert!(cold_outage.should_refresh(&StreamUpdate::Init));
+    }
+
+    #[test]
+    fn visibility_stream_policy_honors_configurable_idle_timeout_and_zero_never_pauses() {
+        assert_eq!(idle_pause_delay_ms(0), None);
+        assert_eq!(idle_pause_delay_ms(5), Some(300_000));
+        assert_eq!(
+            idle_pause_delay_ms(9_999),
+            Some(MAX_IDLE_PAUSE_MINS * 60_000)
+        );
+
+        // Zero means never pause while hidden.
+        assert_eq!(
+            visibility_stream_action(true, false, 0),
+            VisibilityStreamAction::KeepAlive
+        );
+        // Non-zero schedules a pause timer instead of immediately killing SSE.
+        assert_eq!(
+            visibility_stream_action(true, false, 5),
+            VisibilityStreamAction::SchedulePause { delay_ms: 300_000 }
+        );
+        // Returning visible before the timer fired keeps the live connection running.
+        assert_eq!(
+            visibility_stream_action(false, false, 5),
+            VisibilityStreamAction::KeepAlive
+        );
+        // Returning visible after the timer actually paused SSE resumes it.
+        assert_eq!(
+            visibility_stream_action(false, true, 5),
+            VisibilityStreamAction::Resume
         );
     }
 }

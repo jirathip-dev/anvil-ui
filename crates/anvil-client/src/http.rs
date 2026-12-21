@@ -3,7 +3,9 @@
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+#[cfg(not(target_arch = "wasm32"))]
 use reqwest::Method;
+#[cfg(not(target_arch = "wasm32"))]
 use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -22,9 +24,11 @@ use crate::models::{
     PrDiffResponse, PullRequest, RepoInfo, RepoSearch, StatsReport, Tree, UpdateIssueRequest,
     UpdatePrRequest, UpdateProtectionRequest,
 };
-use crate::sse::{ConnectionState, SseParser, StreamUpdate};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::sse::SseParser;
+use crate::sse::{ConnectionState, StreamUpdate};
 
-const API_PREFIX: &str = "/api/v1";
+pub(crate) const API_PREFIX: &str = "/api/v1";
 const DEFAULT_ACTOR: &str = "ui";
 const DEFAULT_TIMEOUT_MS: u64 = 30_000;
 const DEFAULT_RETRY_BASE_MS: u64 = 1_000;
@@ -33,9 +37,43 @@ const MIN_RETRY_MS: u64 = 50;
 /// 16 MiB body cap: accommodates large diffs and source blobs while preventing unbounded OOM reads.
 const DEFAULT_MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
 const CAP_PROBE_LIMIT: usize = 3;
-const REFUSAL_BODY_CAP: usize = 64 * 1024;
+pub(crate) const REFUSAL_BODY_CAP: usize = 64 * 1024;
+#[cfg(not(target_arch = "wasm32"))]
 const REFUSAL_READ_BUDGET: Duration = Duration::from_secs(5);
+#[cfg(target_arch = "wasm32")]
+pub(crate) const REFUSAL_READ_BUDGET_MS: u64 = 5_000;
 const MAX_PLAIN_ERROR_CHARS: usize = 512;
+
+#[derive(Clone, Copy)]
+pub(crate) enum HttpMethod {
+    #[cfg_attr(
+        not(target_arch = "wasm32"),
+        allow(dead_code, reason = "used by wasm32 fetch transport")
+    )]
+    Get,
+    Post,
+    Patch,
+}
+
+impl HttpMethod {
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Get => "GET",
+            Self::Post => "POST",
+            Self::Patch => "PATCH",
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    const fn into_reqwest(self) -> Method {
+        match self {
+            Self::Get => Method::GET,
+            Self::Post => Method::POST,
+            Self::Patch => Method::PATCH,
+        }
+    }
+}
 
 /// Configuration for [`AnvilClient`].
 #[derive(Clone, PartialEq, Eq)]
@@ -89,6 +127,7 @@ impl ClientConfig {
 /// Pure-Rust typed HTTP + SSE client over Anvil's `/api/v1` API.
 #[derive(Clone)]
 pub struct AnvilClient {
+    #[cfg(not(target_arch = "wasm32"))]
     http: reqwest::Client,
     base_url: String,
     actor: Arc<Mutex<String>>,
@@ -116,6 +155,7 @@ impl AnvilClient {
         let timeout = Duration::from_millis(config.timeout_ms.max(100));
         let retry_base = Duration::from_millis(config.retry_base_ms.max(MIN_RETRY_MS));
         let retry_max = Duration::from_millis(config.retry_max_ms).max(retry_base);
+        #[cfg(not(target_arch = "wasm32"))]
         let http = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(10))
@@ -130,6 +170,7 @@ impl AnvilClient {
             config.actor
         };
         Ok(Self {
+            #[cfg(not(target_arch = "wasm32"))]
             http,
             base_url: normalized_url,
             actor: Arc::new(Mutex::new(actor)),
@@ -139,6 +180,27 @@ impl AnvilClient {
             retry_max,
             max_body_bytes: config.max_body_bytes.max(1024),
         })
+    }
+
+    /// Configured per-request REST timeout in milliseconds (minimum 100 ms).
+    #[must_use]
+    pub fn timeout_ms(&self) -> u64 {
+        u64::try_from(self.timeout.as_millis()).unwrap_or(u64::MAX)
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) const fn max_body_bytes(&self) -> usize {
+        self.max_body_bytes
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn retry_base_ms(&self) -> u64 {
+        u64::try_from(self.retry_base.as_millis()).unwrap_or(u64::MAX)
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn retry_max_ms(&self) -> u64 {
+        u64::try_from(self.retry_max.as_millis()).unwrap_or(u64::MAX)
     }
 
     /// Normalized base server URL (without trailing slash or `/api/v1`).
@@ -194,30 +256,88 @@ impl AnvilClient {
     /// Detects server capabilities from `/api/v1/health` `features`, falling back to route probing
     /// (`browse` and `protection`) against up to three repositories, matching `dist/@/api/caps.js`.
     pub async fn detect_capabilities(&self, repos: &[RepoInfo]) -> Capabilities {
-        if let Ok(health) = self.health().await
-            && let Some(listed) = health.features
-        {
-            let mut features: Vec<String> =
-                BASE_CAPABILITIES.iter().map(|s| (*s).to_owned()).collect();
-            features.extend(listed);
-            return Capabilities::new(features, true);
+        if let Some(caps) = self.health_capabilities().await {
+            return caps;
         }
-        let (browse, protection) = tokio::join!(
-            self.probe_route(repos, false, |r| async move {
-                self.list_branches(&r.name).await
-            }),
-            self.probe_route(repos, false, |r| async move {
-                self.get_protection(&r.name).await
-            }),
-        );
-        let mut caps = Capabilities::default();
-        if browse {
-            caps = caps.with("browse");
+        let (browse, protection) = self.probe_missing_caps(repos, None, None).await;
+        caps_from_flags(browse, protection)
+    }
+
+    /// Detects server capabilities from `/api/v1/health` `features`, probing `prefer_repo` first
+    /// (avoiding `/api/v1/repos` on single-repo deep links) and falling back to `cached_repos` or
+    /// `list_repos()` only when `/health` omits `features` and the preferred repo is inconclusive.
+    pub async fn detect_capabilities_for(
+        &self,
+        prefer_repo: Option<&str>,
+        cached_repos: Option<&[RepoInfo]>,
+    ) -> Capabilities {
+        if let Some(caps) = self.health_capabilities().await {
+            return caps;
         }
-        if protection {
-            caps = caps.with("protection");
+
+        let (mut browse_res, mut prot_res) = match prefer_repo.filter(|r| !r.is_empty()) {
+            Some(repo) => {
+                tokio::join!(
+                    self.probe_one(repo, false, || self.list_branches(repo)),
+                    self.probe_one(repo, false, || self.get_protection(repo)),
+                )
+            }
+            None => (None, None),
+        };
+
+        if browse_res.is_none() || prot_res.is_none() {
+            let fetched;
+            let repos = if let Some(list) = cached_repos {
+                list
+            } else {
+                fetched = self.list_repos().await.unwrap_or_default();
+                &fetched
+            };
+            let (b, p) = self.probe_missing_caps(repos, browse_res, prot_res).await;
+            browse_res = Some(b);
+            prot_res = Some(p);
         }
-        caps
+
+        caps_from_flags(browse_res == Some(true), prot_res == Some(true))
+    }
+
+    async fn health_capabilities(&self) -> Option<Capabilities> {
+        let health = self.health().await.ok()?;
+        let listed = health.features?;
+        let mut features: Vec<String> = BASE_CAPABILITIES.iter().map(|s| (*s).to_owned()).collect();
+        features.extend(listed);
+        Some(Capabilities::new(features, true))
+    }
+
+    async fn probe_missing_caps(
+        &self,
+        repos: &[RepoInfo],
+        browse_res: Option<bool>,
+        prot_res: Option<bool>,
+    ) -> (bool, bool) {
+        let browse_fut = async {
+            match browse_res {
+                Some(val) => val,
+                None => {
+                    self.probe_route(repos, false, |r| async move {
+                        self.list_branches(&r.name).await
+                    })
+                    .await
+                }
+            }
+        };
+        let prot_fut = async {
+            match prot_res {
+                Some(val) => val,
+                None => {
+                    self.probe_route(repos, false, |r| async move {
+                        self.get_protection(&r.name).await
+                    })
+                    .await
+                }
+            }
+        };
+        tokio::join!(browse_fut, prot_fut)
     }
 
     /// Probes whether `/stats` is available on the server (tries up to three repos, skipping 404s
@@ -232,6 +352,55 @@ impl AnvilClient {
         .await
     }
 
+    /// Lazy variant of [`Self::detect_stats`] that checks `prefer_repo` before touching `/repos`.
+    pub async fn detect_stats_for(
+        &self,
+        prefer_repo: Option<&str>,
+        cached_repos: Option<&[RepoInfo]>,
+        caps: &Capabilities,
+    ) -> bool {
+        if caps.is_listed() || caps.supports_stats() {
+            return caps.supports_stats();
+        }
+        if let Some(repo) = prefer_repo.filter(|r| !r.is_empty())
+            && let Some(found) = self
+                .probe_one(repo, true, || self.get_stats(repo, None))
+                .await
+        {
+            return found;
+        }
+        let fetched;
+        let repos = if let Some(list) = cached_repos {
+            list
+        } else {
+            fetched = self.list_repos().await.unwrap_or_default();
+            &fetched
+        };
+        self.detect_stats(repos, caps).await
+    }
+
+    async fn probe_one<T, Fut>(
+        &self,
+        repo: &str,
+        next_on_404: bool,
+        call: impl FnOnce() -> Fut,
+    ) -> Option<bool>
+    where
+        Fut: std::future::Future<Output = Result<T, ClientError>>,
+    {
+        match call().await {
+            Err(ClientError::Http { status: 404, .. }) => {
+                if !next_on_404 && self.list_prs(repo, true).await.is_ok() {
+                    Some(false)
+                } else {
+                    None
+                }
+            }
+            Ok(_) | Err(ClientError::Http { .. }) => Some(true),
+            Err(_) => Some(false),
+        }
+    }
+
     async fn probe_route<'a, T, Fut>(
         &'a self,
         repos: &'a [RepoInfo],
@@ -242,14 +411,8 @@ impl AnvilClient {
         Fut: std::future::Future<Output = Result<T, ClientError>>,
     {
         for repo in repos.iter().take(CAP_PROBE_LIMIT) {
-            match call(repo).await {
-                Err(ClientError::Http { status: 404, .. }) => {
-                    if !next_on_404 && self.list_prs(&repo.name, true).await.is_ok() {
-                        return false;
-                    }
-                }
-                Ok(_) | Err(ClientError::Http { .. }) => return true,
-                Err(_) => return false,
+            if let Some(decided) = self.probe_one(&repo.name, next_on_404, || call(repo)).await {
+                return decided;
             }
         }
         false
@@ -311,7 +474,7 @@ impl AnvilClient {
         }
         let endpoint = format!("{}/issues", repo_prefix(repo)?);
         self.send_json(
-            Method::POST,
+            HttpMethod::Post,
             &endpoint,
             &CreateIssueWire {
                 title: &req.title,
@@ -348,7 +511,7 @@ impl AnvilClient {
             );
         }
         let endpoint = format!("{}/issues/{number}", repo_prefix(repo)?);
-        self.send_json(Method::PATCH, &endpoint, &Value::Object(body))
+        self.send_json(HttpMethod::Patch, &endpoint, &Value::Object(body))
             .await
     }
 
@@ -376,7 +539,7 @@ impl AnvilClient {
         }
         let endpoint = format!("{}/issues/{number}/comments", repo_prefix(repo)?);
         self.send_json(
-            Method::POST,
+            HttpMethod::Post,
             &endpoint,
             &CreateCommentWire {
                 body,
@@ -419,7 +582,7 @@ impl AnvilClient {
         }
         let endpoint = format!("{}/prs", repo_prefix(repo)?);
         self.send_json(
-            Method::POST,
+            HttpMethod::Post,
             &endpoint,
             &CreatePrWire {
                 issue: req.issue,
@@ -449,7 +612,7 @@ impl AnvilClient {
             body.insert("body".into(), Value::String(text.clone()));
         }
         let endpoint = format!("{}/prs/{number}", repo_prefix(repo)?);
-        self.send_json(Method::PATCH, &endpoint, &Value::Object(body))
+        self.send_json(HttpMethod::Patch, &endpoint, &Value::Object(body))
             .await
     }
 
@@ -503,7 +666,7 @@ impl AnvilClient {
         }
         let endpoint = format!("{}/prs/{number}/comments", repo_prefix(repo)?);
         self.send_json(
-            Method::POST,
+            HttpMethod::Post,
             &endpoint,
             &CreatePrCommentWire {
                 body,
@@ -554,7 +717,7 @@ impl AnvilClient {
             .map_or_else(|| self.actor(), str::to_owned);
         body.insert("actor".into(), Value::String(actor));
         let path = format!("{}/prs/{number}/merge", repo_prefix(repo)?);
-        self.send_json(Method::POST, &path, &Value::Object(body))
+        self.send_json(HttpMethod::Post, &path, &Value::Object(body))
             .await
     }
 
@@ -649,7 +812,7 @@ impl AnvilClient {
             body.insert("reject_co_authored_by".into(), Value::Bool(reject));
         }
         let endpoint = format!("{}/protection", repo_prefix(repo)?);
-        self.send_json(Method::PATCH, &endpoint, &Value::Object(body))
+        self.send_json(HttpMethod::Patch, &endpoint, &Value::Object(body))
             .await
     }
 
@@ -668,7 +831,7 @@ impl AnvilClient {
         }
         let endpoint = format!("{}/mirror", repo_prefix(repo)?);
         self.send_json(
-            Method::POST,
+            HttpMethod::Post,
             &endpoint,
             &MirrorPushWire {
                 remote_url: &req.remote_url,
@@ -801,6 +964,7 @@ impl AnvilClient {
     /// Runs a reconnecting SSE loop against `GET /api/v1/stream` until `cancel` becomes `true`,
     /// its sender is dropped, or the server returns a terminal non-retryable error (`401`, `404`,
     /// or `Local`).
+    #[cfg(not(target_arch = "wasm32"))]
     pub async fn run_stream(
         &self,
         mut cancel: watch::Receiver<bool>,
@@ -855,6 +1019,18 @@ impl AnvilClient {
         }
     }
 
+    /// Browser `EventSource` live SSE stream for `wasm32-unknown-unknown`.
+    #[cfg(target_arch = "wasm32")]
+    pub async fn run_stream(
+        &self,
+        cancel: watch::Receiver<bool>,
+        on_state: impl FnMut(ConnectionState),
+        on_update: impl FnMut(StreamUpdate),
+    ) -> Result<(), ClientError> {
+        crate::http_wasm::run_stream(self, cancel, on_state, on_update).await
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     async fn stream_once(
         &self,
         cancel: &mut watch::Receiver<bool>,
@@ -903,6 +1079,7 @@ impl AnvilClient {
     // Internal HTTP Transport
     // -------------------------------------------------------------------------
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn build_request(&self, method: Method, path: &str) -> reqwest::RequestBuilder {
         let mut req = self
             .http
@@ -914,14 +1091,21 @@ impl AnvilClient {
         req
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     async fn get_json<T: DeserializeOwned>(&self, path: &str) -> Result<T, ClientError> {
         let req = self.build_request(Method::GET, path).timeout(self.timeout);
         self.execute_json(req).await
     }
 
+    #[cfg(target_arch = "wasm32")]
+    async fn get_json<T: DeserializeOwned>(&self, path: &str) -> Result<T, ClientError> {
+        crate::http_wasm::execute_json(self, HttpMethod::Get, path, None).await
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     async fn send_json<B: Serialize + ?Sized, T: DeserializeOwned>(
         &self,
-        method: Method,
+        method: HttpMethod,
         path: &str,
         body: &B,
     ) -> Result<T, ClientError> {
@@ -929,13 +1113,27 @@ impl AnvilClient {
             message: format!("failed to serialize request body: {e}"),
         })?;
         let req = self
-            .build_request(method, path)
+            .build_request(method.into_reqwest(), path)
             .header(CONTENT_TYPE, "application/json")
             .body(encoded)
             .timeout(self.timeout);
         self.execute_json(req).await
     }
 
+    #[cfg(target_arch = "wasm32")]
+    async fn send_json<B: Serialize + ?Sized, T: DeserializeOwned>(
+        &self,
+        method: HttpMethod,
+        path: &str,
+        body: &B,
+    ) -> Result<T, ClientError> {
+        let encoded = serde_json::to_vec(body).map_err(|e| ClientError::Local {
+            message: format!("failed to serialize request body: {e}"),
+        })?;
+        crate::http_wasm::execute_json(self, method, path, Some(encoded)).await
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     async fn execute_json<T: DeserializeOwned>(
         &self,
         req: reqwest::RequestBuilder,
@@ -998,17 +1196,20 @@ struct MirrorPushWire<'a> {
     actor: String,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 enum StreamExit {
     Cancelled,
     Closed,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 struct StreamSession {
     current: Option<ConnectionState>,
     last_id: String,
     was_live: bool,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl StreamSession {
     const fn new() -> Self {
         Self {
@@ -1026,11 +1227,11 @@ impl StreamSession {
     }
 }
 
-fn is_cancelled(cancel: &mut watch::Receiver<bool>) -> bool {
+pub(crate) fn is_cancelled(cancel: &mut watch::Receiver<bool>) -> bool {
     *cancel.borrow_and_update() || cancel.has_changed().is_err()
 }
 
-async fn wait_for_cancel(cancel: &mut watch::Receiver<bool>) {
+pub(crate) async fn wait_for_cancel(cancel: &mut watch::Receiver<bool>) {
     loop {
         if *cancel.borrow_and_update() {
             return;
@@ -1041,6 +1242,54 @@ async fn wait_for_cancel(cancel: &mut watch::Receiver<bool>) {
     }
 }
 
+/// Builds the non-offline network timeout error returned when a REST request exceeds its deadline.
+#[cfg_attr(
+    not(target_arch = "wasm32"),
+    allow(
+        dead_code,
+        reason = "used by wasm32 fetch transport and native unit tests"
+    )
+)]
+pub(crate) fn timeout_error(timeout_ms: u64) -> ClientError {
+    ClientError::Network {
+        message: format!("request timed out after {timeout_ms}ms"),
+        offline: false,
+    }
+}
+
+/// Races `fut` against a shared `deadline` watch channel (`true` when expired).
+///
+/// Returns `Ok(output)` if `fut` finishes before the deadline fires, or `Err(timeout_error)` if
+/// the deadline has already expired or fires while awaiting `fut`.
+#[cfg_attr(
+    not(target_arch = "wasm32"),
+    allow(
+        dead_code,
+        reason = "used by wasm32 fetch transport and native unit tests"
+    )
+)]
+pub(crate) async fn await_before_deadline<T>(
+    deadline: &mut watch::Receiver<bool>,
+    timeout_ms: u64,
+    fut: impl std::future::Future<Output = T>,
+) -> Result<T, ClientError> {
+    if is_cancelled(deadline) {
+        return Err(timeout_error(timeout_ms));
+    }
+    tokio::select! {
+        biased;
+        () = wait_for_cancel(deadline) => Err(timeout_error(timeout_ms)),
+        val = fut => {
+            if is_cancelled(deadline) {
+                Err(timeout_error(timeout_ms))
+            } else {
+                Ok(val)
+            }
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 const fn stream_gives_up(err: &ClientError) -> bool {
     matches!(
         err,
@@ -1052,6 +1301,119 @@ const fn stream_gives_up(err: &ClientError) -> bool {
     )
 }
 
+/// Incremental size-checked accumulator for 2xx HTTP response bodies.
+///
+/// Enforces `max_bytes` before accepting each chunk so chunked or compressed streams can be
+/// cancelled immediately without buffering the full payload in memory.
+pub(crate) struct BoundedBodyBuf {
+    max_bytes: usize,
+    buf: Vec<u8>,
+}
+
+impl BoundedBodyBuf {
+    pub(crate) const fn new(max_bytes: usize) -> Self {
+        Self {
+            max_bytes,
+            buf: Vec::new(),
+        }
+    }
+
+    pub(crate) fn check_additional(&self, extra_len: usize) -> Result<(), ClientError> {
+        if self.buf.len().saturating_add(extra_len) > self.max_bytes {
+            return Err(ClientError::Decode {
+                message: format!("response body exceeds {} byte limit", self.max_bytes),
+            });
+        }
+        Ok(())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn push_chunk(&mut self, chunk: &[u8]) -> Result<(), ClientError> {
+        self.check_additional(chunk.len())?;
+        self.buf.extend_from_slice(chunk);
+        Ok(())
+    }
+
+    /// Reserves `extra_len` zeroed bytes after verifying the cap and returns the mutable tail
+    /// slice so JS `Uint8Array::copy_to` can write directly without an intermediate allocation.
+    #[cfg_attr(
+        not(target_arch = "wasm32"),
+        allow(
+            dead_code,
+            reason = "used by wasm32 ReadableStream body reader and tests"
+        )
+    )]
+    pub(crate) fn alloc_tail(&mut self, extra_len: usize) -> Result<&mut [u8], ClientError> {
+        self.check_additional(extra_len)?;
+        let start = self.buf.len();
+        self.buf.resize(start + extra_len, 0);
+        self.buf
+            .get_mut(start..)
+            .ok_or_else(|| ClientError::Decode {
+                message: format!("response body exceeds {} byte limit", self.max_bytes),
+            })
+    }
+
+    pub(crate) fn into_vec(self) -> Vec<u8> {
+        self.buf
+    }
+}
+
+/// Incremental capped accumulator for non-2xx error bodies (stops reading once `max_bytes` is hit).
+pub(crate) struct CappedErrorBuf {
+    max_bytes: usize,
+    buf: Vec<u8>,
+}
+
+impl CappedErrorBuf {
+    pub(crate) const fn new(max_bytes: usize) -> Self {
+        Self {
+            max_bytes,
+            buf: Vec::new(),
+        }
+    }
+
+    pub(crate) fn remaining(&self) -> usize {
+        self.max_bytes.saturating_sub(self.buf.len())
+    }
+
+    pub(crate) fn is_full(&self) -> bool {
+        self.buf.len() >= self.max_bytes
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn push_chunk(&mut self, chunk: &[u8]) -> bool {
+        let take = chunk.len().min(self.remaining());
+        if let Some(slice) = chunk.get(..take) {
+            self.buf.extend_from_slice(slice);
+        }
+        self.is_full()
+    }
+
+    /// Reserves up to `chunk_len.min(remaining)` bytes for direct copy from a JS `Uint8Array`.
+    #[cfg_attr(
+        not(target_arch = "wasm32"),
+        allow(
+            dead_code,
+            reason = "used by wasm32 ReadableStream error reader and tests"
+        )
+    )]
+    pub(crate) fn alloc_capped_tail(&mut self, chunk_len: usize) -> Option<&mut [u8]> {
+        let take = chunk_len.min(self.remaining());
+        if take == 0 {
+            return None;
+        }
+        let start = self.buf.len();
+        self.buf.resize(start + take, 0);
+        self.buf.get_mut(start..)
+    }
+
+    pub(crate) fn into_vec(self) -> Vec<u8> {
+        self.buf
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 async fn read_bounded_body(
     mut response: reqwest::Response,
     max_bytes: usize,
@@ -1064,39 +1426,27 @@ async fn read_bounded_body(
             message: format!("response body exceeds {max_bytes} byte limit"),
         });
     }
-    let mut buf = Vec::new();
+    let mut acc = BoundedBodyBuf::new(max_bytes);
     while let Some(chunk) = response.chunk().await? {
-        if buf.len().saturating_add(chunk.len()) > max_bytes {
-            return Err(ClientError::Decode {
-                message: format!("response body exceeds {max_bytes} byte limit"),
-            });
-        }
-        buf.extend_from_slice(&chunk);
+        acc.push_chunk(&chunk)?;
     }
-    Ok(buf)
+    Ok(acc.into_vec())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 async fn read_error_body(
     mut response: reqwest::Response,
     max_bytes: usize,
     budget: Option<Duration>,
 ) -> Vec<u8> {
     let read_fut = async {
-        let mut buf = Vec::new();
+        let mut acc = CappedErrorBuf::new(max_bytes);
         while let Some(chunk) = response.chunk().await.ok().flatten() {
-            let remaining = max_bytes.saturating_sub(buf.len());
-            if remaining == 0 {
-                break;
-            }
-            let take = chunk.len().min(remaining);
-            if let Some(slice) = chunk.get(..take) {
-                buf.extend_from_slice(slice);
-            }
-            if buf.len() >= max_bytes {
+            if acc.push_chunk(&chunk) {
                 break;
             }
         }
-        buf
+        acc.into_vec()
     };
     if let Some(limit) = budget {
         tokio::time::timeout(limit, read_fut)
@@ -1117,7 +1467,7 @@ fn truncate_error_text(text: &str, max_chars: usize) -> String {
     }
 }
 
-fn http_error_from_body(status: u16, body: &[u8]) -> ClientError {
+pub(crate) fn http_error_from_body(status: u16, body: &[u8]) -> ClientError {
     if let Ok(value) = serde_json::from_slice::<Value>(body)
         && let Some(msg) = value.get("error").and_then(Value::as_str)
         && !msg.is_empty()
@@ -1137,6 +1487,7 @@ fn http_error_from_body(status: u16, body: &[u8]) -> ClientError {
     ClientError::Http { status, message }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn validate_base_url(raw: &str) -> Result<String, ClientError> {
     let trimmed = raw.trim();
     let bad = || ClientError::BadUrl {
@@ -1152,6 +1503,11 @@ fn validate_base_url(raw: &str) -> Result<String, ClientError> {
         return Err(bad());
     }
     Ok(trimmed.trim_end_matches('/').to_owned())
+}
+
+#[cfg(target_arch = "wasm32")]
+fn validate_base_url(raw: &str) -> Result<String, ClientError> {
+    crate::http_wasm::validate_base_url(raw)
 }
 
 fn encode_path_segment(label: &str, raw: &str) -> Result<String, ClientError> {
@@ -1211,6 +1567,17 @@ pub fn encode_path(raw: &str) -> Result<String, ClientError> {
         });
     }
     Ok(encoded.join("/"))
+}
+
+fn caps_from_flags(browse: bool, protection: bool) -> Capabilities {
+    let mut caps = Capabilities::default();
+    if browse {
+        caps = caps.with("browse");
+    }
+    if protection {
+        caps = caps.with("protection");
+    }
+    caps
 }
 
 #[cfg(test)]
@@ -1320,6 +1687,83 @@ mod tests {
                 status: 500,
                 ref message,
             } if message.len() == MAX_PLAIN_ERROR_CHARS + 3 && message.ends_with("...")
+        ));
+    }
+
+    #[test]
+    fn bounded_body_buf_rejects_oversized_chunks_before_allocating() {
+        let mut acc = BoundedBodyBuf::new(10);
+        let tail = acc.alloc_tail(4).ok();
+        assert!(tail.is_some());
+        if let Some(buf) = tail {
+            buf.copy_from_slice(b"abcd");
+        }
+        assert!(acc.alloc_tail(7).is_err());
+        let tail2 = acc.alloc_tail(6).ok();
+        assert!(tail2.is_some());
+        if let Some(buf) = tail2 {
+            buf.copy_from_slice(b"efghij");
+        }
+        assert_eq!(acc.into_vec(), b"abcdefghij");
+    }
+
+    #[test]
+    fn capped_error_buf_stops_at_limit_even_for_oversized_single_chunk() {
+        let mut err_buf = CappedErrorBuf::new(8);
+        let first = err_buf.alloc_capped_tail(5);
+        assert_eq!(first.as_deref().map(<[u8]>::len), Some(5));
+        if let Some(buf) = first {
+            buf.copy_from_slice(b"error");
+        }
+        assert!(!err_buf.is_full());
+
+        // Oversized chunk only reserves the remaining 3 bytes.
+        let second = err_buf.alloc_capped_tail(100);
+        assert_eq!(second.as_deref().map(<[u8]>::len), Some(3));
+        if let Some(buf) = second {
+            buf.copy_from_slice(b"123");
+        }
+        assert!(err_buf.is_full());
+        assert!(err_buf.alloc_capped_tail(10).is_none());
+        assert_eq!(err_buf.into_vec(), b"error123");
+    }
+
+    #[tokio::test]
+    async fn rest_timeout_clamps_minimum_and_cancels_headers_and_body_reads() {
+        let mut cfg = ClientConfig::new("http://127.0.0.1:7781");
+        cfg.timeout_ms = 25;
+        let client = AnvilClient::new(cfg).ok();
+        assert_eq!(client.map(|c| c.timeout_ms()), Some(100));
+
+        // Phase 1 (headers) completes before deadline, then Phase 2 (body read) times out.
+        let (tx, mut rx) = watch::channel(false);
+        let headers_res = await_before_deadline(&mut rx, 250, async { "headers-ok" }).await;
+        assert_eq!(headers_res, Ok("headers-ok"));
+
+        let (ready_tx, ready_rx) = tokio::sync::oneshot::channel::<()>();
+        let body_task = tokio::spawn(async move {
+            assert!(ready_rx.await.is_ok());
+            assert!(tx.send(true).is_ok());
+        });
+        let stalled_body = await_before_deadline(&mut rx, 250, async move {
+            assert!(ready_tx.send(()).is_ok());
+            std::future::pending::<Vec<u8>>().await
+        })
+        .await;
+        assert!(body_task.await.is_ok());
+        assert_eq!(
+            stalled_body,
+            Err(ClientError::Network {
+                message: "request timed out after 250ms".into(),
+                offline: false,
+            })
+        );
+
+        // Once expired, subsequent awaits fail immediately without hanging.
+        let already_expired = await_before_deadline(&mut rx, 250, async { 42_u8 }).await;
+        assert!(matches!(
+            already_expired,
+            Err(ClientError::Network { offline: false, .. })
         ));
     }
 }

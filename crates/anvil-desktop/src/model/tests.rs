@@ -7,7 +7,8 @@ use std::time::Duration;
 
 use anvil_client::{
     ClientConfig, CommitLogKey, CommitSummary, CreateIssueRequest, EmphasisSpan, EventsKey,
-    ForgeEvent, MergeConfirmation, PromotionPair, SearchKey, UpdateIssueRequest,
+    ForgeEvent, MAX_COLLAPSE_LINES, MIN_COLLAPSE_LINES, MergeConfirmation, PromotionPair,
+    SearchKey, UpdateIssueRequest,
 };
 use axum::extract::Query;
 use axum::routing::{get, post};
@@ -18,8 +19,8 @@ use tokio::sync::mpsc;
 
 use super::backend::{BackendEvent, DesktopBackend};
 use super::config::{
-    CliOutcome, DiffMode, LaunchOverrides, MAX_COLLAPSE_LINES, MIN_COLLAPSE_LINES, Prefs,
-    SchemeChoice, clamp_collapse_lines, load_prefs, parse_launch, save_prefs,
+    CliOutcome, DiffMode, LaunchOverrides, Prefs, SchemeChoice, clamp_collapse_lines, load_prefs,
+    parse_launch, save_prefs,
 };
 use super::controller::{
     ActiveSheet, UiState, inline_comment_draft_key, issue_comment_draft_key, issue_edit_keys,
@@ -288,6 +289,10 @@ fn route_from_md_link_maps_shared_markdown_targets() {
         Route::from_md_link(&anvil_client::MdLinkTarget::External(
             "https://example.com".into()
         )),
+        None
+    );
+    assert_eq!(
+        Route::from_md_link(&anvil_client::MdLinkTarget::Fragment("sec".into())),
         None
     );
     assert_eq!(

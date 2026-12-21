@@ -1,5 +1,6 @@
 //! Typed errors for HTTP requests, SSE streaming, response decoding, and client-side guards.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::error::Error as StdError;
 
 use crate::helpers::parse_leak_hits;
@@ -74,6 +75,7 @@ impl ClientError {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl From<reqwest::Error> for ClientError {
     fn from(err: reqwest::Error) -> Self {
         let offline = looks_offline(&err);
@@ -85,6 +87,7 @@ impl From<reqwest::Error> for ClientError {
 }
 
 /// Heuristic classification for "this device appears offline" (DNS failure / network unreachable / host down).
+#[cfg(not(target_arch = "wasm32"))]
 fn looks_offline(err: &reqwest::Error) -> bool {
     if err.is_timeout() {
         return false;

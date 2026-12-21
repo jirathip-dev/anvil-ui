@@ -244,6 +244,259 @@ pub fn parse_leak_hits(message: &str) -> Option<Vec<String>> {
     Some(hits)
 }
 
+const ALLOWED_GIT_SCHEMES: &[&str] = &["https", "http", "ssh", "git", "git+ssh", "ssh+git", "file"];
+
+const REJECTED_PSEUDO_SCHEMES: &[&str] = &[
+    "javascript",
+    "data",
+    "vbscript",
+    "mailto",
+    "blob",
+    "about",
+    "http",
+    "https",
+    "ftp",
+    "ssh",
+    "git",
+    "file",
+];
+
+/// Validates a Git remote URL for mirror pushes, supporting both standard Git URL schemes
+/// (`https://`, `http://`, `ssh://`, `git://`, `git+ssh://`, `ssh+git://`, `file://`) and
+/// SCP-like SSH remotes (`git@host:owner/repo.git`).
+///
+/// # Errors
+/// Returns a user-facing validation error message if the remote URL is empty, malformed,
+/// contains whitespace/control characters, begins with `-`, or uses an unsupported scheme.
+pub fn validate_git_remote_url(raw: &str) -> Result<String, &'static str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("remote URL is required");
+    }
+    if trimmed.starts_with('-') {
+        return Err("remote URL must not start with '-'");
+    }
+    if trimmed.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("remote URL must not contain whitespace or control characters");
+    }
+    if let Some((scheme, rest)) = trimmed.split_once("://") {
+        validate_scheme_remote(scheme, rest)?;
+        return Ok(trimmed.to_owned());
+    }
+    if let Some((lhs, path)) = split_scp_remote(trimmed) {
+        validate_scp_remote(lhs, path)?;
+        return Ok(trimmed.to_owned());
+    }
+    Err("enter a Git URL (e.g. git@host:owner/repo.git or https://host/owner/repo.git)")
+}
+
+fn split_scp_remote(trimmed: &str) -> Option<(&str, &str)> {
+    if let Some(open) = trimmed.find('[') {
+        let before = trimmed.get(..open)?;
+        if !before.is_empty() && !before.ends_with('@') {
+            return trimmed.split_once(':');
+        }
+        let after_open = trimmed.get(open..)?;
+        let close_rel = after_open.find("]:")?;
+        let colon_pos = open + close_rel + 1;
+        return Some((trimmed.get(..colon_pos)?, trimmed.get(colon_pos + 1..)?));
+    }
+    trimmed.split_once(':')
+}
+
+fn validate_scheme_remote(scheme: &str, rest: &str) -> Result<(), &'static str> {
+    let lower = scheme.to_ascii_lowercase();
+    if !ALLOWED_GIT_SCHEMES.contains(&lower.as_str()) {
+        return Err("unsupported Git remote scheme");
+    }
+    if rest.is_empty() {
+        return Err("remote URL is missing host or path");
+    }
+    if lower == "file" {
+        return Ok(());
+    }
+    let authority = rest.split('/').next().unwrap_or("");
+    let host_port = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    let host = if host_port.starts_with('[') {
+        host_port
+            .split_once(']')
+            .map_or("", |(inside, _)| inside.strip_prefix('[').unwrap_or(""))
+    } else {
+        host_port.split(':').next().unwrap_or("")
+    };
+    if host.is_empty() || host.starts_with('-') {
+        return Err("remote URL is missing a valid host");
+    }
+    Ok(())
+}
+
+fn validate_scp_remote(lhs: &str, path: &str) -> Result<(), &'static str> {
+    if lhs.is_empty() || lhs.contains('/') || path.is_empty() || path.starts_with("//") {
+        return Err("invalid SSH remote; expected git@host:owner/repo.git");
+    }
+    let host = if let Some((user, host)) = lhs.split_once('@') {
+        if user.is_empty() || user.starts_with('-') {
+            return Err("SSH remote user is invalid");
+        }
+        host
+    } else {
+        let lower = lhs.to_ascii_lowercase();
+        if REJECTED_PSEUDO_SCHEMES.contains(&lower.as_str()) {
+            return Err("unsupported or incomplete remote URL scheme");
+        }
+        lhs
+    };
+    if !is_valid_ssh_host(host) {
+        return Err("SSH remote host is invalid");
+    }
+    Ok(())
+}
+
+fn is_valid_ssh_host(host: &str) -> bool {
+    if host.is_empty() || host.starts_with('-') {
+        return false;
+    }
+    if let Some(inner) = host.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        return !inner.is_empty()
+            && inner
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() || b == b':' || b == b'.');
+    }
+    host.bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+}
+
+/// Default comment/merge actor name.
+pub const DEFAULT_ACTOR: &str = "ui";
+/// Maximum valid actor length in characters.
+pub const MAX_ACTOR_LEN: usize = 64;
+/// Default debounce delay (in milliseconds) before issuing a code search request.
+pub const DEFAULT_SEARCH_DELAY_MS: u64 = 200;
+/// Maximum configurable code search debounce delay (in milliseconds).
+pub const MAX_SEARCH_DELAY_MS: u64 = 5_000;
+
+/// Clamps search debounce delay to `0..=5000` milliseconds.
+#[must_use]
+pub fn clamp_search_delay_ms(ms: u64) -> u64 {
+    ms.min(MAX_SEARCH_DELAY_MS)
+}
+
+/// Validates and trims an actor preference matching the SPA schema `/^[\w.@/ -]{1,64}$/`.
+#[must_use]
+pub fn validate_actor(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > MAX_ACTOR_LEN {
+        return None;
+    }
+    if trimmed
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '@' | '/' | ' ' | '-'))
+    {
+        Some(trimmed.to_owned())
+    } else {
+        None
+    }
+}
+
+/// Decodes a string preference persisted either via `JSON.stringify` (legacy SPA format, e.g.
+/// `"\"alice\""`) or as a plain unquoted string (e.g. `"alice"`).
+///
+/// Non-string JSON literals (`null`, booleans, numbers, arrays, objects) return `None` so corrupt
+/// storage falls back to defaults.
+#[must_use]
+pub fn decode_pref_string(raw: &str) -> Option<String> {
+    match serde_json::from_str::<serde_json::Value>(raw) {
+        Ok(serde_json::Value::String(s)) => Some(s),
+        Ok(_) => None,
+        Err(_) => Some(raw.to_owned()),
+    }
+}
+
+/// Encodes a string preference as JSON (`"\"alice\""`), compatible with both legacy SPA and
+/// current decoders.
+#[must_use]
+pub fn encode_pref_string(value: &str) -> String {
+    serde_json::to_string(value).unwrap_or_else(|_| value.to_owned())
+}
+
+/// Decodes an unsigned integer preference persisted either as a JSON number (`400`), a JSON
+/// string (`"\"400\""`), or a plain string (`"400"`). Rejects negative or non-integer values.
+#[must_use]
+pub fn decode_pref_u64(raw: &str) -> Option<u64> {
+    match serde_json::from_str::<serde_json::Value>(raw) {
+        Ok(serde_json::Value::Number(n)) => n.as_u64(),
+        Ok(serde_json::Value::String(s)) => s.trim().parse::<u64>().ok(),
+        Ok(_) => None,
+        Err(_) => raw.trim().parse::<u64>().ok(),
+    }
+}
+
+/// Target element focus when stepping through search results with Up/Down arrows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchFocusTarget {
+    /// Focus the search query input box.
+    Input,
+    /// Focus the result hit at zero-based index.
+    Hit(usize),
+}
+
+/// Computes the next focus target for `ArrowDown` (`down == true`) or `ArrowUp` (`down == false`)
+/// inside a search container (`current == None` means the search input currently has focus).
+#[must_use]
+pub fn step_search_focus(
+    current: Option<usize>,
+    hit_count: usize,
+    down: bool,
+) -> Option<SearchFocusTarget> {
+    if down {
+        if hit_count == 0 {
+            return None;
+        }
+        let next = match current {
+            None => 0,
+            Some(i) => i.saturating_add(1).min(hit_count - 1),
+        };
+        Some(SearchFocusTarget::Hit(next))
+    } else {
+        match current {
+            None | Some(0) => Some(SearchFocusTarget::Input),
+            Some(i) => Some(SearchFocusTarget::Hit(
+                i.saturating_sub(1).min(hit_count.saturating_sub(1)),
+            )),
+        }
+    }
+}
+
+/// Action taken when pressing Enter inside a search input box.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchEnterAction {
+    /// Rendered hits match the live input and at least one hit is available: activate first hit.
+    OpenFirstHit,
+    /// Open or refresh full search results for the live input query.
+    OpenFullSearch,
+    /// Empty or whitespace-only query: do nothing.
+    None,
+}
+
+/// Decides whether pressing Enter in a search input opens the first hit or navigates to full
+/// search results (matching the previous SPA's freshness check).
+#[must_use]
+pub fn resolve_search_enter(
+    input_value: &str,
+    active_query: &str,
+    results_loaded: bool,
+    has_first_hit: bool,
+) -> SearchEnterAction {
+    if input_value.trim().is_empty() {
+        return SearchEnterAction::None;
+    }
+    if results_loaded && input_value == active_query && has_first_hit {
+        SearchEnterAction::OpenFirstHit
+    } else {
+        SearchEnterAction::OpenFullSearch
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -400,6 +653,166 @@ mod tests {
         assert_eq!(
             parse_settings_list("main, release/*\nstaging, main  "),
             vec!["main", "release/*", "staging"]
+        );
+    }
+
+    #[test]
+    fn git_remote_url_accepts_ssh_scp_and_standard_git_schemes() {
+        let valid = [
+            "git@github.com:owner/repo.git",
+            "git@forge-local:anvil-ui.git",
+            "host.example.com:owner/repo.git",
+            "git@[::1]:owner/repo.git",
+            "https://github.com/owner/repo.git",
+            "http://localhost:8080/owner/repo.git",
+            "ssh://git@github.com:2222/owner/repo.git",
+            "git://example.com/owner/repo.git",
+            "git+ssh://git@example.com/owner/repo.git",
+            "file:///srv/git/repo.git",
+            "  git@host:owner/repo.git  ",
+        ];
+        for raw in valid {
+            assert_eq!(
+                validate_git_remote_url(raw),
+                Ok(raw.trim().to_owned()),
+                "expected valid remote URL: {raw}"
+            );
+        }
+    }
+
+    #[test]
+    fn git_remote_url_rejects_malformed_and_unsafe_inputs() {
+        let invalid = [
+            "",
+            "   ",
+            "--upload-pack=evil",
+            "javascript:alert(1)",
+            "data:text/plain;base64,QQ==",
+            "ftp://example.com/repo.git",
+            "https://",
+            "http:example.com/repo.git",
+            "git@:owner/repo.git",
+            "git@host:",
+            "@host:owner/repo.git",
+            "git@-host:owner/repo.git",
+            "git@host:owner/repo.git extra",
+            "not-a-remote",
+        ];
+        for raw in invalid {
+            assert!(
+                validate_git_remote_url(raw).is_err(),
+                "expected invalid remote URL: {raw}"
+            );
+        }
+    }
+
+    #[test]
+    fn pref_decoders_support_json_and_raw_storage_formats_and_actor_validation() {
+        // Legacy SPA JSON-stringified values decode without quotation marks.
+        assert_eq!(decode_pref_string("\"alice\""), Some("alice".into()));
+        assert_eq!(
+            decode_pref_string("\"github-dark\""),
+            Some("github-dark".into())
+        );
+        assert_eq!(decode_pref_string("\"split\""), Some("split".into()));
+
+        // Plain unquoted strings also decode cleanly.
+        assert_eq!(decode_pref_string("alice"), Some("alice".into()));
+        assert_eq!(
+            decode_pref_string("github-dark"),
+            Some("github-dark".into())
+        );
+        assert_eq!(decode_pref_string("split"), Some("split".into()));
+
+        // Non-string JSON literals are rejected.
+        for bad in ["null", "true", "false", "123", "{}", "[]"] {
+            assert_eq!(decode_pref_string(bad), None, "expected None for {bad}");
+        }
+
+        // Numeric preferences decode both JSON numbers and strings, rejecting negatives/floats.
+        assert_eq!(decode_pref_u64("400"), Some(400));
+        assert_eq!(decode_pref_u64("\"400\""), Some(400));
+        assert_eq!(decode_pref_u64("0"), Some(0));
+        assert_eq!(decode_pref_u64("-5"), None);
+        assert_eq!(decode_pref_u64("1.5"), None);
+        assert_eq!(decode_pref_u64("null"), None);
+
+        // Actor validation matches /^[\w.@/ -]{1,64}$/ on trimmed text.
+        assert_eq!(
+            validate_actor("  alice.dev@team/1 - ok  "),
+            Some("alice.dev@team/1 - ok".into())
+        );
+        assert_eq!(validate_actor(""), None);
+        assert_eq!(validate_actor("   "), None);
+        assert_eq!(validate_actor("\"alice\""), None);
+        assert_eq!(validate_actor("alice<script>"), None);
+        assert_eq!(validate_actor(&"a".repeat(65)), None);
+        assert_eq!(validate_actor(&"a".repeat(64)), Some("a".repeat(64)));
+    }
+
+    #[test]
+    fn search_focus_stepping_and_enter_action_match_spa_semantics() {
+        // Empty hits: ArrowDown does nothing, ArrowUp stays on input.
+        assert_eq!(step_search_focus(None, 0, true), None);
+        assert_eq!(
+            step_search_focus(None, 0, false),
+            Some(SearchFocusTarget::Input)
+        );
+
+        // Down from input -> hit 0 -> hit 1 -> hit 2 (clamped at end).
+        assert_eq!(
+            step_search_focus(None, 3, true),
+            Some(SearchFocusTarget::Hit(0))
+        );
+        assert_eq!(
+            step_search_focus(Some(0), 3, true),
+            Some(SearchFocusTarget::Hit(1))
+        );
+        assert_eq!(
+            step_search_focus(Some(1), 3, true),
+            Some(SearchFocusTarget::Hit(2))
+        );
+        assert_eq!(
+            step_search_focus(Some(2), 3, true),
+            Some(SearchFocusTarget::Hit(2))
+        );
+
+        // Up from hit 2 -> hit 1 -> hit 0 -> input.
+        assert_eq!(
+            step_search_focus(Some(2), 3, false),
+            Some(SearchFocusTarget::Hit(1))
+        );
+        assert_eq!(
+            step_search_focus(Some(1), 3, false),
+            Some(SearchFocusTarget::Hit(0))
+        );
+        assert_eq!(
+            step_search_focus(Some(0), 3, false),
+            Some(SearchFocusTarget::Input)
+        );
+
+        // Enter opens first hit only when results are loaded, fresh, and non-empty.
+        assert_eq!(
+            resolve_search_enter("   ", "", false, false),
+            SearchEnterAction::None
+        );
+        assert_eq!(
+            resolve_search_enter("foo", "foo", true, true),
+            SearchEnterAction::OpenFirstHit
+        );
+        // Stale results while debounce is pending open full search instead of wrong hit.
+        assert_eq!(
+            resolve_search_enter("foobar", "foo", true, true),
+            SearchEnterAction::OpenFullSearch
+        );
+        // Still loading or zero hits -> open full search.
+        assert_eq!(
+            resolve_search_enter("foo", "foo", false, true),
+            SearchEnterAction::OpenFullSearch
+        );
+        assert_eq!(
+            resolve_search_enter("foo", "foo", true, false),
+            SearchEnterAction::OpenFullSearch
         );
     }
 }

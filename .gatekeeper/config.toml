@@ -17,8 +17,9 @@ ignore = ["README.md", "docs/**"]
 unsafe_crates = ["anvil-ffi"]
 
 [rust.exported]
-"crates/anvil-client/src/**" = "Public Rust client library consumed by anvil-ffi and Wave 2 anvil-desktop"
-"crates/anvil-ffi/src/**" = "UniFFI exports consumed from Swift in Wave 3 apple/"
+"crates/anvil-client/src/**" = "Public Rust client library consumed by anvil-web, anvil-ffi, and anvil-desktop"
+"crates/anvil-web/src/**" = "Leptos CSR WASM entrypoint and component modules compiled to dist/@/"
+"crates/anvil-ffi/src/**" = "UniFFI exports consumed from Swift in apple/"
 
 [pin]
 version = "1.15.0"
