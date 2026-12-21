@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use anvil_client::{
     DiffFile, DiffFileStatus, DiffHunk, DiffLine, DiffLineKind, IssueComment, LineAnchor,
-    anchor_of, diff_totals, file_line_count, split_rows,
+    MdContext, anchor_of, diff_totals, file_line_count, split_rows,
 };
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Div, FontWeight, SharedString, div, px};
@@ -14,7 +14,6 @@ use crate::model::config::DiffMode;
 use crate::model::controller::{BusyAction, inline_comment_draft_key};
 use crate::model::fmt::{ago, format_count};
 use crate::model::highlight::{SyntaxLang, highlight_diff_line};
-use crate::model::markdown::MdContext;
 use crate::model::theme::Palette;
 
 use super::AnvilApp;

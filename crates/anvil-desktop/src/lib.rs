@@ -1,6 +1,6 @@
 //! Native macOS GPUI desktop client for Anvil consuming [`anvil_client`] directly.
 //!
-//! Pure-Rust domain/controller/highlighter/markdown/backend logic lives in `model` and compiles
+//! Pure-Rust domain/controller/highlighter/backend logic lives in `model` and compiles
 //! cross-platform (including Linux CI), while the native GPUI Metal/AppKit views live in `ui`
 //! under `#[cfg(target_os = "macos")]`.
 

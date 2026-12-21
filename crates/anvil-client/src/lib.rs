@@ -1,13 +1,14 @@
-//! Pure-Rust typed HTTP/SSE client, unified diff parser, and deterministic state reducer for
-//! Anvil's `/api/v1` API.
+//! Pure-Rust typed HTTP/SSE client, unified diff & Markdown parsers, and deterministic state
+//! reducer for Anvil's `/api/v1` API.
 //!
 //! Shared directly by `crates/anvil-ffi` (`UniFFI` 0.33 Swift 6 bridge for Apple platforms) and
-//! future native frontends such as `crates/anvil-desktop` (GPUI).
+//! native frontends such as `crates/anvil-desktop` (GPUI).
 
 pub mod diff;
 pub mod error;
 pub mod helpers;
 pub mod http;
+pub mod markdown;
 pub mod models;
 pub mod sse;
 pub mod state;
@@ -23,6 +24,9 @@ pub use helpers::{
     parse_leak_hits, parse_settings_list, promotion_pair, sort_checks, summarize_checks,
 };
 pub use http::{AnvilClient, ClientConfig, encode_path, encode_segment};
+pub use markdown::{
+    MdBlock, MdContext, MdLinkTarget, MdListItem, MdSpan, parse_inlines, parse_markdown,
+};
 pub use models::{
     BASE_CAPABILITIES, Baseline, Blob, Branch, BranchProtection, Capabilities, CheckClass,
     CheckRun, CheckSummary, ChecksSummary, CommitDetail, CommitLog, CommitSummary, Compare,

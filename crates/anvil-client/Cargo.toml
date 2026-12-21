@@ -1,6 +1,6 @@
 [package]
 name = "anvil-client"
-description = "Pure-Rust typed HTTP/SSE client, unified diff parser, and state reducer for Anvil's /api/v1 API."
+description = "Pure-Rust typed HTTP/SSE client, unified diff & Markdown parsers, and state reducer for Anvil's /api/v1 API."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

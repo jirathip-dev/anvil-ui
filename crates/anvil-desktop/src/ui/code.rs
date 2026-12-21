@@ -1,12 +1,11 @@
 //! Code browser views: directory Tree (with README) and syntax-highlighted line-numbered Blob.
 
-use anvil_client::{AppState, RepoInfo};
+use anvil_client::{AppState, MdContext, RepoInfo};
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Div, FontWeight, SharedString, div, px};
 
 use crate::model::fmt::{format_count, format_size, short_sha};
 use crate::model::highlight::{SyntaxLang, highlight_line};
-use crate::model::markdown::MdContext;
 use crate::model::route::Route;
 use crate::model::theme::Palette;
 

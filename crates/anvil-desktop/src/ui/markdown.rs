@@ -1,12 +1,14 @@
-//! GPUI renderer for parsed [`crate::model::markdown`] blocks with syntax-highlighted code fences.
+//! GPUI renderer for parsed [`anvil_client::markdown`] blocks with syntax-highlighted code fences.
 
-use anvil_client::IssueComment;
+use anvil_client::{
+    IssueComment, MdBlock, MdContext, MdLinkTarget, MdListItem, MdSpan, parse_markdown,
+};
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Div, FontWeight, SharedString, div, px};
 
 use crate::model::fmt::ago;
 use crate::model::highlight::{SyntaxLang, highlight_line};
-use crate::model::markdown::{LinkTarget, MdBlock, MdContext, MdSpan, parse_markdown};
+use crate::model::route::Route;
 use crate::model::theme::Palette;
 
 use super::AnvilApp;
@@ -87,7 +89,7 @@ fn render_block(
 
 fn render_list_block(
     ordered: bool,
-    items: &[crate::model::markdown::MdListItem],
+    items: &[MdListItem],
     palette: &Palette,
     id_prefix: &str,
     cx: &mut Context<AnvilApp>,
@@ -188,8 +190,12 @@ fn render_one_span(
                 .text_color(hsla(palette.link))
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _, _window, cx| match &target {
-                    LinkTarget::External(url) => cx.open_url(url),
-                    LinkTarget::Route(route) => this.navigate(route.clone(), cx),
+                    MdLinkTarget::External(url) => cx.open_url(url),
+                    other => {
+                        if let Some(route) = Route::from_md_link(other) {
+                            this.navigate(route, cx);
+                        }
+                    }
                 }))
                 .child(label.clone())
                 .into_any_element()

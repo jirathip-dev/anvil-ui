@@ -132,6 +132,34 @@ impl Route {
         }
     }
 
+    /// Maps an internal [`anvil_client::MdLinkTarget`] to a desktop [`Route`].
+    /// Returns `None` for external URLs.
+    #[must_use]
+    pub(crate) fn from_md_link(target: &anvil_client::MdLinkTarget) -> Option<Self> {
+        match target {
+            anvil_client::MdLinkTarget::External(_) => None,
+            anvil_client::MdLinkTarget::Tree {
+                repo,
+                git_ref,
+                path,
+            } => Some(Self::tree(repo, git_ref, path)),
+            anvil_client::MdLinkTarget::Blob {
+                repo,
+                git_ref,
+                path,
+                line,
+            } => Some(Self::blob(repo, git_ref, path, *line)),
+            anvil_client::MdLinkTarget::Issue { repo, number } => Some(Self::IssueDetail {
+                repo: repo.clone(),
+                number: *number,
+            }),
+            anvil_client::MdLinkTarget::Commit { repo, sha } => Some(Self::Commit {
+                repo: repo.clone(),
+                sha: sha.clone(),
+            }),
+        }
+    }
+
     /// Repository name scoped by this route, if any.
     #[must_use]
     pub(crate) fn repo(&self) -> Option<&str> {
