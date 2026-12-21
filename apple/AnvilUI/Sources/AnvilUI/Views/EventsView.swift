@@ -78,9 +78,14 @@ struct EventRowView: View {
                         .foregroundStyle(palette.cyan)
                     if !described.detail.isEmpty {
                         Text(described.detail)
-                            .anvilMono(12)
+                            .font(.system(size: 12))
                             .foregroundStyle(detailColor(described.checkClass))
                             .lineLimit(2)
+                    }
+                    if let sha = described.sha {
+                        Text(sha)
+                            .anvilMono(12)
+                            .foregroundStyle(detailColor(described.checkClass))
                     }
                 }
                 Text(event.actor)

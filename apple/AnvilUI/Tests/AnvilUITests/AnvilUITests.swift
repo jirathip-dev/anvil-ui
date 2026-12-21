@@ -311,7 +311,7 @@ struct AnvilStoreTests {
         #expect(mock.actor() == "alice")
         #expect(mock.currentToken == "tok-1")
         #expect(store.hasToken)
-        #expect(AnvilPreferences.load(from: defaults).scheme == .paper)
+        #expect(AnvilPreferences.load(from: defaults).scheme == .cleanLight)
         #expect(await waitUntil { store.connectionState == .live })
 
         store.setDraft("half typed comment", for: "c:demo#1")
@@ -355,9 +355,34 @@ struct AnvilFormatterTests {
         )
         let desc = AnvilFormatter.describeEvent(ev)
         #expect(desc.detail == "#7 Fix diff")
+        #expect(desc.sha == nil)
         #expect(desc.target == .issue(repo: "demo", number: 7))
 
-        #expect(AnvilSchemeChoice.auto.next() == .cleanDark)
+        let sync = AnvilFormatter.describeEvent(FfiForgeEvent(
+            seq: 2, ts: now, repo: "demo", kind: "pr.synchronize", actor: "bot",
+            dataJson: #"{"number":7,"sha":"abcdef0123456789"}"#
+        ))
+        #expect(sync.detail == "#7")
+        #expect(sync.sha == "abcdef0")
+        let check = AnvilFormatter.describeEvent(FfiForgeEvent(
+            seq: 3, ts: now, repo: "demo", kind: "check.updated", actor: "ci",
+            dataJson: #"{"name":"build","state":"success","sha":"fedcba9876"}"#
+        ))
+        #expect(check.detail == "build success")
+        #expect(check.sha == "fedcba9")
+
+        #expect(AnvilSchemeChoice.auto.next() == .cleanLight)
+        #expect(AnvilSchemeChoice.cleanLight.next() == .cleanDark)
+        #expect(AnvilSchemeChoice.cleanDark.next() == .auto)
+        #expect(AnvilSchemeChoice.paper.next() == .cleanDark)
+        #expect(AnvilSchemeChoice.githubDark.next() == .auto)
+        #expect(AnvilSchemeChoice.githubDark.appearance == .cleanDark)
+        #expect(AnvilSchemeChoice.paper.appearance == .cleanLight)
+        #expect(AnvilSchemeChoice.auto.displayName == "System")
+        #expect(AnvilSchemeChoice.cleanLight.displayName == "Light")
+        #expect(AnvilSchemeChoice.cleanDark.displayName == "Dark")
+        #expect(AnvilSchemeChoice.paper.displayName == "Light")
+        #expect(AnvilSchemeChoice.githubDark.displayName == "Dark")
         #expect(AnvilPalette.resolve(.auto, system: .dark) == .cleanDark)
         #expect(AnvilPalette.resolve(.auto, system: .light) == .cleanLight)
         #expect(AnvilPalette.resolve(.githubDark, system: .light) == .githubDark)

@@ -17,8 +17,8 @@ use super::diffview::{InlineDiffContext, render_diff_files};
 use super::input::{InputTarget, text_field_box};
 use super::markdown::{comment_composer_shell, render_comment_card, render_markdown};
 use super::style::{
-    bracket_btn, card, check_color, check_dots, empty_line, hsla, item_title_row, label_pills,
-    list_row, load_gate, pill, section_heading, state_color,
+    MONO_FONT, bracket_btn, card, check_color, check_dots, empty_line, hsla, item_title_row,
+    label_pills, list_row, load_gate, pill, section_heading, state_color,
 };
 
 /// Renders the repository Pull Requests list with `[open]`/`[all]` toggle and filter bar.
@@ -490,13 +490,22 @@ fn render_pr_timeline(
         } else {
             format!("{} {} {}", ev.actor, ev.kind, desc.detail)
         };
+        let summary = div()
+            .flex()
+            .flex_row()
+            .gap(px(4.0))
+            .text_color(hsla(palette.mute))
+            .child(text)
+            .when_some(desc.sha, |row, sha| {
+                row.child(div().font_family(MONO_FONT).child(sha))
+            });
         box_el = box_el.child(
             div()
                 .flex()
                 .flex_row()
                 .justify_between()
                 .text_size(px(12.0))
-                .child(div().text_color(hsla(palette.mute)).child(text))
+                .child(summary)
                 .child(
                     div()
                         .text_color(hsla(palette.mute))
@@ -575,6 +584,26 @@ fn render_inline_summary(
     box_el
 }
 
+fn render_closed_merge_box(pr: &PullRequest, palette: &Palette) -> Div {
+    let mut msg = card(palette, false)
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(4.0))
+        .text_size(px(12.0))
+        .text_color(hsla(palette.mute))
+        .child(format!("pull request is {}", pr.state));
+    if let Some(sha) = pr.merge_sha.as_deref() {
+        msg = msg.child("·").child(
+            div()
+                .font_family(MONO_FONT)
+                .text_color(hsla(palette.info))
+                .child(short_sha(sha)),
+        );
+    }
+    msg
+}
+
 fn render_merge_box(
     pr: &PullRequest,
     checks: &[CheckRun],
@@ -582,14 +611,7 @@ fn render_merge_box(
     cx: &mut Context<AnvilApp>,
 ) -> Div {
     if pr.state != "open" {
-        let sha_note = pr
-            .merge_sha
-            .as_deref()
-            .map_or_default(|s| format!(" · {}", short_sha(s)));
-        return card(palette, false)
-            .text_size(px(12.0))
-            .text_color(hsla(palette.mute))
-            .child(format!("pull request is {}{sha_note}", pr.state));
+        return render_closed_merge_box(pr, palette);
     }
     let protected = is_protected_base(&pr.base_branch);
     let summary = summarize_checks(checks);
@@ -698,6 +720,7 @@ fn render_pr_rail(
             "head sha",
             short_sha(&pr.head_sha),
             sha_route,
+            true,
             palette,
             cx,
         ))
@@ -719,6 +742,7 @@ fn render_pr_rail(
             "issue",
             format!("#{issue_num}"),
             route,
+            false,
             palette,
             cx,
         ));
@@ -734,6 +758,7 @@ fn rail_link_kv(
     label: &str,
     text: String,
     target: Route,
+    mono: bool,
     palette: &Palette,
     cx: &mut Context<AnvilApp>,
 ) -> Div {
@@ -745,6 +770,7 @@ fn rail_link_kv(
         .child(
             div()
                 .id(id)
+                .when(mono, |el| el.font_family(MONO_FONT))
                 .text_color(hsla(palette.link))
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _, _, cx| this.navigate(target.clone(), cx)))
@@ -833,6 +859,7 @@ fn render_pr_checks(checks: &[CheckRun], palette: &Palette, now_secs: i64) -> An
                         .when(!run.summary.is_empty(), |el| {
                             el.child(
                                 div()
+                                    .font_family(MONO_FONT)
                                     .text_size(px(12.0))
                                     .text_color(hsla(palette.mute))
                                     .child(run.summary),

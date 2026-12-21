@@ -14,7 +14,7 @@ use crate::model::theme::Palette;
 use super::AnvilApp;
 use super::input::{InputTarget, text_field_box};
 use super::style::{
-    bracket_btn, card, empty_line, error_line, hsla, section_heading, styled_code_line,
+    MONO_FONT, bracket_btn, card, empty_line, error_line, hsla, section_heading, styled_code_line,
 };
 
 /// Parses and renders Markdown into a vertical GPUI element tree.
@@ -189,6 +189,7 @@ fn render_code_block(lang: &str, code: &str, palette: &Palette) -> Div {
         .flex()
         .flex_col()
         .gap(px(1.0))
+        .font_family(MONO_FONT)
         .text_size(px(12.0));
     for line in code.lines() {
         let spans = highlight_line(syntax, line);
@@ -243,6 +244,7 @@ fn render_one_span(
             .px(px(4.0))
             .rounded(px(3.0))
             .bg(hsla(palette.card))
+            .font_family(MONO_FONT)
             .text_color(hsla(palette.info))
             .child(t.clone())
             .into_any_element(),
@@ -430,4 +432,47 @@ pub(crate) fn comment_composer_shell(
         box_el = box_el.child(error_line(msg.to_owned(), palette));
     }
     box_el
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{Styled, TextStyle};
+
+    use crate::model::config::SchemeChoice;
+    use crate::model::theme::Palette;
+
+    use super::super::style::{MONO_FONT, UI_FONT, bracket_btn, card, pill};
+    use super::render_code_block;
+
+    #[test]
+    fn gpui_code_block_uses_mono_and_controls_inherit_system_sans() {
+        assert_eq!(TextStyle::default().font_family.as_ref(), UI_FONT);
+        assert_ne!(UI_FONT, MONO_FONT);
+
+        let palette = Palette::resolve(SchemeChoice::CleanLight, false);
+        let mut code_box = render_code_block("rs", "fn main() {}", &palette);
+        assert_eq!(
+            code_box
+                .style()
+                .text
+                .font_family
+                .as_ref()
+                .map(AsRef::as_ref),
+            Some(MONO_FONT),
+            "markdown code blocks must resolve to MONO_FONT"
+        );
+
+        let mut btn = bracket_btn("test-btn", "open", &palette, false, false, false);
+        assert_eq!(
+            btn.style().text.font_family,
+            None,
+            "ordinary buttons must inherit root UI_FONT instead of overriding with MONO_FONT"
+        );
+
+        let mut surface = card(&palette, false);
+        assert_eq!(surface.style().text.font_family, None);
+
+        let mut badge = pill("open", super::super::style::hsla(palette.ok));
+        assert_eq!(badge.style().text.font_family, None);
+    }
 }

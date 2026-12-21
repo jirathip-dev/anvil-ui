@@ -85,7 +85,7 @@ public struct BranchesView: View {
                                     .foregroundStyle(palette.cyan)
                                 Spacer()
                                 Text("Compare & Promote")
-                                    .anvilMono(12, weight: .semibold)
+                                    .font(.system(size: 12, weight: .semibold))
                                     .foregroundStyle(palette.link)
                             }
                             .anvilCard(palette, highlighted: palette.amber.opacity(0.6))
@@ -272,7 +272,7 @@ public struct CompareView: View {
                     if let pair, cmp.aheadBy > 0 {
                         HStack(spacing: 10) {
                             Label("protected", systemImage: "shield.lefthalf.filled")
-                                .anvilMono(12, weight: .semibold)
+                                .font(.system(size: 12, weight: .semibold))
                                 .foregroundStyle(palette.amber)
                             Spacer()
                             Button("Promote \(pair.from) → \(pair.to)…") {
@@ -378,7 +378,7 @@ struct PromoteConfirmationSheet: View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 14) {
                 Text("Promote \(pair.from) → \(pair.to) ⛨")
-                    .anvilMono(15, weight: .bold)
+                    .font(.system(size: 15, weight: .bold))
                     .foregroundStyle(palette.amber)
 
                 if !isDone {
@@ -418,11 +418,11 @@ struct PromoteConfirmationSheet: View {
                     if isDone {
                         Spacer()
                         Button("Close") { dismiss() }
-                            .anvilMono(12, weight: .semibold)
+                            .font(.system(size: 12, weight: .semibold))
                             .buttonStyle(.borderedProminent)
                     } else {
                         Button("Cancel") { dismiss() }
-                            .anvilMono(12)
+                            .font(.system(size: 12))
                             .buttonStyle(.bordered)
                             .disabled(isBusy)
                         Spacer()
@@ -454,21 +454,21 @@ struct PromoteConfirmationSheet: View {
         switch current {
         case .find:
             Text("looking for an open promotion PR…")
-                .anvilMono(12)
+                .font(.system(size: 12))
                 .foregroundStyle(palette.mute)
         case .open:
             Text("opening a promotion PR…")
-                .anvilMono(12)
+                .font(.system(size: 12))
                 .foregroundStyle(palette.mute)
         case let .merge(prNumber):
             if errorMessage != nil && !isBusy {
                 Button("#\(prNumber) still open") { onOpenPR(prNumber) }
-                    .anvilMono(12, weight: .semibold)
+                    .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(palette.link)
                     .buttonStyle(.plain)
             } else {
                 Text("merging #\(prNumber)…")
-                    .anvilMono(12)
+                    .font(.system(size: 12))
                     .foregroundStyle(palette.mute)
             }
         case let .done(prNumber, mergeSha):

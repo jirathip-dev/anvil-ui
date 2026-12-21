@@ -1,7 +1,9 @@
+import AnvilFFI
 import SwiftUI
 
-/// Scheme choices matching the Anvil Web UI (`dist/@/lib/scheme.js`).
+/// Scheme choices matching the Rust core (`anvil_client::SchemeChoice`).
 public enum AnvilSchemeChoice: String, CaseIterable, Identifiable, Sendable {
+    public static let allCases: [Self] = [.auto, .cleanLight, .cleanDark]
     case auto
     case cleanDark = "clean-dark"
     case cleanLight = "clean-light"
@@ -10,14 +12,13 @@ public enum AnvilSchemeChoice: String, CaseIterable, Identifiable, Sendable {
 
     public var id: String { rawValue }
 
+    /// Migrate retired palettes without changing the user's light/dark preference.
+    public var appearance: AnvilSchemeChoice {
+        AnvilSchemeChoice(rawValue: normalizeSchemeChoice(raw: rawValue)) ?? .auto
+    }
+
     public var displayName: String {
-        switch self {
-        case .auto: "Auto"
-        case .cleanDark: "Clean Dark"
-        case .cleanLight: "Clean Light"
-        case .githubDark: "GitHub Dark"
-        case .paper: "Paper"
-        }
+        schemeDisplayName(raw: rawValue)
     }
 
     public var preferredColorScheme: ColorScheme? {
@@ -29,9 +30,7 @@ public enum AnvilSchemeChoice: String, CaseIterable, Identifiable, Sendable {
     }
 
     public func next() -> AnvilSchemeChoice {
-        let all = Self.allCases
-        guard let idx = all.firstIndex(of: self) else { return .auto }
-        return all[(idx + 1) % all.count]
+        AnvilSchemeChoice(rawValue: nextSchemeChoice(raw: rawValue)) ?? .auto
     }
 }
 

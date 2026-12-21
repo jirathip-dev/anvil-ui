@@ -727,8 +727,8 @@ fn render_pr_merge_card(
 fn render_pr_merge_banner(pr: &PullRequest, now: i64) -> AnyView {
     let sha = pr.merge_sha.as_deref().map_or_default(short_sha);
     let when = pr.merged_at.map_or_default(|ts| ago(ts, now));
-    view! { <div class="ev">{format!("merged into {} {when} {sha}", pr.base_branch)}</div> }
-        .into_any()
+    let lead = format!("merged into {} {when} ", pr.base_branch);
+    view! { <div class="ev">{lead}<span class="sha">{sha}</span></div> }.into_any()
 }
 
 fn render_pr_inline_comments(

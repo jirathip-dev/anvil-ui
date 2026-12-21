@@ -2,7 +2,7 @@
 //! check-state classification, merge protection rules, or settings parsing.
 
 use anvil_client::{
-    CheckRun, DiffHunk, DiffLine, IssueComment, anchor_of, classify_check_state,
+    CheckRun, DiffHunk, DiffLine, IssueComment, SchemeChoice, anchor_of, classify_check_state,
     group_inline_comments, is_protected_base, parse_diff, parse_leak_hits, parse_settings_list,
     promotion_pair, sort_checks, split_rows, summarize_checks,
 };
@@ -126,4 +126,38 @@ pub fn parse_protection_list(text: String) -> Vec<String> {
 #[must_use]
 pub fn parse_mirror_leak_hits(message: String) -> Option<Vec<String>> {
     parse_leak_hits(&message)
+}
+
+/// Migrates retired scheme keys (`github-dark` -> `clean-dark`, `paper` -> `clean-light`)
+/// using [`SchemeChoice::appearance`] in `anvil-client`.
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "UniFFI hands exported functions owned values"
+)]
+#[uniffi::export]
+#[must_use]
+pub fn normalize_scheme_choice(raw: String) -> String {
+    SchemeChoice::parse(&raw).appearance().label().to_owned()
+}
+
+/// Advances a scheme key to the next choice in cycle order using [`SchemeChoice::next`].
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "UniFFI hands exported functions owned values"
+)]
+#[uniffi::export]
+#[must_use]
+pub fn next_scheme_choice(raw: String) -> String {
+    SchemeChoice::parse(&raw).next().label().to_owned()
+}
+
+/// Returns the human-readable appearance label for a scheme key using [`SchemeChoice::display_name`].
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "UniFFI hands exported functions owned values"
+)]
+#[uniffi::export]
+#[must_use]
+pub fn scheme_display_name(raw: String) -> String {
+    SchemeChoice::parse(&raw).display_name().to_owned()
 }

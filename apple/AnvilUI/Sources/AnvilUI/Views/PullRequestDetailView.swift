@@ -131,7 +131,7 @@ public struct PullRequestDetailView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(pr.title)
-                    .anvilMono(16, weight: .bold)
+                    .font(.system(size: 16, weight: .bold))
                     .foregroundStyle(palette.fg)
                 Text("#\(pr.number)")
                     .anvilMono(14)
@@ -181,7 +181,7 @@ public struct PullRequestDetailView: View {
             Group {
                 if pr.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     Text("no description")
-                        .anvilMono(13)
+                        .font(.system(size: 13))
                         .foregroundStyle(palette.mute)
                 } else {
                     MarkdownBlockView(pr.body)
@@ -199,6 +199,10 @@ public struct PullRequestDetailView: View {
                                 .foregroundStyle(palette.cyan)
                             Text(desc.detail)
                                 .foregroundStyle(palette.fg)
+                            if let sha = desc.sha {
+                                Text(sha)
+                                    .foregroundStyle(palette.fg)
+                            }
                             Text("by \(ev.actor) · \(AnvilFormatter.ago(ev.ts))")
                                 .foregroundStyle(palette.mute)
                         }
@@ -317,7 +321,7 @@ public struct PullRequestDetailView: View {
 
     private func metaRow(_ title: String, value: String, tint: Color? = nil) -> some View {
         HStack {
-            Text(title).anvilMono(11, weight: .bold).foregroundStyle(palette.mute)
+            Text(title).font(.system(size: 11, weight: .bold)).foregroundStyle(palette.mute)
             Spacer()
             Text(value).anvilMono(12).foregroundStyle(tint ?? palette.fg)
         }
@@ -329,7 +333,7 @@ public struct PullRequestDetailView: View {
             HStack(spacing: 8) {
                 StatePill("merged", tone: .merged)
                 Text("into \(pr.baseBranch)")
-                    .anvilMono(12)
+                    .font(.system(size: 12))
                     .foregroundStyle(palette.fg)
                 if let sha = pr.mergeSha {
                     Text("as \(AnvilFormatter.shortSha(sha))")
@@ -349,7 +353,7 @@ public struct PullRequestDetailView: View {
                         .foregroundStyle(palette.cyan)
                     if isProtected {
                         Label("protected", systemImage: "shield.lefthalf.filled")
-                            .anvilMono(11, weight: .semibold)
+                            .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(palette.amber)
                     }
                     Spacer()
@@ -407,7 +411,7 @@ public struct PullRequestDetailView: View {
                                 .foregroundStyle(palette.fg)
                             if !run.summary.isEmpty {
                                 Text(run.summary)
-                                    .anvilMono(11)
+                                    .font(.system(size: 11))
                                     .foregroundStyle(palette.mute)
                             }
                         }
@@ -520,7 +524,7 @@ struct MergePullRequestSheet: View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 14) {
                 Text("Merge #\(pr.number) into \(pr.baseBranch)\(isProtected ? " ⛨" : "")")
-                    .anvilMono(15, weight: .bold)
+                    .font(.system(size: 15, weight: .bold))
                     .foregroundStyle(isProtected ? palette.amber : palette.fg)
 
                 ChecksMetaBanner(runs: runs)
@@ -541,7 +545,7 @@ struct MergePullRequestSheet: View {
 
                 HStack {
                     Button("Cancel") { dismiss() }
-                        .anvilMono(12)
+                        .font(.system(size: 12))
                         .buttonStyle(.bordered)
                         .disabled(isBusy)
                     Spacer()
@@ -611,7 +615,7 @@ struct EditPullRequestSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     TextField("Title", text: $title)
-                        .anvilMono(14, weight: .semibold)
+                        .font(.system(size: 14, weight: .semibold))
                         .padding(10)
                         .background(palette.card, in: RoundedRectangle(cornerRadius: 8))
                         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(palette.edge, lineWidth: 1))

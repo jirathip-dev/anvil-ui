@@ -9,6 +9,9 @@ use gpui::{
 use crate::model::highlight::{HighlightSpan, TokenKind};
 use crate::model::theme::{Palette, RgbaColor};
 
+/// System sans-serif UI font matching Web UI (`system-ui, -apple-system, sans-serif`).
+pub(crate) const UI_FONT: &str = ".SystemUIFont";
+
 /// Monospace font family matching Web UI (`SF Mono`, `Menlo`, `Consolas`).
 pub(crate) const MONO_FONT: &str = "SF Mono";
 
@@ -131,7 +134,7 @@ pub(crate) fn bracket_btn(
     } else {
         hsla(RgbaColor::rgba(0, 0))
     };
-    let text = format!("[{}]", label.into());
+    let text = label.into();
     div()
         .id(id.into())
         .px(px(6.0))

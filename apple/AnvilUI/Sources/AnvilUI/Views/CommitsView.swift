@@ -40,7 +40,7 @@ struct GroupedCommitRowsView: View {
                             HStack(alignment: .top, spacing: 10) {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(commit.summary)
-                                        .anvilMono(13, weight: .medium)
+                                        .font(.system(size: 13, weight: .medium))
                                         .foregroundStyle(palette.fg)
                                         .multilineTextAlignment(.leading)
                                     Text("\(commit.authorName) · \(AnvilFormatter.ago(commit.authorTime))")
@@ -212,7 +212,7 @@ public struct CommitDetailView: View {
                     let c = detail.commit
                     VStack(alignment: .leading, spacing: 8) {
                         Text(c.summary)
-                            .anvilMono(16, weight: .bold)
+                            .font(.system(size: 16, weight: .bold))
                             .foregroundStyle(palette.fg)
 
                         HStack(spacing: 8) {

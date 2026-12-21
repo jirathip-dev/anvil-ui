@@ -71,7 +71,7 @@ public struct CodeTreeView: View {
                             onNavigate(.commits(repo: repo, gitRef: tree.gitRef))
                         } label: {
                             Label("Log", systemImage: "clock.arrow.circlepath")
-                                .anvilMono(12, weight: .semibold)
+                                .font(.system(size: 12, weight: .semibold))
                         }
                         .buttonStyle(.bordered)
                     }

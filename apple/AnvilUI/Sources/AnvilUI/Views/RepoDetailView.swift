@@ -118,7 +118,7 @@ public struct RepoDetailView: View {
                             Image(systemName: sec.systemImage)
                                 .font(.system(size: 11, weight: .semibold))
                             Text(sec.title)
-                                .anvilMono(12, weight: active ? .bold : .medium)
+                                .font(.system(size: 12, weight: active ? .bold : .medium))
                             if count > 0 {
                                 Text("\(count)")
                                     .anvilMono(11, weight: .bold)

@@ -38,7 +38,9 @@ use crate::model::controller::{
     repo_settings_keys, validate_mirror_push,
 };
 use crate::model::fmt::{filter_matches, parse_labels};
-use crate::model::keys::{GO_CHORD_TIMEOUT_MS, KeyAction, KeyInput, step as step_key};
+use crate::model::keys::{
+    GO_CHORD_TIMEOUT_MS, KeyAction, KeyInput, SearchTarget, step as step_key,
+};
 use crate::model::route::{PrTab, Route};
 use crate::model::theme::Palette;
 
@@ -51,7 +53,7 @@ use self::prs::{render_pr_detail, render_prs};
 use self::repos::{render_events, render_repos};
 use self::sheets::render_sheet;
 use self::shell::{render_header, render_stats_strip, render_tabs};
-use self::style::{MONO_FONT, hsla};
+use self::style::{UI_FONT, hsla};
 
 fn build_client_config(url: String, token: Option<String>, actor: String) -> ClientConfig {
     let mut cfg = ClientConfig::new(url);
@@ -273,7 +275,23 @@ impl AnvilApp {
         cx.notify();
     }
 
-    pub(crate) fn open_search_sheet(&mut self, cx: &mut Context<Self>) {
+    /// Runs the Search action (header `/` button, `/`, `⌘k`). On the full Search page this
+    /// focuses the existing query field instead of stacking the search sheet on top of it.
+    pub(crate) fn trigger_search(&mut self, cx: &mut Context<Self>) {
+        let has_browse = self
+            .backend
+            .read_state(|s| s.capabilities.supports_browse());
+        match self.ui.search_target(has_browse) {
+            SearchTarget::Unavailable => {}
+            SearchTarget::FocusPage => {
+                self.ui.close_sheet();
+                self.focus_input(InputTarget::Search, cx);
+            }
+            SearchTarget::OpenSheet => self.open_search_sheet(cx),
+        }
+    }
+
+    fn open_search_sheet(&mut self, cx: &mut Context<Self>) {
         self.ui.open_sheet(ActiveSheet::Search);
         self.active_input = Some(InputTarget::Search);
         if !self.ui.search_query.trim().is_empty() {
@@ -866,7 +884,7 @@ impl AnvilApp {
             return true;
         }
         if (meta || ctrl) && ks.key.eq_ignore_ascii_case("k") {
-            self.open_search_sheet(cx);
+            self.trigger_search(cx);
             return true;
         }
         if (meta || ctrl) && ks.key.eq_ignore_ascii_case("enter") {
@@ -1050,7 +1068,7 @@ impl AnvilApp {
         match action {
             KeyAction::Help => self.toggle_sheet(ActiveSheet::Help, cx),
             KeyAction::Escape => self.close_sheet(cx),
-            KeyAction::Search => self.open_search_sheet(cx),
+            KeyAction::Search => self.trigger_search(cx),
             KeyAction::Filter => self.focus_input(InputTarget::Filter, cx),
             KeyAction::Go(target) => {
                 let (has_browse, has_stats) = self.backend.read_state(|s| {
@@ -1344,7 +1362,7 @@ impl Render for AnvilApp {
             .size_full()
             .flex()
             .flex_col()
-            .font_family(MONO_FONT)
+            .font_family(UI_FONT)
             .bg(hsla(palette.bg))
             .text_color(hsla(palette.fg))
             .child(header)

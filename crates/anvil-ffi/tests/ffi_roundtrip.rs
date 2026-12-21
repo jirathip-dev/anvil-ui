@@ -6,8 +6,9 @@ use std::time::Duration;
 
 use anvil_ffi::helpers::{
     anchor_of_diff_line, build_split_rows, classify_check, group_pr_inline_comments,
-    is_protected_merge_base, parse_mirror_leak_hits, parse_protection_list, parse_unified_diff,
-    promotion_pair_for_compare, sort_check_runs, summarize_check_runs,
+    is_protected_merge_base, next_scheme_choice, normalize_scheme_choice, parse_mirror_leak_hits,
+    parse_protection_list, parse_unified_diff, promotion_pair_for_compare, scheme_display_name,
+    sort_check_runs, summarize_check_runs,
 };
 use anvil_ffi::models::{
     FfiCheckClass, FfiCheckRun, FfiDiffSide, FfiIssueComment, FfiLineAnchor, FfiPromotionStep,
@@ -199,6 +200,15 @@ fn exported_pure_helpers_roundtrip_cleanly() {
         parse_mirror_leak_hits("potential secret leak detected: .env; key.pem".into()),
         Some(vec![".env".into(), "key.pem".into()])
     );
+    assert_eq!(normalize_scheme_choice("github-dark".into()), "clean-dark");
+    assert_eq!(normalize_scheme_choice("paper".into()), "clean-light");
+    assert_eq!(normalize_scheme_choice("auto".into()), "auto");
+    assert_eq!(next_scheme_choice("auto".into()), "clean-light");
+    assert_eq!(next_scheme_choice("paper".into()), "clean-dark");
+    assert_eq!(next_scheme_choice("github-dark".into()), "auto");
+    assert_eq!(scheme_display_name("auto".into()), "System");
+    assert_eq!(scheme_display_name("paper".into()), "Light");
+    assert_eq!(scheme_display_name("github-dark".into()), "Dark");
 }
 
 #[test]

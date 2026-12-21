@@ -1,17 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-<title>Anvil</title>
-<clipPath id="tile"><rect width="512" height="512" rx="112"/></clipPath>
-<g clip-path="url(#tile)">
-<rect width="512" height="512" fill="#152336"/>
-<circle cx="256" cy="470" r="190" fill="#a53f30"/>
-<path d="M130,470 L170,380 L342,380 L382,470 Z" fill="#516276"/>
-<path d="M180,330 L332,330 L342,384 L170,384 Z" fill="#6b7e93"/>
-<path d="M8,268 Q90,346 172,346 L500,346 L500,252 L150,252 Z" fill="#8b9eb2"/>
-<path d="M150,236 L500,236 L500,270 L150,270 Z M8,268 L150,236 L150,270 Z" fill="#e8eff6"/>
-<path d="M196,92 L196,184" fill="none" stroke="#f3b242" stroke-width="40" stroke-linecap="round"/>
-<path d="M330,110 C330,170 280,180 196,186" fill="none" stroke="#f3b242" stroke-width="40" stroke-linecap="round"/>
-<circle cx="196" cy="76" r="34" fill="#152336" stroke="#f3b242" stroke-width="30"/>
-<circle cx="330" cy="96" r="34" fill="#152336" stroke="#f3b242" stroke-width="30"/>
-<circle cx="196" cy="190" r="34" fill="#f3b242"/>
-</g>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 100 100"><defs><linearGradient id="t010s1024bg" x1="0.2" y1="0" x2="0.65" y2="1"><stop stop-color="#ffffff"/><stop offset="1" stop-color="#d5d5d5"/></linearGradient><linearGradient id="t010s1024body" x1="0.2" y1="0" x2="0.65" y2="1"><stop stop-color="#53595f"/><stop offset="1" stop-color="#262a2f"/></linearGradient><linearGradient id="t010s1024mane" x1="0.2" y1="0" x2="0.65" y2="1"><stop stop-color="#17191b"/><stop offset="1" stop-color="#0b0d10"/></linearGradient><linearGradient gradientUnits="userSpaceOnUse" id="t010s1024cut" x1="20" y1="0" x2="65" y2="100"><stop stop-color="#ffffff"/><stop offset="1" stop-color="#d5d5d5"/></linearGradient></defs><rect width="100" height="100" fill="url(#t010s1024bg)"/><path fill="#21272d" d="M7 46 30 42H92V55L70 62Q62 72 82 80L85 86H21L25 80Q43 72 35 61Q17 60 7 46Z"/><path fill="url(#t010s1024body)" d="M7 46 30 42H92V51L76 56H32Q17 55 7 46ZM38 62H56L53 73H36ZM25 79H72L80 86H21Z"/><path fill="url(#t010s1024mane)" d="M7 46 29 41H92V46ZM21 86 25 79H43L38 86Z"/><path fill="#15191d" d="M55 61H71Q65 68 70 73H55Z"/><path fill="url(#t010s1024cut)" d="M38 86Q51 69 65 86Z"/><g stroke="#6d5a48" stroke-width="4" fill="none"><path d="M43 19V34Q65 33 65 22" fill="none"/><circle cx="43" cy="14" r="5"/><circle cx="65" cy="17" r="5"/><circle fill="#f8f0df" cx="43" cy="34" r="4"/></g></svg>

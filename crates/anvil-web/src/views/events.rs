@@ -46,6 +46,7 @@ pub fn EventsView() -> impl IntoView {
                                     " "
                                     {dot_cls.map(|cls| view! { <span class=cls>"● "</span> })}
                                     {desc.detail}
+                                    {desc.sha.map(|sha| view! { " " <span class="sha">{sha}</span> })}
                                 </span>
                                 <span class="rs">{sub}</span>
                             </span>

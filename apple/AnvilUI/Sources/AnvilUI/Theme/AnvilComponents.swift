@@ -34,12 +34,11 @@ public struct LiveStatusDot: View {
                 .fill(color)
                 .frame(width: 8, height: 8)
             Text(label)
-                .anvilMono(11, weight: .semibold)
+                .font(.caption.weight(.medium))
                 .foregroundStyle(color)
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
-        .anvilGlassSurface(cornerRadius: 999)
         .accessibilityLabel("Connection \(label)")
     }
 }
@@ -189,7 +188,7 @@ public struct ChecksMetaBanner: View {
         VStack(alignment: .leading, spacing: 4) {
             if runs.isEmpty {
                 Text("no checks")
-                    .anvilMono(12)
+                    .font(.system(size: 12))
                     .foregroundStyle(palette.mute)
             } else {
                 ForEach(nonOk, id: \.name) { run in
@@ -275,7 +274,7 @@ public struct AnvilErrorBanner: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             if let retry {
                 Button("Retry", action: retry)
-                    .anvilMono(12, weight: .semibold)
+                    .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(palette.link)
             }
         }
@@ -383,14 +382,14 @@ public struct MarkdownBlockView: View {
                         )
                     ) {
                         Text(attributed)
-                            .anvilMono(13)
+                            .font(.system(size: 13))
                             .foregroundStyle(palette.fg)
                             .tint(palette.link)
                             .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
                     } else {
                         Text(content)
-                            .anvilMono(13)
+                            .font(.system(size: 13))
                             .foregroundStyle(palette.fg)
                             .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
@@ -471,7 +470,7 @@ public struct MarkdownComposerView<Actions: View>: View {
                 Group {
                     if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         Text("nothing to preview")
-                            .anvilMono(12)
+                            .font(.system(size: 12))
                             .foregroundStyle(palette.mute)
                     } else {
                         MarkdownBlockView(text)
@@ -669,7 +668,7 @@ public struct ProtectedConfirmField: View {
             .anvilMono(12)
 
             TextField("Type \(baseBranch)", text: $typed)
-                .anvilMono(14)
+                .font(.system(size: 14))
                 .foregroundStyle(palette.fg)
                 .autocorrectionDisabled()
                 #if os(iOS)

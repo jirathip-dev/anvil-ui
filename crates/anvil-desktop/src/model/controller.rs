@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use anvil_client::{LineAnchor, PromotionStep, RepoInfo};
 
 use super::config::{LaunchOverrides, Prefs};
-use super::keys::{GoTarget, KeyState};
+use super::keys::{GoTarget, KeyState, SearchTarget, search_target};
 use super::route::{NavHistory, PrTab, Route};
 use super::updater::UpdateState;
 
@@ -255,6 +255,13 @@ impl UiState {
     /// Toggles write/preview mode for composer `key`.
     pub(crate) fn set_preview(&mut self, key: impl Into<String>, preview: bool) {
         self.md_preview.insert(key.into(), preview);
+    }
+
+    /// Resolves the Search action for the active route: on the full Search page it focuses the
+    /// existing query field instead of opening a redundant search sheet.
+    #[must_use]
+    pub(crate) fn search_target(&self, has_browse: bool) -> SearchTarget {
+        search_target(Some(self.route()), has_browse)
     }
 
     /// Resolves a `g <x>` shortcut target against the active route and capabilities.

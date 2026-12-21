@@ -7,9 +7,10 @@ use anvil_client::{
     AnvilClient, Capabilities, ClientConfig, CommitSummary, ConnectionState, DEFAULT_ACTOR,
     DEFAULT_COLLAPSE_LINES, DEFAULT_IDLE_PAUSE_MINS, DEFAULT_SEARCH_DELAY_MS, DiffFile, DiffMode,
     GoTarget, KeyAction, MAX_COLLAPSE_LINES, MAX_IDLE_PAUSE_MINS, MAX_SEARCH_DELAY_MS,
-    MIN_COLLAPSE_LINES, MdContext, Palette, PrDiffCache, RepoInfo, Route, SchemeChoice, WebRoute,
-    clamp_collapse_lines, clamp_idle_pause_mins, clamp_search_delay_ms, decode_pref_string,
-    decode_pref_u64, encode_pref_string, hash_id, parse_url, validate_actor,
+    MIN_COLLAPSE_LINES, MdContext, Palette, PrDiffCache, RepoInfo, Route, SchemeChoice,
+    SearchTarget, WebRoute, clamp_collapse_lines, clamp_idle_pause_mins, clamp_search_delay_ms,
+    decode_pref_string, decode_pref_u64, encode_pref_string, hash_id, parse_url, search_target,
+    validate_actor,
 };
 use leptos::prelude::*;
 
@@ -21,6 +22,8 @@ const KEY_DIFF: &str = "anvil.diff";
 const KEY_COLLAPSE: &str = "anvil.collapse";
 const KEY_IDLE: &str = "anvil.idle";
 const KEY_SEARCH_DELAY: &str = "anvil.searchDelay";
+/// Query field rendered by the full Search page (`views/search.rs` `SearchView`).
+pub const PAGE_SEARCH_INPUT: &str = "main input[data-search=\"page\"]";
 const DRAFT_PREFIX: &str = "anvil.draft.";
 
 /// Pure state machine for pending deep-link fragment scrolls (`#c42`, `#L12`, `#f-...`).
@@ -131,7 +134,7 @@ impl WebPrefs {
             .unwrap_or(DEFAULT_SEARCH_DELAY_MS);
         Self {
             actor,
-            scheme,
+            scheme: scheme.appearance(),
             diff,
             collapse_lines,
             idle_pause_mins,
@@ -604,6 +607,21 @@ impl AppCtx {
         cleared
     }
 
+    /// Runs the Search action (header button, `/`, `⌘k`). On the full Search page this focuses
+    /// the existing query field instead of stacking a redundant search sheet on top of it.
+    pub fn trigger_search(&self) {
+        let has_browse = self.caps.get_untracked().supports_browse();
+        let route = self.web_route.get_untracked().resolve(has_browse);
+        match search_target(route.as_ref(), has_browse) {
+            SearchTarget::Unavailable => {}
+            SearchTarget::FocusPage => {
+                self.sheet.set(None);
+                browser::focus_selector(PAGE_SEARCH_INPUT);
+            }
+            SearchTarget::OpenSheet => self.sheet.set(Some(ActiveSheet::Search)),
+        }
+    }
+
     /// Dispatches a global keyboard shortcut produced by `anvil_client::keys::step`.
     pub fn handle_key_action(&self, action: KeyAction) {
         match action {
@@ -623,12 +641,7 @@ impl AppCtx {
                 };
                 self.sheet.set(next);
             }
-            KeyAction::Search => {
-                let caps = self.caps.get_untracked();
-                if caps.supports_browse() {
-                    self.sheet.set(Some(ActiveSheet::Search));
-                }
-            }
+            KeyAction::Search => self.trigger_search(),
             KeyAction::Filter => {
                 browser::focus_selector("main input.filter");
             }
@@ -738,7 +751,7 @@ mod tests {
         ]);
         let prefs = WebPrefs::load_from(|k| legacy.get(k).map(|v| (*v).to_owned()));
         assert_eq!(prefs.actor, "alice");
-        assert_eq!(prefs.scheme, SchemeChoice::GithubDark);
+        assert_eq!(prefs.scheme, SchemeChoice::CleanDark);
         assert_eq!(prefs.diff, DiffMode::Split);
         assert_eq!(prefs.collapse_lines, 120);
         assert_eq!(prefs.idle_pause_mins, 0);
@@ -754,7 +767,7 @@ mod tests {
         ]);
         let raw_prefs = WebPrefs::load_from(|k| raw.get(k).map(|v| (*v).to_owned()));
         assert_eq!(raw_prefs.actor, "bob.dev@team/1");
-        assert_eq!(raw_prefs.scheme, SchemeChoice::Paper);
+        assert_eq!(raw_prefs.scheme, SchemeChoice::CleanLight);
         assert_eq!(raw_prefs.diff, DiffMode::Split);
         assert_eq!(raw_prefs.collapse_lines, 250);
         assert_eq!(raw_prefs.idle_pause_mins, 15);

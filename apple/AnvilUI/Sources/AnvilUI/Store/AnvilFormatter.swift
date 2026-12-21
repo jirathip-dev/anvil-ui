@@ -146,9 +146,24 @@ public enum AnvilFormatter {
             case pullRequest(repo: String, number: UInt64)
         }
 
+        /// Human-readable detail text. Never contains a commit SHA; see `sha`.
         public let detail: String
+        /// Shortened commit SHA shown after `detail`, rendered monospace by the views.
+        public let sha: String?
         public let target: Target?
         public let checkClass: FfiCheckClass?
+
+        public init(detail: String, sha: String? = nil, target: Target?, checkClass: FfiCheckClass?) {
+            self.detail = detail
+            self.sha = sha
+            self.target = target
+            self.checkClass = checkClass
+        }
+    }
+
+    private static func eventSha(_ sha: String?) -> String? {
+        let trimmed = (sha ?? "").trimmingCharacters(in: .whitespaces)
+        return trimmed.isEmpty ? nil : shortSha(trimmed)
     }
 
     public static func describeEvent(_ event: FfiForgeEvent) -> EventDescription {
@@ -172,9 +187,9 @@ public enum AnvilFormatter {
             let target = number.map { EventDescription.Target.pullRequest(repo: event.repo, number: $0) }
             return EventDescription(detail: number.map { "#\($0) \(head) → \(base)" } ?? "\(head) → \(base)", target: target, checkClass: nil)
         case "pr.synchronize":
-            let sha = shortSha((data["sha"] as? String) ?? (data["head_sha"] as? String))
+            let sha = eventSha((data["sha"] as? String) ?? (data["head_sha"] as? String))
             let target = number.map { EventDescription.Target.pullRequest(repo: event.repo, number: $0) }
-            return EventDescription(detail: number.map { "#\($0) \(sha)" } ?? sha, target: target, checkClass: nil)
+            return EventDescription(detail: number.map { "#\($0)" } ?? "", sha: sha, target: target, checkClass: nil)
         case "pr.merged":
             let base = data["base"] as? String ?? ""
             let target = number.map { EventDescription.Target.pullRequest(repo: event.repo, number: $0) }
@@ -182,8 +197,12 @@ public enum AnvilFormatter {
         case "check.updated":
             let name = data["name"] as? String ?? ""
             let state = data["state"] as? String ?? ""
-            let sha = shortSha(data["sha"] as? String)
-            return EventDescription(detail: "\(name) \(state) \(sha)".trimmingCharacters(in: .whitespaces), target: nil, checkClass: classifyCheck(state: state))
+            return EventDescription(
+                detail: "\(name) \(state)".trimmingCharacters(in: .whitespaces),
+                sha: eventSha(data["sha"] as? String),
+                target: nil,
+                checkClass: classifyCheck(state: state)
+            )
         case "repo.mirrored":
             let branch = data["branch"] as? String ?? ""
             let remote = data["remote"] as? String ?? ""

@@ -17,7 +17,7 @@ use crate::model::theme::{Palette, RgbaColor};
 use super::AnvilApp;
 use super::input::{InputTarget, text_field_box};
 use super::meta::render_search_hits;
-use super::style::{bracket_btn, card, check_color, empty_line, error_line, hsla, pill};
+use super::style::{MONO_FONT, bracket_btn, card, check_color, empty_line, error_line, hsla, pill};
 
 /// Renders the currently open modal sheet on top of a dimmed clickable scrim.
 #[must_use]
@@ -96,7 +96,7 @@ fn render_help_sheet(palette: &Palette, cx: &mut Context<AnvilApp>) -> AnyElemen
                 .border_b_1()
                 .border_color(hsla(palette.line))
                 .text_size(px(12.0))
-                .child(pill(keys, hsla(palette.accent)))
+                .child(pill(keys, hsla(palette.accent)).font_family(MONO_FONT))
                 .child(div().text_color(hsla(palette.fg)).child(desc)),
         );
     }
@@ -353,7 +353,7 @@ fn render_scheme_picker(
 ) -> Div {
     let mut row = div().flex().flex_row().flex_wrap().gap(px(6.0));
     for choice in SchemeChoice::ALL {
-        let label = choice.label();
+        let label = choice.display_name();
         row = row.child(
             bracket_btn(
                 format!("sch-{label}"),
@@ -903,20 +903,25 @@ fn render_promote_progress(
         } => {
             let r = repo.to_owned();
             let num = *pr_number;
-            let sha = merge_sha
-                .as_deref()
-                .map_or_default(|s| format!(" ({})", short_sha(s)));
+            let mut done_msg = div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .text_color(hsla(palette.ok))
+                .child(format!("✓ promoted via PR #{num}"));
+            if let Some(sha) = merge_sha.as_deref() {
+                done_msg = done_msg
+                    .child(" (")
+                    .child(div().font_family(MONO_FONT).child(short_sha(sha)))
+                    .child(")");
+            }
             div()
                 .flex()
                 .flex_row()
                 .items_center()
                 .gap(px(8.0))
                 .text_size(px(12.0))
-                .child(
-                    div()
-                        .text_color(hsla(palette.ok))
-                        .child(format!("✓ promoted via PR #{num}{sha}")),
-                )
+                .child(done_msg)
                 .child(
                     div()
                         .id(SharedString::from("promote-done-pr"))

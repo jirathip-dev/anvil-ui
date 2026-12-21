@@ -48,7 +48,7 @@ public struct PullRequestsView: View {
                         showNewPR = true
                     } label: {
                         Label("New PR", systemImage: "plus")
-                            .anvilMono(12, weight: .semibold)
+                            .font(.system(size: 12, weight: .semibold))
                     }
                     .buttonStyle(.borderedProminent)
                 }
@@ -75,12 +75,12 @@ public struct PullRequestsView: View {
                                     VStack(alignment: .leading, spacing: 4) {
                                         HStack(spacing: 5) {
                                             Text("#\(pr.number)")
+                                                .anvilMono(13)
                                                 .foregroundStyle(palette.mute)
                                             Text(pr.title)
-                                                .fontWeight(.semibold)
+                                                .font(.system(size: 13, weight: .semibold))
                                                 .foregroundStyle(palette.fg)
                                         }
-                                        .anvilMono(13)
                                         .multilineTextAlignment(.leading)
 
                                         LabelPillsView(pr.labels)
@@ -192,13 +192,13 @@ struct NewPullRequestSheet: View {
                     }
 
                     TextField("Title", text: $title)
-                        .anvilMono(14, weight: .semibold)
+                        .font(.system(size: 14, weight: .semibold))
                         .padding(10)
                         .background(palette.card, in: RoundedRectangle(cornerRadius: 8))
                         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(palette.edge, lineWidth: 1))
 
                     TextField("Linked issue # (optional)", text: $issueText)
-                        .anvilMono(13)
+                        .font(.system(size: 13))
                         #if os(iOS)
                         .keyboardType(.numberPad)
                         #endif

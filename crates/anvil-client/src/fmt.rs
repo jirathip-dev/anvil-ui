@@ -181,7 +181,11 @@ pub fn last_activity(events: &[ForgeEvent]) -> BTreeMap<String, i64> {
 /// Rendered description of one forge event row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EventDescription {
+    /// Human-readable detail text. Never contains a commit SHA; see [`Self::sha`].
     pub detail: String,
+    /// Shortened commit SHA shown after `detail`, kept separate so every surface can render it
+    /// in a monospace `.sha` style instead of flattening it into body-font text.
+    pub sha: Option<String>,
     pub target: Option<Route>,
     pub check_class: Option<CheckClass>,
 }
@@ -220,10 +224,10 @@ pub fn describe_event(ev: &ForgeEvent) -> EventDescription {
             } else {
                 sha
             };
-            event_desc(
-                format_num_tail(num, &short_sha(sha)),
-                pr_route(&ev.repo, num),
-            )
+            EventDescription {
+                sha: event_sha(sha),
+                ..event_desc(format_num_tail(num, ""), pr_route(&ev.repo, num))
+            }
         }
         "pr.merged" => event_desc(
             format_num_tail(num, &format!("into {}", field("base"))),
@@ -232,9 +236,8 @@ pub fn describe_event(ev: &ForgeEvent) -> EventDescription {
         "check.updated" => {
             let state = field("state");
             EventDescription {
-                detail: format!("{} {state} {}", field("name"), short_sha(field("sha")))
-                    .trim()
-                    .to_owned(),
+                detail: format!("{} {state}", field("name")).trim().to_owned(),
+                sha: event_sha(field("sha")),
                 target: None,
                 check_class: Some(classify_check_state(state)),
             }
@@ -247,9 +250,15 @@ pub fn describe_event(ev: &ForgeEvent) -> EventDescription {
 fn event_desc(detail: String, target: Option<Route>) -> EventDescription {
     EventDescription {
         detail,
+        sha: None,
         target,
         check_class: None,
     }
+}
+
+fn event_sha(sha: &str) -> Option<String> {
+    let sha = sha.trim();
+    (!sha.is_empty()).then(|| short_sha(sha))
 }
 
 fn issue_route(repo: &str, num: Option<u64>) -> Option<Route> {
@@ -415,6 +424,46 @@ fn build_pr_timeline_entry(ev: &ForgeEvent, pr: &PullRequest) -> Option<PrTimeli
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn describe_event_exposes_commit_sha_separately_from_detail() {
+        let sync = sample_event(
+            1,
+            10,
+            "pr.synchronize",
+            "bot",
+            json!({"number": 7, "sha": "abcdef0123456789"}),
+        );
+        let desc = describe_event(&sync);
+        assert_eq!(desc.detail, "#7");
+        assert_eq!(desc.sha.as_deref(), Some("abcdef0"));
+
+        let head_only = sample_event(
+            2,
+            11,
+            "pr.synchronize",
+            "bot",
+            json!({"number": 8, "head_sha": "1234567890"}),
+        );
+        assert_eq!(describe_event(&head_only).sha.as_deref(), Some("1234567"));
+
+        let check = sample_event(
+            3,
+            12,
+            "check.updated",
+            "ci",
+            json!({"name": "build", "state": "success", "sha": "fedcba9876"}),
+        );
+        let desc = describe_event(&check);
+        assert_eq!(desc.detail, "build success");
+        assert_eq!(desc.sha.as_deref(), Some("fedcba9"));
+        assert_eq!(desc.check_class, Some(CheckClass::Ok));
+
+        let no_sha = sample_event(4, 13, "check.updated", "ci", json!({"name": "lint"}));
+        assert_eq!(describe_event(&no_sha).sha, None);
+        let opened = sample_event(5, 14, "pr.opened", "bot", json!({"number": 9}));
+        assert_eq!(describe_event(&opened).sha, None);
+    }
 
     fn sample_pr(number: u64, head_sha: &str) -> PullRequest {
         PullRequest {

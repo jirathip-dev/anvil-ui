@@ -1,8 +1,8 @@
 //! Repos dashboard and global live Events feed views.
 
-use anvil_client::AppState;
+use anvil_client::{AppState, EventDescription, ForgeEvent};
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, FontWeight, div, px};
+use gpui::{AnyElement, Context, Div, FontWeight, Hsla, div, px};
 
 use crate::model::fmt::{ago, describe_event, filter_matches, last_activity, plural};
 use crate::model::route::Route;
@@ -10,7 +10,7 @@ use crate::model::theme::Palette;
 
 use super::AnvilApp;
 use super::input::{InputTarget, text_field_box};
-use super::style::{check_color, empty_line, hsla, list_row, load_gate};
+use super::style::{MONO_FONT, check_color, empty_line, hsla, list_row, load_gate};
 
 fn sorted_repos(
     state: &AppState,
@@ -150,6 +150,32 @@ fn render_repo_row(
         )
 }
 
+/// Renders one event's `repo kind detail sha` line; the short SHA stays monospace.
+fn render_event_summary(
+    ev: &ForgeEvent,
+    desc: &EventDescription,
+    detail_color: Hsla,
+    palette: &Palette,
+) -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .gap(px(6.0))
+        .text_size(px(13.0))
+        .child(div().font_weight(FontWeight::BOLD).child(ev.repo.clone()))
+        .child(div().text_color(hsla(palette.mute)).child(ev.kind.clone()))
+        .child(div().text_color(detail_color).child(desc.detail.clone()))
+        .when_some(desc.sha.clone(), |row, sha| {
+            row.child(
+                div()
+                    .font_family(MONO_FONT)
+                    .text_color(detail_color)
+                    .child(sha),
+            )
+        })
+}
+
 /// Renders the live global Events feed (`/?view=events`).
 #[must_use]
 pub(crate) fn render_events(
@@ -179,17 +205,7 @@ pub(crate) fn render_events(
                     .flex()
                     .flex_col()
                     .gap(px(2.0))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .flex_wrap()
-                            .gap(px(6.0))
-                            .text_size(px(13.0))
-                            .child(div().font_weight(FontWeight::BOLD).child(ev.repo.clone()))
-                            .child(div().text_color(hsla(palette.mute)).child(ev.kind.clone()))
-                            .child(div().text_color(detail_color).child(desc.detail)),
-                    )
+                    .child(render_event_summary(ev, &desc, detail_color, palette))
                     .child(
                         div()
                             .text_size(px(11.0))

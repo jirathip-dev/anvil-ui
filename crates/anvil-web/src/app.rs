@@ -232,7 +232,7 @@ fn HeaderBar() -> impl IntoView {
                         <button
                             type="button"
                             title="search code (/ or ⌘k)"
-                            on:click=move |_| ctx.sheet.set(Some(ActiveSheet::Search))
+                            on:click=move |_| ctx.trigger_search()
                         >
                             "/"
                         </button>

@@ -116,7 +116,7 @@ public struct DiffViewerView: View {
 
                 if truncated {
                     Text("diff truncated by the server")
-                        .anvilMono(12, weight: .semibold)
+                        .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(palette.amber)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .anvilCard(palette, highlighted: palette.amber.opacity(0.6))
@@ -413,7 +413,7 @@ public struct DiffViewerView: View {
                             .foregroundStyle(palette.fg)
                         if showLocation, let side = comment.side, let line = comment.line {
                             Text("on \(side) line \(line)")
-                                .anvilMono(11)
+                                .font(.system(size: 11))
                                 .foregroundStyle(palette.mute)
                         }
                         Text("· \(AnvilFormatter.ago(comment.createdAt))")

@@ -18,7 +18,9 @@ use crate::model::theme::Palette;
 
 use super::AnvilApp;
 use super::markdown::{render_markdown, render_md_composer};
-use super::style::{bracket_btn, card, empty_line, error_line, hsla, pill, styled_code_line};
+use super::style::{
+    MONO_FONT, bracket_btn, card, empty_line, error_line, hsla, pill, styled_code_line,
+};
 
 /// Inline comment rendering context passed into [`render_diff_files`] for PR files tabs.
 pub struct InlineDiffContext<'a> {
@@ -307,6 +309,7 @@ fn render_hunk(
             .px(px(10.0))
             .py(px(4.0))
             .bg(hsla(palette.card))
+            .font_family(MONO_FONT)
             .text_size(px(11.0))
             .text_color(hsla(palette.info))
             .child(hunk.header.clone()),
@@ -351,6 +354,7 @@ fn render_unified_line(
         return div()
             .px(px(10.0))
             .py(px(2.0))
+            .font_family(MONO_FONT)
             .text_size(px(11.0))
             .text_color(hsla(palette.mute))
             .child(line.text.clone());
@@ -363,6 +367,7 @@ fn render_unified_line(
         .flex()
         .flex_row()
         .items_start()
+        .font_family(MONO_FONT)
         .text_size(px(12.0))
         .bg(hsla(bg))
         .child(gutter_cell(
@@ -420,6 +425,7 @@ fn render_split_row(
         return div()
             .px(px(10.0))
             .py(px(2.0))
+            .font_family(MONO_FONT)
             .text_size(px(11.0))
             .text_color(hsla(palette.mute))
             .child(meta.clone());
@@ -430,6 +436,7 @@ fn render_split_row(
         .w_full()
         .flex()
         .flex_row()
+        .font_family(MONO_FONT)
         .text_size(px(12.0))
         .child(render_split_half(
             row.left.as_ref(),

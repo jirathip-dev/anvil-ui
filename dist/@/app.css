@@ -8,7 +8,7 @@
 --add-em:color-mix(in srgb,var(--g) 32%,transparent);--del-em:color-mix(in srgb,var(--r) 32%,transparent)}
 *{box-sizing:border-box}
 html,body{margin:0;background:var(--bg);color:var(--fg)}
-body{font:var(--fs)/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow-wrap:anywhere;-webkit-text-size-adjust:100%}
+body{font:var(--fs)/1.5 system-ui,-apple-system,sans-serif;overflow-wrap:anywhere;-webkit-text-size-adjust:100%}
 #app{padding:0 var(--s3) calc(var(--hit) + var(--s3) + env(safe-area-inset-bottom))}
 a{color:var(--link);text-decoration:none}
 a:hover{text-decoration:underline}
@@ -19,8 +19,8 @@ header .crumb .b{color:var(--fg);font-weight:700}
 .sep{color:var(--mute)}
 #dot{width:8px;height:8px;border-radius:50%;background:var(--mute);flex:none;margin:0 var(--s2)}
 #dot.live{background:var(--g)}#dot.retry{background:var(--a)}#dot.down{background:var(--r)}
-button,.btn{font:inherit;background:transparent;border:0;color:var(--l);height:var(--ctl);padding:0 1ch;border-radius:0;text-transform:lowercase;cursor:pointer;line-height:var(--ctl);display:inline-block;white-space:nowrap;text-decoration:none}
-button::before,.btn::before{content:"["}button::after,.btn::after{content:"]"}
+button,.btn{font:inherit;background:transparent;border:0;color:var(--l);height:var(--ctl);padding:0 1ch;border-radius:0;text-transform:none;cursor:pointer;line-height:var(--ctl);display:inline-block;white-space:nowrap;text-decoration:none}
+button::before,.btn::before{content:none}button::after,.btn::after{content:none}
 button:active,.btn:active,button.on,.btn.on{background:var(--l);color:var(--bg)}
 .btn:hover{text-decoration:none}
 button.warn{color:var(--a)}button.bad{color:var(--r)}
@@ -91,7 +91,7 @@ pre.msg{white-space:pre-wrap;color:var(--mute);margin:var(--s2) 0}
 nav{position:fixed;left:0;right:0;bottom:0;display:flex;justify-content:space-around;border-top:1px solid var(--line);background:var(--bg);height:calc(var(--hit) + env(safe-area-inset-bottom));padding-bottom:env(safe-area-inset-bottom);align-items:center;z-index:3}
 nav a{color:var(--mute);padding:0 2px;line-height:var(--hit)}
 nav a:hover{text-decoration:none}
-nav a::before{content:"["}nav a::after{content:"]"}
+nav a::before{content:none}nav a::after{content:none}
 nav a.on{box-shadow:inset 0 2px var(--l);color:var(--l)}
 nav a.on .t{background:var(--l);color:var(--bg)}
 nav .n{color:var(--r);font-weight:700}
@@ -138,7 +138,7 @@ h3.hits{margin:var(--s3) 0 0;font-size:var(--fs-meta);color:var(--mute);font-wei
 .hitfile{margin-top:var(--s2);color:var(--fg);font-weight:700;overflow-wrap:anywhere}
 .row.hit.line{min-height:0;align-items:baseline}
 .row.hit .ln{color:var(--mute);min-width:5ch;text-align:right;flex:none}
-.row.hit code{font:inherit;font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere}
+.row.hit code{font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere}
 mark{background:color-mix(in srgb,var(--a) 35%,transparent);color:inherit}
 .readme{margin-top:var(--s3)}
 /* stats: bars are SVG rects coloured by scheme token; .k-* also colours legend dots */
@@ -171,3 +171,6 @@ table.st th:first-child,table.st td:first-child{text-align:left}
   .sheet{left:50%;right:auto;width:560px;transform:translateX(-50%)}
   .sheet.find{top:10vh;width:720px;max-height:75vh;border:1px solid var(--edge);border-radius:12px}
 }
+
+button,.btn,nav a{border-radius:8px}
+code,pre,kbd,.sha,.diff,.code,.ln,.mono{font-family:ui-monospace,Menlo,monospace}

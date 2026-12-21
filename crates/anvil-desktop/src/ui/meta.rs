@@ -15,8 +15,8 @@ use crate::model::theme::Palette;
 use super::AnvilApp;
 use super::input::{InputTarget, text_field_box};
 use super::style::{
-    bracket_btn, card, check_color, empty_line, error_line, f32_from_pct, hsla, load_gate, pill,
-    proportional_bar, ratio_f32, section_heading,
+    MONO_FONT, bracket_btn, card, check_color, empty_line, error_line, f32_from_pct, hsla,
+    load_gate, pill, proportional_bar, ratio_f32, section_heading,
 };
 
 /// Renders the full Code Search page (scoped to one repo or all repos).
@@ -193,7 +193,12 @@ fn render_line_match(
         .unwrap_or_else(|| "main".to_owned());
     let rest = format!("{default_ref}/{}", m.path);
     let line_no = m.line;
-    let mut text_row = div().flex().flex_row().flex_wrap().text_size(px(12.0));
+    let mut text_row = div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .font_family(MONO_FONT)
+        .text_size(px(12.0));
     for (seg, is_hit) in match_segments(m.text.trim(), query) {
         if is_hit {
             text_row = text_row.child(
@@ -229,9 +234,12 @@ fn render_line_match(
         }))
         .child(
             div()
+                .flex()
+                .flex_row()
                 .text_size(px(11.0))
                 .text_color(hsla(palette.link))
-                .child(format!("{}/{}:L{line_no}", m.repo, m.path)),
+                .child(format!("{}/{}", m.repo, m.path))
+                .child(div().font_family(MONO_FONT).child(format!(":L{line_no}"))),
         )
         .child(text_row)
 }
@@ -300,9 +308,14 @@ fn render_stats_header(
                 .gap(px(8.0))
                 .text_size(px(12.0))
                 .child(pill(report.git_ref.clone(), hsla(palette.accent)))
+                .child(
+                    div()
+                        .font_family(MONO_FONT)
+                        .text_color(hsla(palette.info))
+                        .child(short_sha(&report.stats.commit)),
+                )
                 .child(div().text_color(hsla(palette.mute)).child(format!(
-                    "{} · {} files · {} loc · computed {}",
-                    short_sha(&report.stats.commit),
+                    "· {} files · {} loc · computed {}",
                     format_count(report.stats.files),
                     format_count(report.stats.loc.total_loc),
                     ago(report.computed_at, now_secs)
@@ -823,12 +836,14 @@ fn render_mirror_card(
     if let Some(DoneBanner::MirrorPushed { branch, sha }) = &app.ui.done {
         box_el = box_el.child(
             div()
+                .flex()
+                .flex_row()
+                .items_center()
                 .text_size(px(12.0))
                 .text_color(hsla(palette.ok))
-                .child(format!(
-                    "✓ pushed {branch} ({}) — leak check passed",
-                    short_sha(sha)
-                )),
+                .child(format!("✓ pushed {branch} ("))
+                .child(div().font_family(MONO_FONT).child(short_sha(sha)))
+                .child(") — leak check passed"),
         );
     }
     if let Some(e) = err {

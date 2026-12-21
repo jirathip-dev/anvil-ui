@@ -181,7 +181,7 @@ public struct AnvilRootView: View {
                         ProgressView().controlSize(.small)
                     } else if store.sortedRepos.isEmpty {
                         Text("no repos")
-                            .anvilMono(12)
+                            .font(.system(size: 12))
                             .foregroundStyle(palette.mute)
                     } else {
                         ForEach(store.sortedRepos, id: \.name) { repo in
@@ -252,7 +252,7 @@ public struct AnvilRootView: View {
         ToolbarItem(placement: .automatic) {
             LiveStatusDot(state: store.connectionState)
         }
-        if store.capabilities.supportsBrowse {
+        if store.capabilities.supportsBrowse && (useSplitView ? padSidebarSelection != .search : phoneTab != .search) {
             ToolbarItem(placement: .automatic) {
                 Button {
                     showGlobalSearch = true

@@ -322,7 +322,7 @@ fn render_prefs_scheme_and_diff(ctx: AppCtx) -> AnyView {
                         class:on=move || ctx.prefs.get().scheme == choice
                         on:click=move |_| ctx.update_prefs(|p| p.scheme = choice)
                     >
-                        {choice.label()}
+                        {choice.display_name()}
                     </button>
                 })
                 .collect_view()}

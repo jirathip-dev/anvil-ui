@@ -285,13 +285,13 @@ fn render_mirror_form(ctx: AppCtx, repo: StoredValue<String>, mirror: MirrorStat
 fn render_mirror_result(res: Result<MirrorPushResult, String>, mirror: MirrorState) -> AnyView {
     match res {
         Ok(ok) => {
-            let msg = format!(
-                "pushed {} ({}) → {}",
-                mirror.branch.get_untracked(),
-                short_sha(&ok.sha),
-                mirror.remote.get_untracked()
-            );
-            view! { <div class="card"><div class="ok">{msg}</div></div> }.into_any()
+            let lead = format!("pushed {} (", mirror.branch.get_untracked());
+            let tail = format!(") → {}", mirror.remote.get_untracked());
+            let sha = short_sha(&ok.sha);
+            view! {
+                <div class="card"><div class="ok">{lead}<span class="sha">{sha}</span>{tail}</div></div>
+            }
+            .into_any()
         }
         Err(err) => {
             let hits = parse_leak_hits(&err).unwrap_or_default();

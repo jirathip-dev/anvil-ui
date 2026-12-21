@@ -47,7 +47,7 @@ public struct IssuesView: View {
                         showNewIssue = true
                     } label: {
                         Label("New", systemImage: "plus")
-                            .anvilMono(12, weight: .semibold)
+                            .font(.system(size: 12, weight: .semibold))
                     }
                     .buttonStyle(.borderedProminent)
                 }
@@ -74,18 +74,18 @@ public struct IssuesView: View {
                                     VStack(alignment: .leading, spacing: 4) {
                                         HStack(spacing: 5) {
                                             Text("#\(issue.number)")
+                                                .anvilMono(13)
                                                 .foregroundStyle(palette.mute)
                                             Text(issue.title)
-                                                .fontWeight(.semibold)
+                                                .font(.system(size: 13, weight: .semibold))
                                                 .foregroundStyle(palette.fg)
                                         }
-                                        .anvilMono(13)
                                         .multilineTextAlignment(.leading)
 
                                         LabelPillsView(issue.labels)
 
                                         Text("opened \(AnvilFormatter.ago(issue.createdAt)) · updated \(AnvilFormatter.ago(issue.updatedAt))")
-                                            .anvilMono(11)
+                                            .font(.system(size: 11))
                                             .foregroundStyle(palette.mute)
                                     }
                                     Spacer()
@@ -163,7 +163,7 @@ struct NewIssueSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     TextField("Title", text: titleBinding)
-                        .anvilMono(14, weight: .semibold)
+                        .font(.system(size: 14, weight: .semibold))
                         .padding(10)
                         .background(palette.card, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(palette.edge, lineWidth: 1))
@@ -179,7 +179,7 @@ struct NewIssueSheet: View {
                     }
 
                     TextField("labels, comma separated", text: labelsBinding)
-                        .anvilMono(13)
+                        .font(.system(size: 13))
                         .autocorrectionDisabled()
                         #if os(iOS)
                         .textInputAutocapitalization(.never)

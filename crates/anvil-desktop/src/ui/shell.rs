@@ -154,7 +154,7 @@ fn render_header_controls(
                 false,
                 false,
             )
-            .on_click(cx.listener(|this, _, _, cx| this.open_search_sheet(cx))),
+            .on_click(cx.listener(|this, _, _, cx| this.trigger_search(cx))),
         );
     }
     controls
@@ -440,7 +440,7 @@ fn tab_item(
         .items_center()
         .gap(px(4.0))
         .on_click(cx.listener(move |this, _, _, cx| this.navigate(target.clone(), cx)))
-        .child(format!("[{label}]"));
+        .child(label.to_string());
     if let Some(count) = badge {
         let badge_color = if active {
             hsla(palette.bg)

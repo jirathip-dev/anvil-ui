@@ -25,6 +25,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- Refresh Light and Dark appearance, navigation and Whisper app icons (#66).
 - Single-repo routes now skip eager `/api/v1/repos` fetches and render immediately in parallel with capability
   detection, and `dist/index.html` loads a single zero-dependency bundle (`dist/@/app.bundle.js`, built by
   `scripts/bundle-ui.mjs`) instead of a 43-file ES module waterfall (#52).

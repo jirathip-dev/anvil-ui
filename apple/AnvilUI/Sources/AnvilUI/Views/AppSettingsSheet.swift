@@ -29,7 +29,7 @@ public struct AppSettingsSheet: View {
             Form {
                 Section("Anvil Server") {
                     TextField("http://127.0.0.1:7781", text: $serverURL)
-                        .anvilMono(13)
+                        .font(.system(size: 13))
                         .autocorrectionDisabled()
                         #if os(iOS)
                         .textInputAutocapitalization(.never)
@@ -55,7 +55,7 @@ public struct AppSettingsSheet: View {
                                 ProgressView().controlSize(.small)
                             } else {
                                 Text("Test Connection")
-                                    .anvilMono(12, weight: .semibold)
+                                    .font(.system(size: 12, weight: .semibold))
                             }
                         }
                         .disabled(isTesting)
@@ -73,7 +73,7 @@ public struct AppSettingsSheet: View {
 
                 Section("Identity") {
                     TextField("Name on comments", text: $actor)
-                        .anvilMono(13)
+                        .font(.system(size: 13))
                         .autocorrectionDisabled()
                         #if os(iOS)
                         .textInputAutocapitalization(.never)
@@ -99,7 +99,7 @@ public struct AppSettingsSheet: View {
                         step: 20
                     ) {
                         Text("Collapse files over \(collapseLines) lines")
-                            .anvilMono(12)
+                            .font(.system(size: 12))
                     }
                 }
 

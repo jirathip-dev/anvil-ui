@@ -15,7 +15,8 @@ use super::AnvilApp;
 use super::code::ref_switcher;
 use super::diffview::render_diff_files;
 use super::style::{
-    bracket_btn, card, empty_line, hsla, list_row, load_gate, pill, section_heading, state_color,
+    MONO_FONT, bracket_btn, card, empty_line, hsla, list_row, load_gate, pill, section_heading,
+    state_color,
 };
 
 const COMMITS_PAGE_SIZE: usize = 50;
@@ -159,6 +160,7 @@ pub(crate) fn render_commit(
     if !c.body.trim().is_empty() {
         root = root.child(
             card(palette, false)
+                .font_family(MONO_FONT)
                 .text_size(px(12.0))
                 .child(c.body.trim().to_owned()),
         );
@@ -193,7 +195,12 @@ fn render_commit_meta(
         .text_color(hsla(palette.mute))
         .child(c.author_name.clone())
         .child(ago(c.author_time, now_secs))
-        .child(div().text_color(hsla(palette.info)).child(c.sha.clone()));
+        .child(
+            div()
+                .font_family(MONO_FONT)
+                .text_color(hsla(palette.info))
+                .child(c.sha.clone()),
+        );
     for (idx, parent) in c.parents.iter().enumerate() {
         let target = Route::Commit {
             repo: repo.to_owned(),
@@ -202,10 +209,14 @@ fn render_commit_meta(
         meta = meta.child(
             div()
                 .id(SharedString::from(format!("par-{idx}")))
+                .flex()
+                .flex_row()
+                .gap(px(4.0))
                 .text_color(hsla(palette.link))
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _, _, cx| this.navigate(target.clone(), cx)))
-                .child(format!("parent {}", short_sha(parent))),
+                .child("parent")
+                .child(div().font_family(MONO_FONT).child(short_sha(parent))),
         );
     }
     meta.child(
@@ -496,6 +507,7 @@ fn render_branch_row(
                         .text_color(hsla(palette.mute))
                         .child(
                             div()
+                                .font_family(MONO_FONT)
                                 .text_color(hsla(palette.info))
                                 .child(short_sha(&br.sha)),
                         )
@@ -615,6 +627,7 @@ fn render_commit_rows(
                 )
                 .child(
                     div()
+                        .font_family(MONO_FONT)
                         .text_size(px(12.0))
                         .text_color(hsla(palette.info))
                         .child(short),

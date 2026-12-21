@@ -183,9 +183,9 @@ fn render_branch_row(repo: &str, default_branch: &str, b: Branch, now: i64) -> A
         .to_href();
         (format!("+{} -{}", b.ahead, b.behind), href)
     });
+    let sha = short_sha(&b.sha);
     let sub = format!(
-        "{} · {} · {} · {}",
-        short_sha(&b.sha),
+        " · {} · {} · {}",
         b.summary,
         b.author,
         ago(b.timestamp, now)
@@ -202,7 +202,7 @@ fn render_branch_row(repo: &str, default_branch: &str, b: Branch, now: i64) -> A
                     " "
                     {protected.then(|| view! { <span class="tag warn">"protected"</span> })}
                 </span>
-                <span class="rs">{sub}</span>
+                <span class="rs"><span class="sha">{sha}</span>{sub}</span>
             </a>
             {cmp_pair.map(|(ab, href)| view! { <a class="rv ab" href=href>{ab}</a> })}
             <a class="btn" href=log_href>"log"</a>

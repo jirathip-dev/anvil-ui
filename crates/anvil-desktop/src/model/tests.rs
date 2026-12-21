@@ -31,7 +31,9 @@ use super::fmt::{
     match_segments, parse_labels, plural, short_sha,
 };
 use super::highlight::{SyntaxLang, TokenKind, highlight_diff_line, highlight_line};
-use super::keys::{GO_CHORD_TIMEOUT_MS, GoTarget, KeyAction, KeyInput, KeyState, step};
+use super::keys::{
+    GO_CHORD_TIMEOUT_MS, GoTarget, KeyAction, KeyInput, KeyState, SearchTarget, step,
+};
 use super::route::{NavHistory, PrTab, Route, Section};
 use super::theme::Palette;
 
@@ -120,7 +122,7 @@ fn config_temporary_overrides_are_not_persisted() {
     let reloaded = load_prefs(&path);
     assert_eq!(reloaded.server_url, "http://saved.local:4100");
     assert_eq!(reloaded.actor, "saved-actor");
-    assert_eq!(reloaded.scheme, SchemeChoice::Paper);
+    assert_eq!(reloaded.scheme, SchemeChoice::CleanLight);
     assert_eq!(reloaded.diff, DiffMode::Split);
 
     // Explicitly saving a new URL persists URL while keeping untouched actor override temporary.
@@ -152,7 +154,13 @@ fn prefs_roundtrip_and_sanitization() {
     );
     assert!(save_prefs(&path, &prefs).is_ok());
     let loaded = load_prefs(&path);
-    assert_eq!(loaded, prefs);
+    assert_eq!(
+        loaded,
+        Prefs {
+            scheme: SchemeChoice::CleanLight,
+            ..prefs.clone()
+        }
+    );
 
     let out_of_range = Prefs {
         collapse_lines: MAX_COLLAPSE_LINES + 99,
@@ -385,6 +393,19 @@ fn ui_state_sheet_guard_and_mirror_push_validation() {
         validate_mirror_push(" git@host:o/r.git ", None, "staging"),
         Ok(("git@host:o/r.git".into(), "staging".into()))
     );
+}
+
+#[test]
+fn search_action_focuses_page_field_on_search_route_instead_of_opening_sheet() {
+    let mut ui = UiState::new(Prefs::default(), LaunchOverrides::default());
+    assert_eq!(ui.search_target(true), SearchTarget::OpenSheet);
+    assert_eq!(ui.search_target(false), SearchTarget::Unavailable);
+    assert!(ui.navigate(Route::Search {
+        repo: Some("anvil".into()),
+        query: "fn main".into(),
+    }));
+    assert_eq!(ui.search_target(true), SearchTarget::FocusPage);
+    assert_eq!(ui.search_target(false), SearchTarget::Unavailable);
 }
 
 #[test]
@@ -1363,4 +1384,189 @@ fn gpui_launch_detaches_open_window_and_activates_app() {
             && ui_src.contains("cx.quit()"),
         "launch() must quit cleanly when the last window closes"
     );
+}
+
+fn extract_fn_body<'a>(src: &'a str, marker: &str) -> Option<&'a str> {
+    let start = src.find(marker)?;
+    let tail = &src[start..];
+    let open_rel = tail.find('{')?;
+    let mut depth = 0usize;
+    let mut end_rel = tail.len();
+    for (idx, ch) in tail[open_rel..].char_indices() {
+        match ch {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    end_rel = open_rel + idx + 1;
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    Some(&tail[..end_rel])
+}
+
+const DESKTOP_MONO_TARGETS: &[(&str, &str, &str)] = &[
+    (
+        "code.rs",
+        include_str!("../ui/code.rs"),
+        "fn render_blob_code_lines(",
+    ),
+    (
+        "code.rs",
+        include_str!("../ui/code.rs"),
+        "fn render_tree_header(",
+    ),
+    (
+        "code.rs",
+        include_str!("../ui/code.rs"),
+        "fn render_tree_entries(",
+    ),
+    (
+        "diffview.rs",
+        include_str!("../ui/diffview.rs"),
+        "fn render_hunk(",
+    ),
+    (
+        "diffview.rs",
+        include_str!("../ui/diffview.rs"),
+        "fn render_unified_line(",
+    ),
+    (
+        "diffview.rs",
+        include_str!("../ui/diffview.rs"),
+        "fn render_split_row(",
+    ),
+    (
+        "markdown.rs",
+        include_str!("../ui/markdown.rs"),
+        "fn render_code_block(",
+    ),
+    (
+        "markdown.rs",
+        include_str!("../ui/markdown.rs"),
+        "fn render_one_span(",
+    ),
+    (
+        "commits.rs",
+        include_str!("../ui/commits.rs"),
+        "fn render_commit(",
+    ),
+    (
+        "commits.rs",
+        include_str!("../ui/commits.rs"),
+        "fn render_commit_meta(",
+    ),
+    (
+        "commits.rs",
+        include_str!("../ui/commits.rs"),
+        "fn render_commit_rows(",
+    ),
+    (
+        "commits.rs",
+        include_str!("../ui/commits.rs"),
+        "fn render_branch_row(",
+    ),
+    (
+        "meta.rs",
+        include_str!("../ui/meta.rs"),
+        "fn render_line_match(",
+    ),
+    (
+        "meta.rs",
+        include_str!("../ui/meta.rs"),
+        "fn render_stats_header(",
+    ),
+    (
+        "meta.rs",
+        include_str!("../ui/meta.rs"),
+        "fn render_mirror_card(",
+    ),
+    (
+        "prs.rs",
+        include_str!("../ui/prs.rs"),
+        "fn render_closed_merge_box(",
+    ),
+    ("prs.rs", include_str!("../ui/prs.rs"), "fn rail_link_kv("),
+    (
+        "prs.rs",
+        include_str!("../ui/prs.rs"),
+        "fn render_pr_checks(",
+    ),
+    (
+        "sheets.rs",
+        include_str!("../ui/sheets.rs"),
+        "fn render_help_sheet(",
+    ),
+    (
+        "sheets.rs",
+        include_str!("../ui/sheets.rs"),
+        "fn render_promote_progress(",
+    ),
+    // Event feeds render `describe_event(..).sha` as a separate monospace element.
+    (
+        "repos.rs",
+        include_str!("../ui/repos.rs"),
+        "fn render_event_summary(",
+    ),
+    (
+        "prs.rs",
+        include_str!("../ui/prs.rs"),
+        "fn render_pr_timeline(",
+    ),
+];
+
+#[test]
+fn desktop_typography_uses_system_sans_root_and_mono_for_code_views() {
+    let style_src = include_str!("../ui/style.rs");
+    assert!(
+        style_src.contains("const UI_FONT: &str = \".SystemUIFont\";"),
+        "desktop style must define UI_FONT using GPUI's macOS system sans font"
+    );
+    assert!(
+        style_src.contains("const MONO_FONT: &str = \"SF Mono\";"),
+        "desktop style must define MONO_FONT for code/diff/SHA/search views"
+    );
+
+    let root_render = extract_fn_body(include_str!("../ui/mod.rs"), "fn render(");
+    assert!(
+        root_render
+            .is_some_and(|b| b.contains(".font_family(UI_FONT)") && !b.contains("MONO_FONT")),
+        "desktop root view must apply system sans UI_FONT and not MONO_FONT"
+    );
+
+    for (name, src) in [
+        ("shell.rs", include_str!("../ui/shell.rs")),
+        ("issues.rs", include_str!("../ui/issues.rs")),
+        ("input.rs", include_str!("../ui/input.rs")),
+    ] {
+        assert!(
+            !src.contains("MONO_FONT"),
+            "ordinary UI chrome module {name} must inherit UI_FONT and not use MONO_FONT"
+        );
+    }
+    let repos_src = include_str!("../ui/repos.rs");
+    for fn_sig in ["fn render_repos(", "fn render_repo_row("] {
+        assert!(
+            extract_fn_body(repos_src, fn_sig).is_some_and(|b| !b.contains("MONO_FONT")),
+            "repos.rs `{fn_sig}` must stay in system sans UI_FONT"
+        );
+    }
+
+    for (file, src, fn_sig) in DESKTOP_MONO_TARGETS {
+        assert!(
+            extract_fn_body(src, fn_sig).is_some_and(|b| b.contains(".font_family(MONO_FONT)")),
+            "{file} `{fn_sig}` must apply .font_family(MONO_FONT)"
+        );
+    }
+
+    let diff_src = include_str!("../ui/diffview.rs");
+    for fn_sig in ["fn render_file_header(", "fn render_inline_thread("] {
+        assert!(
+            extract_fn_body(diff_src, fn_sig).is_some_and(|b| !b.contains("MONO_FONT")),
+            "diffview.rs `{fn_sig}` must stay in system sans UI_FONT"
+        );
+    }
 }

@@ -42,7 +42,10 @@ pub use helpers::{
 };
 pub use highlight::{HighlightSpan, SyntaxLang, TokenKind, highlight_diff_line, highlight_line};
 pub use http::{AnvilClient, ClientConfig, encode_path, encode_segment};
-pub use keys::{GO_CHORD_TIMEOUT_MS, GoTarget, HELP_ENTRIES, KeyAction, KeyInput, KeyState, step};
+pub use keys::{
+    GO_CHORD_TIMEOUT_MS, GoTarget, HELP_ENTRIES, KeyAction, KeyInput, KeyState, SearchTarget,
+    search_target, step,
+};
 pub use markdown::{
     MdBlock, MdContext, MdLinkTarget, MdListItem, MdSpan, parse_inlines, parse_markdown,
 };

@@ -146,6 +146,7 @@ pub(crate) fn load_prefs(path: &std::path::Path) -> Prefs {
         return Prefs::default();
     };
     let mut prefs = serde_json::from_slice::<Prefs>(&bytes).unwrap_or_default();
+    prefs.scheme = prefs.scheme.appearance();
     prefs.sanitize();
     prefs
 }

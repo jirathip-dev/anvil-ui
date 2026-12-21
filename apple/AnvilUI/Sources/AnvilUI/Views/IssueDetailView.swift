@@ -39,7 +39,7 @@ public struct IssueDetailView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
                             Text(issue.title)
-                                .anvilMono(16, weight: .bold)
+                                .font(.system(size: 16, weight: .bold))
                                 .foregroundStyle(palette.fg)
                             Text("#\(issue.number)")
                                 .anvilMono(14)
@@ -49,11 +49,11 @@ public struct IssueDetailView: View {
                         HStack(spacing: 8) {
                             StatePill.forState(issue.state)
                             Text("opened \(AnvilFormatter.ago(issue.createdAt))")
-                                .anvilMono(11)
+                                .font(.system(size: 11))
                                 .foregroundStyle(palette.mute)
                             if let closedAt = issue.closedAt {
                                 Text("closed \(AnvilFormatter.ago(closedAt))")
-                                    .anvilMono(11)
+                                    .font(.system(size: 11))
                                     .foregroundStyle(palette.mute)
                             }
                         }
@@ -81,7 +81,7 @@ public struct IssueDetailView: View {
                     Group {
                         if issue.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                             Text("no description")
-                                .anvilMono(13)
+                                .font(.system(size: 13))
                                 .foregroundStyle(palette.mute)
                         } else {
                             MarkdownBlockView(issue.body)
@@ -224,7 +224,7 @@ struct EditIssueSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     TextField("Title", text: $title)
-                        .anvilMono(14, weight: .semibold)
+                        .font(.system(size: 14, weight: .semibold))
                         .padding(10)
                         .background(palette.card, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(palette.edge, lineWidth: 1))
@@ -240,7 +240,7 @@ struct EditIssueSheet: View {
                     }
 
                     TextField("labels, comma separated", text: $labelsText)
-                        .anvilMono(13)
+                        .font(.system(size: 13))
                         .autocorrectionDisabled()
                         #if os(iOS)
                         .textInputAutocapitalization(.never)
