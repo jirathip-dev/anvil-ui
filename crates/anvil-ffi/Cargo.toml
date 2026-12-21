@@ -29,7 +29,7 @@ bindgen = ["uniffi/cli"]
 anvil-client.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "net", "time"] }
 uniffi.workspace = true
 
 [dev-dependencies]

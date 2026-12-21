@@ -1,15 +1,14 @@
 //! Pull Requests list and PR detail views (Conversation, Files + inline diff, Checks).
 
 use anvil_client::{
-    AppState, CheckRun, ForgeEvent, IssueComment, PrDetailState, PullRequest, classify_check_state,
-    group_inline_comments, is_protected_base, sort_checks, summarize_checks,
+    AppState, CheckRun, ForgeEvent, IssueComment, MdContext, PrDetailState, PullRequest,
+    classify_check_state, group_inline_comments, is_protected_base, sort_checks, summarize_checks,
 };
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Div, FontWeight, SharedString, div, px};
 
 use crate::model::controller::{ActiveSheet, BusyAction, issue_comment_draft_key};
 use crate::model::fmt::{ago, describe_event, filter_matches, short_sha};
-use crate::model::markdown::MdContext;
 use crate::model::route::{PrTab, Route};
 use crate::model::theme::Palette;
 
@@ -402,6 +401,7 @@ fn render_pr_conversation(
         git_ref: Some(pr.head_branch.clone()),
         base_dir: String::new(),
         commits_enabled: state.capabilities.supports_browse(),
+        ..MdContext::default()
     };
     let all_comments = detail.comments.data.as_deref().unwrap_or(&[]);
     let general: Vec<&IssueComment> = all_comments
@@ -781,6 +781,7 @@ fn render_pr_files(
         git_ref: Some(pr.head_branch.clone()),
         base_dir: String::new(),
         commits_enabled: true,
+        ..MdContext::default()
     };
     let inline = InlineDiffContext {
         repo: &pr.repo,

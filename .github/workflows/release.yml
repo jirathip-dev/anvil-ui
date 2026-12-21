@@ -47,10 +47,15 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.SHA }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: verify dist WASM bundle
+        run: node scripts/check-ui.mjs
       - name: package
         run: |
-          # dist/ unpacks as dist/, ready for `anvil serve --ui-dir <dir>/dist`; fixed owner and mtime keep it
-          # reproducible for one commit.
+          # dist/ unpacks as dist/ (index.html, /@/app.css, /@/anvil_web.js, /@/anvil_web_bg.wasm, schemes, PWA),
+          # ready for `anvil serve --ui-dir <dir>/dist`; fixed owner and mtime keep it reproducible for one commit.
           tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$(git log -1 --format=%ct)" \
             -cf - dist | gzip -n > anvil-ui-dist.tar.gz
           sha256sum anvil-ui-dist.tar.gz > SHA256SUMS.web

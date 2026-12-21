@@ -4,98 +4,14 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+pub(crate) use anvil_client::{
+    DEFAULT_COLLAPSE_LINES, DiffMode, SchemeChoice, clamp_collapse_lines,
+};
+
 /// Default local Anvil server URL.
 pub(crate) const DEFAULT_SERVER_URL: &str = "http://127.0.0.1:4100";
 /// Default actor/author name sent on writes.
 pub(crate) const DEFAULT_ACTOR: &str = "ui";
-/// Default diff auto-collapse threshold in lines (matches Web UI `prefs.collapse`).
-pub(crate) const DEFAULT_COLLAPSE_LINES: u64 = 400;
-/// Minimum configurable diff auto-collapse threshold (matches Web UI `prefs.collapse`).
-pub(crate) const MIN_COLLAPSE_LINES: u64 = 20;
-/// Maximum configurable diff auto-collapse threshold (matches Web UI `prefs.collapse`).
-pub(crate) const MAX_COLLAPSE_LINES: u64 = 100_000;
-
-/// Clamps a diff auto-collapse threshold to the supported range.
-#[must_use]
-pub(crate) fn clamp_collapse_lines(lines: u64) -> u64 {
-    lines.clamp(MIN_COLLAPSE_LINES, MAX_COLLAPSE_LINES)
-}
-
-/// User-selectable color scheme matching `dist/@/lib/scheme.js`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum SchemeChoice {
-    #[default]
-    Auto,
-    CleanDark,
-    CleanLight,
-    GithubDark,
-    Paper,
-}
-
-impl SchemeChoice {
-    /// All choices in cycle order.
-    pub(crate) const ALL: [Self; 5] = [
-        Self::Auto,
-        Self::CleanDark,
-        Self::CleanLight,
-        Self::GithubDark,
-        Self::Paper,
-    ];
-
-    /// Short display label matching the Web UI settings sheet.
-    #[must_use]
-    pub(crate) const fn label(self) -> &'static str {
-        match self {
-            Self::Auto => "auto",
-            Self::CleanDark => "clean-dark",
-            Self::CleanLight => "clean-light",
-            Self::GithubDark => "github-dark",
-            Self::Paper => "paper",
-        }
-    }
-
-    /// Next scheme in cycle order (`t` shortcut).
-    #[must_use]
-    pub(crate) const fn next(self) -> Self {
-        match self {
-            Self::Auto => Self::CleanDark,
-            Self::CleanDark => Self::CleanLight,
-            Self::CleanLight => Self::GithubDark,
-            Self::GithubDark => Self::Paper,
-            Self::Paper => Self::Auto,
-        }
-    }
-}
-
-/// Diff presentation mode (unified vs. side-by-side split).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum DiffMode {
-    #[default]
-    Unified,
-    Split,
-}
-
-impl DiffMode {
-    /// Short display label.
-    #[must_use]
-    pub(crate) const fn label(self) -> &'static str {
-        match self {
-            Self::Unified => "unified",
-            Self::Split => "split",
-        }
-    }
-
-    /// Toggles between unified and split (`u` shortcut).
-    #[must_use]
-    pub(crate) const fn toggled(self) -> Self {
-        match self {
-            Self::Unified => Self::Split,
-            Self::Split => Self::Unified,
-        }
-    }
-}
 
 /// Persistent desktop preferences (stored in `~/.config/anvil-desktop/prefs.json`).
 ///

@@ -7,12 +7,14 @@ allow = [
     "Apache-2.0 WITH LLVM-exception",
     "BSD-2-Clause",
     "BSD-3-Clause",
+    "BSL-1.0",
     "ISC",
     "MIT",
     "Unicode-3.0",
     "Zlib",
 ]
 exceptions = [
+    { allow = ["CC0-1.0"], crate = "base16" },
     { allow = ["MPL-2.0"], crate = "cbindgen" },
     { allow = ["MPL-2.0"], crate = "dwrote" },
     { allow = ["MPL-2.0"], crate = "option-ext" },
@@ -32,6 +34,9 @@ multiple-versions = "deny"
 wildcards = "deny"
 allow-wildcard-paths = true
 skip = [
+    { crate = "base64@0.22.1", reason = "leptos_server/server_fn 0.8 pull base64 0.22 while reqwest/hyper-util/usvg pull 0.23" },
+    { crate = "convert_case@0.6.0", reason = "config 0.15 inside leptos_config pulls convert_case 0.6 while gpui pulls 0.10 and leptos_macro pulls 0.11" },
+    { crate = "convert_case@0.10.0", reason = "derive_more inside gpui pulls convert_case 0.10 while leptos_macro pulls 0.11" },
     { crate = "foreign-types@0.3.2", reason = "core-text / security-framework pull foreign-types 0.3 while gpui_platform_macos pulls 0.5" },
     { crate = "foreign-types-shared@0.1.1", reason = "paired with foreign-types 0.3" },
     { crate = "getrandom@0.3.4", reason = "rand 0.9 inside gpui pulls getrandom 0.3 while uuid/tempfile pull 0.4" },
@@ -45,6 +50,8 @@ skip = [
     { crate = "serde_spanned@0.6.9", reason = "cbindgen/toml 0.8 pulls serde_spanned 0.6 while workspace toml 1.2 pulls 1.1" },
     { crate = "spin@0.9.9", reason = "gpui transitive deps pull spin 0.9 alongside gpui's direct spin 0.10" },
     { crate = "syn@2.0.119", reason = "uniffi 0.33 proc-macros pull syn 2 while serde/tokio/async-trait pull syn 3" },
+    { crate = "thiserror@1.0.69", reason = "gloo-net 0.6 inside leptos server_fn pulls thiserror 1 while workspace/gpui/leptos pull thiserror 2" },
+    { crate = "thiserror-impl@1.0.69", reason = "paired with thiserror 1.0.69 via gloo-net" },
     { crate = "toml@0.8.23", reason = "cbindgen (build-dep of gpui_platform_apple) pulls toml 0.8 while workspace uses toml 1.2" },
     { crate = "toml_datetime@0.6.11", reason = "paired with toml 0.8 via cbindgen" },
     { crate = "winnow@0.7.15", reason = "paired with toml_edit 0.22 / toml 0.8 via cbindgen" },

@@ -1,6 +1,6 @@
 //! Issues list, new issue creation form, and issue detail view with inline editing and comments.
 
-use anvil_client::{AppState, Issue, IssueDetailState};
+use anvil_client::{AppState, Issue, IssueDetailState, MdContext};
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Div, FontWeight, div, px};
 
@@ -8,7 +8,6 @@ use crate::model::controller::{
     BusyAction, default_branch_for, issue_comment_draft_key, issue_edit_keys, issue_new_keys,
 };
 use crate::model::fmt::{ago, filter_matches};
-use crate::model::markdown::MdContext;
 use crate::model::route::Route;
 use crate::model::theme::Palette;
 
@@ -200,6 +199,7 @@ fn issue_md_ctx(state: &AppState, repo: &str) -> MdContext {
         git_ref: Some(default_branch),
         base_dir: String::new(),
         commits_enabled: state.capabilities.supports_browse(),
+        ..MdContext::default()
     }
 }
 

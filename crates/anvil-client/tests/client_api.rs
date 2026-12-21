@@ -804,3 +804,20 @@ async fn sse_stream_stops_when_cancel_sender_dropped_mid_stream() {
     assert!(states.contains(&ConnectionState::Live));
     assert_eq!(states.last().copied(), Some(ConnectionState::Off));
 }
+
+#[tokio::test]
+async fn detect_capabilities_for_skips_repos_on_single_repo_deep_link() {
+    let server = FakeServer::start().await;
+    let client = AnvilClient::new(ClientConfig::new(&server.url)).unwrap();
+
+    let caps = client.detect_capabilities_for(Some("anvil-ui"), None).await;
+    assert!(caps.has("browse"));
+    assert!(caps.has("protection"));
+
+    let recorded = server.state.rec.lock().unwrap();
+    assert!(
+        !recorded.requests.iter().any(|(k, _)| k == "repos"),
+        "single-repo capability detection must not call /api/v1/repos: {:?}",
+        recorded.requests
+    );
+}

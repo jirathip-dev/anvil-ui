@@ -28,7 +28,7 @@ simpler favicon, and change the manifest and `index.html` colours. No app code c
 | `dist/@/manifest.webmanifest` | `theme_color` and `background_color` → `#152336` |
 | `dist/index.html` | `<meta name="theme-color">` → `#152336` |
 | `docs/pwa.md`, `docs/README.md`, `CHANGELOG.md` | point at G1 and the new navy; the #13 proposals stay as history |
-| `scripts/ui.test.mjs` | the colour and pixel guards below |
+| `scripts/check-ui.mjs` | the PWA and asset integrity guards below (historical JS unit suite was retired in #59) |
 
 **Full-bleed PNGs.** Unchanged mechanism: `icons.sh` rewrites `rx="112"` to `rx="0"` and screenshots the square art.
 G1's art already fills the square (sky, floor band, glow), so the 180/192/512 PNGs need no padding.
@@ -80,5 +80,5 @@ favicon closer to the master (e.g. keep the coal arch), it's a one-file change t
 |---|---|
 | master, favicon and 4 PNGs show G1 | `diff` of `assets/logo/anvil.svg` against the issue's SVG; new test decodes `icon-512.png` and `icon-maskable-512.png` with `zlib` and asserts the top-left pixel is opaque `#152336` (full-bleed, new navy, really re-rendered); PR shows the PNGs and favicon inline |
 | `#152336` in manifest, `index.html`, `icons.sh` | new test: manifest `theme_color`/`background_color`, the `theme-color` meta, the master's tile fill and the `icons.sh` background are all the same colour, so they can't drift apart again |
-| tests and gate pass | `node --test scripts/ui.test.mjs` and `./.gatekeeper/run check`, both green |
+| tests and gate pass | `cargo nextest run --workspace`, `node scripts/check-ui.mjs`, and `./.gatekeeper/run check`, all green |
 | it looks right | headless screenshots of the 180 PNG under an iOS mask, the maskable PNG under a circle mask, and the favicon at 16/32 on dark and light tabs; final check on the owner's phone (remove and re-add to the Home Screen) |

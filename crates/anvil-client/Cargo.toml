@@ -1,6 +1,6 @@
 [package]
 name = "anvil-client"
-description = "Pure-Rust typed HTTP/SSE client, unified diff parser, and state reducer for Anvil's /api/v1 API."
+description = "Pure-Rust typed HTTP/SSE client, unified diff & Markdown parsers, and state reducer for Anvil's /api/v1 API."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -16,15 +16,39 @@ name = "client"
 path = "tests/main.rs"
 
 [dependencies]
-reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+reqwest.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "net", "time"] }
+
 # HTTPS on Apple via Security.framework (no OpenSSL / C crypto cross-compile needed for iOS or Linux CI).
 [target.'cfg(target_vendor = "apple")'.dependencies]
 reqwest = { workspace = true, features = ["native-tls"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys.workspace = true
+wasm-bindgen.workspace = true
+wasm-bindgen-futures.workspace = true
+web-sys = { workspace = true, features = [
+    "AbortController",
+    "AbortSignal",
+    "EventSource",
+    "Headers",
+    "MessageEvent",
+    "Navigator",
+    "ReadableStream",
+    "ReadableStreamDefaultReader",
+    "Request",
+    "RequestInit",
+    "RequestMode",
+    "Response",
+    "Url",
+    "Window",
+] }
 
 [dev-dependencies]
 axum.workspace = true

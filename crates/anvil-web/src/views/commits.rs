@@ -1,0 +1,470 @@
+//! Commits log (`/:repo/commits[/*ref]`), Commit detail (`/:repo/commit/:sha`), and
+//! Compare & Promote (`/:repo/compare/:base...:head`) views.
+
+use anvil_client::{
+    Branch, CommitDetail, CommitLog, CommitSummary, Compare, PrTab, PromotionPair, PullRequest,
+    Route, ago, day, is_protected_base, open_promotion_pr, parse_diff, plural, promotion_pair,
+    short_sha,
+};
+use leptos::prelude::*;
+
+use crate::components::{DiffView, RefPicker};
+use crate::state::{ActiveSheet, AppCtx};
+
+const COMMITS_PAGE: usize = 50;
+
+/// Computes `(newer_href, older_href)` pagination links for `/:repo/commits[/*ref]?skip=N`.
+#[must_use]
+pub fn commit_page_hrefs(
+    repo: &str,
+    git_ref: &str,
+    skip: usize,
+    has_more: bool,
+) -> (Option<String>, Option<String>) {
+    let ref_opt = (!git_ref.is_empty()).then(|| git_ref.to_owned());
+    let newer = (skip > 0).then(|| {
+        Route::Commits {
+            repo: repo.to_owned(),
+            git_ref: ref_opt.clone(),
+            skip: skip.saturating_sub(COMMITS_PAGE),
+        }
+        .to_href()
+    });
+    let older = has_more.then(|| {
+        Route::Commits {
+            repo: repo.to_owned(),
+            git_ref: ref_opt,
+            skip: skip.saturating_add(COMMITS_PAGE),
+        }
+        .to_href()
+    });
+    (newer, older)
+}
+
+/// Renders `/:repo/commits[/*ref]?skip=N` grouped by UTC day with URL-routed pagination links.
+#[component]
+pub fn CommitsView(repo: String, git_ref: Option<String>, skip: usize) -> impl IntoView {
+    let Some(ctx) = use_context::<AppCtx>() else {
+        return view! { <div class="empty">"context unavailable"</div> }.into_any();
+    };
+    if !ctx.caps.get().supports_browse() {
+        return view! { <div class="empty">"commit history is not enabled on this server"</div> }
+            .into_any();
+    }
+
+    let repo_stored = StoredValue::new(repo);
+    let ref_stored = StoredValue::new(git_ref);
+
+    let data = LocalResource::new(move || {
+        let _tick = ctx.tick.get();
+        let client = ctx.client();
+        let r = repo_stored.get_value();
+        let ref_opt = ref_stored.get_value();
+        async move {
+            let branches: Vec<Branch> = client.list_branches(&r).await.unwrap_or_default();
+            let chosen_ref =
+                crate::views::code::resolve_ref_or_default(ctx, &r, ref_opt, &branches).await;
+            let log = client
+                .list_commits(&r, &chosen_ref, skip, COMMITS_PAGE)
+                .await?;
+            Ok::<_, anvil_client::ClientError>((log, branches))
+        }
+    });
+
+    view! {
+        {move || match data.get() {
+            None => view! { <div class="empty">"loading commits..."</div> }.into_any(),
+            Some(Err(err)) => view! { <div class="err">{err.to_string()}</div> }.into_any(),
+            Some(Ok((log, branches))) => {
+                render_commits_body(ctx, &repo_stored.get_value(), skip, log, branches)
+            }
+        }}
+    }
+    .into_any()
+}
+
+fn render_commits_body(
+    ctx: AppCtx,
+    repo: &str,
+    skip: usize,
+    log: CommitLog,
+    branches: Vec<Branch>,
+) -> AnyView {
+    let current_ref = log.git_ref;
+    let r_pick = repo.to_owned();
+    let on_pick = Callback::new(move |next_ref: String| {
+        ctx.navigate_route(&Route::Commits {
+            repo: r_pick.clone(),
+            git_ref: Some(next_ref),
+            skip: 0,
+        });
+    });
+
+    let (newer_href, older_href) = commit_page_hrefs(repo, &current_ref, skip, log.has_more);
+    let show_pager = newer_href.is_some() || older_href.is_some();
+    let grouped = render_grouped_commits(repo, log.commits, ctx.now_secs.get());
+
+    view! {
+        <div class="bar"><RefPicker branches=branches current=current_ref on_pick=on_pick /></div>
+        {if grouped.is_empty() {
+            view! { <div class="empty">"no commits"</div> }.into_any()
+        } else {
+            grouped.into_view().into_any()
+        }}
+        {show_pager.then(|| view! {
+            <div class="bar tight">
+                {newer_href.map(|href| view! { <a class="btn" href=href>"← newer"</a> })}
+                <span class="grow"></span>
+                {older_href.map(|href| view! { <a class="btn" href=href>"older →"</a> })}
+            </div>
+        })}
+    }
+    .into_any()
+}
+
+fn render_grouped_commits(repo: &str, commits: Vec<CommitSummary>, now: i64) -> Vec<AnyView> {
+    let mut out = Vec::new();
+    let mut prev_day = String::new();
+    for c in commits {
+        let d = day(c.author_time);
+        if d != prev_day {
+            prev_day.clone_from(&d);
+            out.push(view! { <div class="day">{d}</div> }.into_any());
+        }
+        out.push(render_commit_row(repo, c, now));
+    }
+    out
+}
+
+fn render_commit_row(repo: &str, c: CommitSummary, now: i64) -> AnyView {
+    let href = Route::Commit {
+        repo: repo.to_owned(),
+        sha: c.sha,
+    }
+    .to_href();
+    let sub = format!("{} · {}", c.author_name, ago(c.author_time, now));
+    view! {
+        <a class="row" href=href>
+            <span class="main">
+                <span class="rt">{c.summary}</span>
+                <span class="rs">{sub}</span>
+            </span>
+            <span class="rv sha">{c.short_sha}</span>
+        </a>
+    }
+    .into_any()
+}
+
+/// Renders `/:repo/commit/:sha`.
+#[component]
+pub fn CommitDetailView(repo: String, sha: String) -> impl IntoView {
+    let Some(ctx) = use_context::<AppCtx>() else {
+        return view! { <div class="empty">"context unavailable"</div> }.into_any();
+    };
+    if !ctx.caps.get().supports_browse() {
+        return view! { <div class="empty">"commit view is not enabled on this server"</div> }
+            .into_any();
+    }
+
+    let repo_stored = StoredValue::new(repo);
+    let sha_stored = StoredValue::new(sha);
+    let data = LocalResource::new(move || {
+        let _tick = ctx.tick.get();
+        let client = ctx.client();
+        let (r, s) = (repo_stored.get_value(), sha_stored.get_value());
+        async move { client.get_commit(&r, &s).await }
+    });
+
+    Effect::new(move |_| {
+        if data.get().is_some() {
+            ctx.notify_anchor_ready();
+        }
+    });
+
+    view! {
+        {move || match data.get() {
+            None => view! { <div class="empty">"loading commit..."</div> }.into_any(),
+            Some(Err(err)) => view! { <div class="err">{err.to_string()}</div> }.into_any(),
+            Some(Ok(detail)) => {
+                render_commit_detail_body(&repo_stored.get_value(), detail, ctx.now_secs.get())
+            }
+        }}
+    }
+    .into_any()
+}
+
+fn render_commit_detail_body(repo: &str, detail: CommitDetail, now: i64) -> AnyView {
+    let c = detail.commit;
+    let files = parse_diff(&detail.diff);
+    let truncated = detail.diff_truncated;
+    let tree_href = Route::tree(repo, &c.sha, "").to_href();
+    let parents: Vec<(String, String)> = c
+        .parents
+        .iter()
+        .map(|p| {
+            let href = Route::Commit {
+                repo: repo.to_owned(),
+                sha: p.clone(),
+            }
+            .to_href();
+            (short_sha(p), href)
+        })
+        .collect();
+
+    view! {
+        <h1 class="title">{c.summary}</h1>
+        <div class="meta">
+            <b>{c.author_name}</b>
+            <span>{ago(c.author_time, now)}</span>
+            <span class="sha">{c.short_sha}</span>
+            {(!parents.is_empty()).then(|| view! {
+                <span>
+                    "parents: "
+                    {parents.into_iter().map(|(lbl, href)| view! { <a class="sha" href=href>{lbl}</a> " " }).collect_view()}
+                </span>
+            })}
+            <span class="grow"></span>
+            <a class="btn" href=tree_href>"browse tree"</a>
+        </div>
+        {(!c.body.trim().is_empty()).then(|| view! { <pre class="msg">{c.body}</pre> })}
+        <DiffView files=files repo=repo.to_owned() git_ref=c.sha truncated=truncated />
+    }
+    .into_any()
+}
+
+/// Returns the validated [`PromotionPair`] only when `(base, head)` is a supported promotion
+/// pair (`staging` → `main`/`master`) and `ahead_by > 0`.
+#[must_use]
+pub fn eligible_promotion_pair(base: &str, head: &str, ahead_by: u64) -> Option<PromotionPair> {
+    if ahead_by == 0 {
+        return None;
+    }
+    promotion_pair(base, head)
+}
+
+async fn fetch_compare_data(
+    client: &anvil_client::AnvilClient,
+    repo: &str,
+    base: &str,
+    head: &str,
+    three_dot: bool,
+) -> Result<(Compare, Option<PullRequest>), anvil_client::ClientError> {
+    let (cmp_res, prs_res) = tokio::join!(
+        client.compare(repo, base, head, three_dot),
+        client.list_prs(repo, true),
+    );
+    let open_pr = prs_res.ok().and_then(|prs| {
+        if let Some(pair) = promotion_pair(base, head) {
+            open_promotion_pr(&prs, &pair).cloned()
+        } else {
+            prs.into_iter()
+                .find(|p| p.state == "open" && p.base_branch == base && p.head_branch == head)
+        }
+    });
+    Ok((cmp_res?, open_pr))
+}
+
+/// Renders `/:repo/compare/:base...:head` with swap, linked PR, one-click Promote sheet, commits,
+/// and diff.
+#[component]
+pub fn CompareView(repo: String, base: String, head: String, three_dot: bool) -> impl IntoView {
+    let Some(ctx) = use_context::<AppCtx>() else {
+        return view! { <div class="empty">"context unavailable"</div> }.into_any();
+    };
+    if !ctx.caps.get().supports_browse() {
+        return view! { <div class="empty">"compare view is not enabled on this server"</div> }
+            .into_any();
+    }
+
+    let repo_stored = StoredValue::new(repo.clone());
+    let base_stored = StoredValue::new(base.clone());
+    let head_stored = StoredValue::new(head.clone());
+
+    let data = LocalResource::new(move || {
+        let _tick = ctx.tick.get();
+        let client = ctx.client();
+        let (r, b, h) = (
+            repo_stored.get_value(),
+            base_stored.get_value(),
+            head_stored.get_value(),
+        );
+        async move { fetch_compare_data(&client, &r, &b, &h, three_dot).await }
+    });
+
+    Effect::new(move |_| {
+        if data.get().is_some() {
+            ctx.notify_anchor_ready();
+        }
+    });
+
+    let sep = if three_dot { "..." } else { ".." };
+    let swap_href = Route::Compare {
+        repo,
+        base: head.clone(),
+        head: base.clone(),
+        three_dot,
+    }
+    .to_href();
+
+    view! {
+        <h1 class="title">{format!("{base}{sep}{head}")}</h1>
+        {move || match data.get() {
+            None => view! { <div class="empty">"comparing refs..."</div> }.into_any(),
+            Some(Err(err)) => view! { <div class="err">{err.to_string()}</div> }.into_any(),
+            Some(Ok((cmp, open_pr))) => render_compare_body(
+                ctx,
+                &repo_stored.get_value(),
+                &base_stored.get_value(),
+                &head_stored.get_value(),
+                &swap_href,
+                cmp,
+                open_pr,
+            ),
+        }}
+    }
+    .into_any()
+}
+
+fn render_compare_body(
+    ctx: AppCtx,
+    repo: &str,
+    base: &str,
+    head: &str,
+    swap_href: &str,
+    cmp: Compare,
+    open_pr: Option<PullRequest>,
+) -> AnyView {
+    let now = ctx.now_secs.get();
+    let files = parse_diff(&cmp.diff);
+    let truncated = cmp.diff_truncated;
+    let open_pr_number = open_pr.as_ref().map(|pr| pr.number);
+    let promo_btn = eligible_promotion_pair(base, head, cmp.ahead_by).map(|pair| {
+        let promo_cls = if is_protected_base(&pair.to) {
+            "warn"
+        } else {
+            ""
+        };
+        let label = format!("promote {} → {}", pair.from, pair.to);
+        let sheet = ActiveSheet::Promote {
+            repo: repo.to_owned(),
+            base_branch: pair.to,
+            head_branch: pair.from,
+            head_sha: cmp.head_sha.clone(),
+            ahead_by: cmp.ahead_by,
+            open_pr_number,
+            commits: cmp.commits.clone(),
+        };
+        view! {
+            <button type="button" class=promo_cls on:click=move |_| ctx.sheet.set(Some(sheet.clone()))>
+                {label}
+            </button>
+        }
+    });
+    let pr_card = open_pr.map(|pr| render_compare_pr_card(repo, pr));
+    let commits_list = (!cmp.commits.is_empty()).then(|| {
+        let count_lbl = plural(u64::try_from(cmp.commits.len()).unwrap_or(0), "commit");
+        let rows = cmp
+            .commits
+            .into_iter()
+            .map(|c| render_commit_row(repo, c, now))
+            .collect_view();
+        view! { <div class="day">{count_lbl}</div>{rows} }
+    });
+
+    view! {
+        <div class="bar">
+            <span class="m">
+                {format!("{} ahead · {} behind · {}", cmp.ahead_by, cmp.behind_by, plural(cmp.stats.files_changed, "file"))}
+            </span>
+            <span class="grow"></span>
+            <a class="btn" href=swap_href.to_owned()>"swap"</a>
+            {promo_btn}
+        </div>
+        {pr_card}
+        {commits_list}
+        <DiffView files=files repo=repo.to_owned() git_ref=head.to_owned() truncated=truncated />
+    }
+    .into_any()
+}
+
+fn render_compare_pr_card(repo: &str, pr: PullRequest) -> AnyView {
+    let href = Route::PrDetail {
+        repo: repo.to_owned(),
+        number: pr.number,
+        tab: PrTab::Conversation,
+        target_comment: None,
+    }
+    .to_href();
+    view! {
+        <a class="card link" href=href>
+            <div class="line">
+                <b>{format!("Open PR #{}: {}", pr.number, pr.title)}</b>
+                <span class="grow"></span>
+                <span class="tag open">"open"</span>
+            </div>
+        </a>
+    }
+    .into_any()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use anvil_client::{WebRoute, parse_url};
+
+    #[test]
+    fn commit_page_hrefs_roundtrip_skip_offsets() {
+        let (newer, older) = commit_page_hrefs("anvil-ui", "staging", 0, true);
+        assert_eq!(newer, None);
+        assert_eq!(older.as_deref(), Some("/anvil-ui/commits/staging?skip=50"));
+
+        let (newer2, older2) = commit_page_hrefs("anvil-ui", "staging", 50, true);
+        assert_eq!(newer2.as_deref(), Some("/anvil-ui/commits/staging"));
+        assert_eq!(
+            older2.as_deref(),
+            Some("/anvil-ui/commits/staging?skip=100")
+        );
+
+        let (newer3, older3) = commit_page_hrefs("anvil-ui", "staging", 100, false);
+        assert_eq!(newer3.as_deref(), Some("/anvil-ui/commits/staging?skip=50"));
+        assert_eq!(older3, None);
+
+        let href = older.as_deref().unwrap_or("");
+        let (path, search) = href.split_once('?').unwrap_or((href, ""));
+        assert_eq!(
+            parse_url(path, search, ""),
+            WebRoute::Known(Route::Commits {
+                repo: "anvil-ui".into(),
+                git_ref: Some("staging".into()),
+                skip: 50,
+            })
+        );
+    }
+
+    #[test]
+    fn eligible_promotion_pair_restricts_to_staging_into_protected_base_with_commits() {
+        assert_eq!(
+            eligible_promotion_pair("main", "staging", 3),
+            Some(PromotionPair {
+                from: "staging".into(),
+                to: "main".into(),
+            })
+        );
+        assert_eq!(
+            eligible_promotion_pair("master", "staging", 1),
+            Some(PromotionPair {
+                from: "staging".into(),
+                to: "master".into(),
+            })
+        );
+
+        // Zero commits ahead cannot be promoted even for staging -> main.
+        assert_eq!(eligible_promotion_pair("main", "staging", 0), None);
+        // Arbitrary branch pairs must never expose one-click promotion.
+        assert_eq!(eligible_promotion_pair("staging", "feat/x", 4), None);
+        assert_eq!(eligible_promotion_pair("main", "feat/x", 4), None);
+        assert_eq!(eligible_promotion_pair("staging", "main", 4), None);
+        assert_eq!(eligible_promotion_pair("release", "staging", 4), None);
+        assert_eq!(eligible_promotion_pair("feat/a", "feat/b", 4), None);
+    }
+}

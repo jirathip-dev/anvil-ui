@@ -7,7 +7,8 @@ use std::time::Duration;
 
 use anvil_client::{
     ClientConfig, CommitLogKey, CommitSummary, CreateIssueRequest, EmphasisSpan, EventsKey,
-    ForgeEvent, MergeConfirmation, PromotionPair, SearchKey, UpdateIssueRequest,
+    ForgeEvent, MAX_COLLAPSE_LINES, MIN_COLLAPSE_LINES, MergeConfirmation, PromotionPair,
+    SearchKey, UpdateIssueRequest,
 };
 use axum::extract::Query;
 use axum::routing::{get, post};
@@ -18,8 +19,8 @@ use tokio::sync::mpsc;
 
 use super::backend::{BackendEvent, DesktopBackend};
 use super::config::{
-    CliOutcome, DiffMode, LaunchOverrides, MAX_COLLAPSE_LINES, MIN_COLLAPSE_LINES, Prefs,
-    SchemeChoice, clamp_collapse_lines, load_prefs, parse_launch, save_prefs,
+    CliOutcome, DiffMode, LaunchOverrides, Prefs, SchemeChoice, clamp_collapse_lines, load_prefs,
+    parse_launch, save_prefs,
 };
 use super::controller::{
     ActiveSheet, UiState, inline_comment_draft_key, issue_comment_draft_key, issue_edit_keys,
@@ -31,7 +32,6 @@ use super::fmt::{
 };
 use super::highlight::{SyntaxLang, TokenKind, highlight_diff_line, highlight_line};
 use super::keys::{GO_CHORD_TIMEOUT_MS, GoTarget, KeyAction, KeyInput, KeyState, step};
-use super::markdown::{LinkTarget, MdBlock, MdContext, MdSpan, parse_markdown};
 use super::route::{NavHistory, PrTab, Route, Section};
 use super::theme::Palette;
 
@@ -284,74 +284,54 @@ fn formatters_dates_counts_filters_and_events() {
 }
 
 #[test]
-fn markdown_parses_blocks_and_autolinks() {
-    let ctx = MdContext {
-        repo: Some("demo".into()),
-        git_ref: Some("main".into()),
-        base_dir: "docs".into(),
-        commits_enabled: true,
-    };
-    let doc = "# Heading\n\nSee #42 and commit abcdef1234 plus [rel](guide.md).\n\n- [x] done\n\n```rust\nfn main() {}\n```\n";
-    let blocks = parse_markdown(doc, &ctx);
-    assert!(matches!(
-        blocks.first(),
-        Some(MdBlock::Heading { level: 1, .. })
-    ));
-    let Some(MdBlock::Paragraph(spans)) = blocks.get(1) else {
-        assert!(matches!(blocks.get(1), Some(MdBlock::Paragraph(_))));
-        return;
-    };
-    assert!(spans.iter().any(|s| matches!(
-        s,
-        MdSpan::Link {
-            target: LinkTarget::Route(Route::IssueDetail { number: 42, .. }),
-            ..
-        }
-    )));
-    assert!(spans.iter().any(|s| matches!(
-        s,
-        MdSpan::Link {
-            target: LinkTarget::Route(Route::Commit { .. }),
-            ..
-        }
-    )));
-    assert!(spans.iter().any(|s| matches!(
-        s,
-        MdSpan::Link {
-            target: LinkTarget::Route(Route::Blob { rest, .. }),
-            ..
-        } if rest == "main/docs/guide.md"
-    )));
-    assert!(
-        blocks
-            .iter()
-            .any(|b| matches!(b, MdBlock::CodeBlock { lang, .. } if lang == "rust"))
+fn route_from_md_link_maps_shared_markdown_targets() {
+    assert_eq!(
+        Route::from_md_link(&anvil_client::MdLinkTarget::External(
+            "https://example.com".into()
+        )),
+        None
     );
-}
-
-#[test]
-fn markdown_rejects_unsafe_schemes() {
-    let ctx = MdContext::default();
-    let doc = "See [safe](https://example.com) and [xss](javascript:alert(1)).";
-    let blocks = parse_markdown(doc, &ctx);
-    let Some(MdBlock::Paragraph(spans)) = blocks.first() else {
-        assert!(matches!(blocks.first(), Some(MdBlock::Paragraph(_))));
-        return;
-    };
-    assert!(spans.iter().any(|s| matches!(
-        s,
-        MdSpan::Link {
-            target: LinkTarget::External(u),
-            ..
-        } if u == "https://example.com"
-    )));
-    assert!(!spans.iter().any(|s| matches!(
-        s,
-        MdSpan::Link {
-            target: LinkTarget::External(u),
-            ..
-        } if u.starts_with("javascript:")
-    )));
+    assert_eq!(
+        Route::from_md_link(&anvil_client::MdLinkTarget::Fragment("sec".into())),
+        None
+    );
+    assert_eq!(
+        Route::from_md_link(&anvil_client::MdLinkTarget::Tree {
+            repo: "demo".into(),
+            git_ref: "main".into(),
+            path: "docs".into(),
+        }),
+        Some(Route::tree("demo", "main", "docs"))
+    );
+    assert_eq!(
+        Route::from_md_link(&anvil_client::MdLinkTarget::Blob {
+            repo: "demo".into(),
+            git_ref: "main".into(),
+            path: "docs/guide.md".into(),
+            line: Some(12),
+        }),
+        Some(Route::blob("demo", "main", "docs/guide.md", Some(12)))
+    );
+    assert_eq!(
+        Route::from_md_link(&anvil_client::MdLinkTarget::Issue {
+            repo: "demo".into(),
+            number: 42,
+        }),
+        Some(Route::IssueDetail {
+            repo: "demo".into(),
+            number: 42,
+        })
+    );
+    assert_eq!(
+        Route::from_md_link(&anvil_client::MdLinkTarget::Commit {
+            repo: "demo".into(),
+            sha: "abcdef1234".into(),
+        }),
+        Some(Route::Commit {
+            repo: "demo".into(),
+            sha: "abcdef1234".into(),
+        })
+    );
 }
 
 #[test]
