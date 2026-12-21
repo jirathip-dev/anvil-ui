@@ -15,7 +15,7 @@
 #
 # Examples:
 #   scripts/archive-ios-testflight.sh
-#   scripts/archive-ios-testflight.sh --team ABCDE12345 --bundle-id dev.anvil.ui --upload
+#   scripts/archive-ios-testflight.sh --team ABCDE12345 --bundle-id com.jirathip.anvil --upload
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -24,7 +24,7 @@ export_plist="$root/apple/AnvilApp/ExportOptions-TestFlight.plist"
 archive_path="$root/target/apple-archive/Anvil.xcarchive"
 export_dir="$root/target/apple-archive/export"
 team="${DEVELOPMENT_TEAM:-}"
-bundle_id="${PRODUCT_BUNDLE_IDENTIFIER:-dev.anvil.ui}"
+bundle_id="${PRODUCT_BUNDLE_IDENTIFIER:-com.jirathip.anvil}"
 platforms="macos,ios,ios-sim"
 skip_ffi=0
 do_upload=0

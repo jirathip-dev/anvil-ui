@@ -18,7 +18,7 @@ tag=""
 version="0.1.0"
 build_number="${GITHUB_RUN_NUMBER:-1}"
 out_dir=""
-bundle_id="${MACOS_BUNDLE_IDENTIFIER:-dev.anvil.desktop}"
+bundle_id="${MACOS_BUNDLE_IDENTIFIER:-com.jirathip.anvil.desktop}"
 require_signing="false"
 
 while (($#)); do

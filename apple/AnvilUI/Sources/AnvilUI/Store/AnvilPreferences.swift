@@ -89,7 +89,7 @@ public struct KeychainSecretStore: AnvilSecretStore, Sendable {
     private let service: String
     private let account: String
 
-    public init(service: String = "dev.anvil.ui", account: String = "bearer-token") {
+    public init(service: String = "com.jirathip.anvil", account: String = "bearer-token") {
         self.service = service
         self.account = account
     }

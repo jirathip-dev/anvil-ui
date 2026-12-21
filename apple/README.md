@@ -78,6 +78,6 @@ Use [scripts/archive-ios-testflight.sh](../scripts/archive-ios-testflight.sh) an
 # Signed archive + TestFlight upload:
 ./scripts/archive-ios-testflight.sh \
   --team YOUR_TEAM_ID \
-  --bundle-id dev.anvil.ui \
+  --bundle-id com.jirathip.anvil \
   --upload
 ```
