@@ -557,7 +557,7 @@ fn codesign_team_identifier_parsing_and_matching() {
                   Authority=Developer ID Application: Example Corp (AB12CD34EF)\n\
                   TeamIdentifier=AB12CD34EF\n";
     let apple = "Identifier=com.apple.Safari\nTeamIdentifier=not set\n";
-    let empty = "Identifier=dev.anvil.desktop\nTeamIdentifier=\n";
+    let empty = "Identifier=com.jirathip.anvil.desktop\nTeamIdentifier=\n";
 
     assert_eq!(parse_team_identifier(signed).as_deref(), Some("AB12CD34EF"));
     assert_eq!(parse_team_identifier(apple), None);
