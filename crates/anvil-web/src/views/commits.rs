@@ -1,6 +1,7 @@
 //! Commits log (`/:repo/commits[/*ref]`), Commit detail (`/:repo/commit/:sha`), and
 //! Compare & Promote (`/:repo/compare/:base...:head`) views.
 
+use crate::components::{Icon, StateTag, icon};
 use anvil_client::{
     Branch, CommitDetail, CommitLog, CommitSummary, Compare, PrTab, PromotionPair, PullRequest,
     Route, ago, day, is_protected_base, open_promotion_pr, parse_diff, plural, promotion_pair,
@@ -146,8 +147,8 @@ fn render_commit_row(repo: &str, c: CommitSummary, now: i64) -> AnyView {
     view! {
         <a class="row" href=href>
             <span class="main">
-                <span class="rt">{c.summary}</span>
-                <span class="rs">{sub}</span>
+                <span class="rt"><b>{c.summary}</b></span>
+                <span class="rs">{icon(Icon::Commit)}{sub}</span>
             </span>
             <span class="rv sha">{c.short_sha}</span>
         </a>
@@ -338,7 +339,8 @@ fn render_compare_body(
     let files = parse_diff(&cmp.diff);
     let truncated = cmp.diff_truncated;
     let open_pr_number = open_pr.as_ref().map(|pr| pr.number);
-    let promo_btn = eligible_promotion_pair(base, head, cmp.ahead_by).map(|pair| {
+    let draft = open_pr.as_ref().is_some_and(|pr| pr.draft);
+    let promo_btn = eligible_promotion_pair(base, head, cmp.ahead_by).filter(|_|!draft).map(|pair| {
         let promo_cls = if is_protected_base(&pair.to) {
             "warn"
         } else {
@@ -398,9 +400,9 @@ fn render_compare_pr_card(repo: &str, pr: PullRequest) -> AnyView {
     view! {
         <a class="card link" href=href>
             <div class="line">
-                <b>{format!("Open PR #{}: {}", pr.number, pr.title)}</b>
+                <b>{icon(Icon::Pull)}{format!("#{} · {}", pr.number, pr.title)}</b>
                 <span class="grow"></span>
-                <span class="tag open">"open"</span>
+                <StateTag state=pr.display_state().to_owned() />
             </div>
         </a>
     }

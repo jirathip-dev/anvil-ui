@@ -1,0 +1,75 @@
+// Keep the adapters wired to the tested Rust behavior. Layout is reviewed in native captures.
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {design} from "./design.mjs";
+const read=file=>readFileSync(file,"utf8");
+export const swift="apple/AnvilUI/Sources/AnvilUI/";
+export const gpui="crates/anvil-desktop/src/ui/";
+export const core="crates/anvil-client/src/";
+export const web="crates/anvil-web/src/";
+export const ffi="crates/anvil-ffi/src/";
+
+export function checkAdapters(source=read) {
+  const src=file=>source(file).replace(/^\s*\/\/.*$/gm,"").split(/#\[cfg\(test\)\]\s*mod\s+tests\b/)[0];
+  const needs=(file,...rules)=>{
+    const text=src(file);
+    for(const rule of rules)assert.match(text,rule,file+" missing "+rule);
+    return text;
+  };
+  const theme=needs(core+"theme.rs",/syn_keyword: seed\.merged/,/syn_type: seed\.info/);
+  const ui=needs(swift+"Theme/AnvilComponents.swift",/checkIsActive\(/,/pullDisplayState\(/,
+                 /accessibilityReduceMotion/,/phase == \.active/,/paused: reduce/);
+  const desktop=needs(gpui+"style.rs",/cx\.reduce_motion\(\)/,/presentation::BAR_CYCLE_MS/);
+  const wasm=needs(web+"components.rs",/check_active\(/,/ConnectionState::Live/,/STALE_SECONDS/,
+                   /highlight::code_runs\(/,/render_source\(anvil_client::SyntaxLang/);
+  const contract=src(core+"presentation.rs");
+  const {space,activity}=design;
+  const literal=key=>new RegExp("\\b"+key+":?\\s*\\w*\\s*=\\s*([\\d.]+)");
+  const css=source("dist/@/app.css");
+  for(const [name,property,value] of [
+    ["ROW_SPACE","row",space.row],["INLINE_SPACE","inline",space.inline],
+    ["SHEET_SPACE","sheet",space.sheet],["BAR_CYCLE_MS","cycleMilliseconds",activity.cycleMs],
+  ]){
+    assert.equal(Number(contract.match(literal(name))?.[1]),value,"Rust "+name);
+    assert.equal(Number(ui.match(literal(property))?.[1]),value,"Swift "+property);
+  }
+  assert.equal(Number(contract.match(literal("STALE_SECONDS"))?.[1]),activity.staleSeconds);
+  assert.equal(wasm.match(/class="working"[^>]*>(.*?)<\/span>/)?.[1].match(/<i>/g)?.length,activity.bars,"Web activity bars");
+  assert.equal(Number(ui.match(/ForEach\(0\.\.<(\d+), id: \\\.self\) \{ i in\s*let wave/)?.[1]),activity.bars,"iOS activity bars");
+  assert.equal(desktop.match(/\[(0\.0_f32,[\d.,\s]+)\]\s*\.into_iter\(\)/)?.[1].split(",").length,activity.bars,"GPUI activity bars");
+  assert.match(css,/@media\(prefers-reduced-motion:no-preference\)\{\s*\.working i\{animation:bars var\(--cycle\)/);
+  const syntax=needs(swift+"Theme/Syntax.swift",/syntaxRuns\(/,/run\.emphasized/);
+  const ink={role:["p","merged","purple"],model:["c","info","cyan"],success:["g","ok","green"],
+             muted:["mute","mute","mute"],warning:["a","warn","amber"],reference:["link","link","link"]};
+  for(const [kind,role] of Object.entries({keyword:"keyword",type:"typeName",string:"literal",comment:"comment",number:"number",macro:"macro"})){
+    const [cssVar,rust,apple]=ink[design.syntax[kind]];
+    assert(css.includes(".syn-"+kind+"{color:var(--"+cssVar+")}"),"web "+kind);
+    assert(theme.includes("syn_"+kind+": seed."+rust),"GPUI "+kind);
+    assert(syntax.includes("case ."+role+": "+apple),"iOS "+kind);
+  }
+  needs(gpui+"meta.rs",/stats_slot\(state, repo, git_ref\)/);
+  needs("crates/anvil-desktop/src/model/backend.rs",/stats_ref\(s, repo, git_ref\)/);
+  needs(gpui+"style.rs",/presentation::INLINE_SPACE/,/presentation::ROW_SPACE/);
+  needs(gpui+"sheets.rs",/presentation::SHEET_SPACE/,/PullEditor/);
+  needs(gpui+"prs.rs",/check_active\(/,/\.display_state\(\)/,/check_note\(/,/check_warning\(/,/pr_timeline_entries\(/,/open_pull_editor\(/,/render_pr_checks/,/ChecksView::of\(/);
+  needs(gpui+"pr_editor.rs",/pr_create_request\(/,/pr_edit_request\(/,/\.create_pr\(/,/\.update_pr\(/);
+  needs("crates/anvil-desktop/src/model/pulls.rs",/CreatePrRequest::from_fields\(/,/UpdatePrRequest::from_edits\(/,
+        /::pr_timeline\(/,/PR_TIMELINE_EVENT_LIMIT/,/effective_server_url\(\)/);
+  needs("crates/anvil-desktop/src/model/backend.rs",/PR_TIMELINE_EVENT_LIMIT/,/self\.runtime\.spawn\(fut\)/);
+  needs(web+"views/pr_new.rs",/CreatePrRequest::from_fields\(/,/\.create_pr\(/);
+  needs(web+"views/pr.rs",/can_request_merge\(/,/\.display_state\(\)/,/check_note\(/,/check_warning\(/,/\bpr_timeline\(/,/Working runs=/,/\.update_pr\(/,/UpdatePrRequest::from_edits\(/,/PR_TIMELINE_EVENT_LIMIT/);
+  needs(web+"views/code.rs",/render_source\(/);
+  needs(ffi+"helpers.rs",/pr_timeline_for_head\(/,/code_runs\(/,/check_active\(/,/check_note\(/,/CreatePrRequest::from_fields\(/,/UpdatePrRequest::from_edits\(/);
+  needs(ffi+"markdown.rs",/parse_markdown\(/,/Route::from_md_link\(/);
+  needs(swift+"Views/PullRequestsView.swift",/validatePrForm\(/,/CheckActivity\(/,/Metrics\.row/,/Metrics\.inline/);
+  needs(swift+"Views/PullRequestDetailView.swift",/pullTimeline\(/,/Metrics\.sheet/,/checkStatusNote\(/,/CheckActivity\(/,/pr\.displayState == "draft"/,/pr\.displayState == "open"/,/validatePrEdit\(/,/gitRef: pr\.headBranch/);
+  needs(swift+"Views/DiffViewerView.swift",/palette\.source\(line\.text,/);
+  needs(swift+"Views/CodeBrowserView.swift",/palette\.source\(/);
+  needs(swift+"Theme/Markdown.swift",/markdownBlocks\(/,/palette\.source\(/);
+  needs(core+"http.rs",/require_ready_for_merge\(/,/req\.validate\(\)/,/patch\.validated\(\)/);
+  assert.doesNotMatch(src(swift+"Views/PullRequestsView.swift"),/currentRef: \w+\.isEmpty \?/,"branch placeholder passed as a value");
+  needs(swift+"AnvilRootView.swift",/Button\("Search", action: openSearch\)\s*\.keyboardShortcut\("k", modifiers: \.command\)/);
+  assert.doesNotMatch(src(swift+"AnvilRootView.swift"),/navigationTitle\("Anvil"\)/);
+  assert.doesNotMatch(src(web+"app.rs"),/class="brand"/);
+  assert.doesNotMatch(src(gpui+"shell.rs"),/\.child\("[Aa]nvil"\)/);
+}

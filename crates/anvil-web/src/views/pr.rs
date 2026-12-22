@@ -1,5 +1,6 @@
 //! Pull Request detail view (`/:repo/pulls/:n`, `/files`, `/checks`).
 
+use crate::components::{Icon, icon};
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -7,7 +8,6 @@ use anvil_client::{
     CheckClass, CheckRun, ClientError, DiffFile, ForgeEvent, IssueComment, LineAnchor, MdContext,
     PrDiffCache, PrTab, PrTimelineEntry, PrTimelineKind, PullRequest, Route, UpdatePrRequest, ago,
     classify_check_state, diff_totals, is_protected_base, pr_timeline, short_sha, sort_checks,
-    summarize_checks,
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -47,6 +47,19 @@ impl PrEditKeys {
         ctx.clear_draft(&self.body);
     }
 
+    /// Clears each draft that still holds the value that was saved, returning `false` when typing
+    /// entered during the save survives in either field.
+    fn clear_if_unchanged(&self, ctx: AppCtx, title: &str, body: &str) -> bool {
+        [(&self.title, title), (&self.body, body)].into_iter().fold(
+            true,
+            |settled, (key, saved)| {
+                let field =
+                    ctx.read_draft_opt(key).is_none() || ctx.clear_draft_if_unchanged(key, saved);
+                settled && field
+            },
+        )
+    }
+
     fn has_any(&self, ctx: AppCtx) -> bool {
         ctx.read_draft_opt(&self.title).is_some() || ctx.read_draft_opt(&self.body).is_some()
     }
@@ -58,6 +71,8 @@ struct PrEditSignals {
     hydrated: RwSignal<bool>,
     title: RwSignal<String>,
     body: RwSignal<String>,
+    /// Title and body as the PR stood when the editor opened; only changed fields are sent.
+    opened: StoredValue<(String, String)>,
     busy: RwSignal<bool>,
     err: RwSignal<Option<String>>,
     keys: StoredValue<PrEditKeys>,
@@ -91,6 +106,19 @@ pub fn pr_checks_tab_label(checks: &Result<Vec<CheckRun>, ClientError>) -> Strin
     }
 }
 
+/// Computes `(warn_style, message)` describing head-commit check evidence with every class counted
+/// (failed, pending and unclassified), shared by the merge card and the merge confirmation sheet.
+#[must_use]
+pub fn pr_checks_evidence(checks: &Result<Vec<CheckRun>, ClientError>) -> (bool, String) {
+    let runs = checks.as_deref().ok();
+    let note = anvil_client::presentation::check_note(runs);
+    let warn = anvil_client::presentation::check_warning(runs);
+    match checks {
+        Err(err) => (warn, format!("{note} · {err}")),
+        Ok(_) => (warn, note),
+    }
+}
+
 /// Computes `(warn_style, message)` for the PR merge readiness banner.
 #[must_use]
 pub fn pr_merge_card_banner(
@@ -98,32 +126,12 @@ pub fn pr_merge_card_banner(
     checks: &Result<Vec<CheckRun>, ClientError>,
 ) -> (bool, String) {
     let protected = is_protected_base(base_branch);
-    match checks {
-        Err(err) => (
-            true,
-            if protected {
-                format!(
-                    "target `{base_branch}` is protected — typed confirmation required (checks unavailable: {err})"
-                )
-            } else {
-                format!("checks unavailable: {err}")
-            },
-        ),
-        Ok(runs) => {
-            let summary = summarize_checks(runs);
-            let warn = protected || summary.bad > 0;
-            let note = if protected {
-                format!("target `{base_branch}` is protected — typed confirmation required")
-            } else if summary.bad > 0 {
-                format!("{} failing check(s)", summary.bad)
-            } else if summary.warn > 0 {
-                format!("{} pending check(s)", summary.warn)
-            } else {
-                format!("ready to merge into {base_branch}")
-            };
-            (warn, note)
-        }
+    let (check_warn, mut note) = pr_checks_evidence(checks);
+    let warn = protected || check_warn;
+    if protected {
+        note = format!("{note} · {base_branch} is protected. Type the branch name to confirm.");
     }
+    (warn, note)
 }
 
 /// Loads a PR diff only when `tab == PrTab::Files`, reusing `cache` when `(repo, number, head_sha)`
@@ -172,6 +180,7 @@ fn init_pr_edit_signals(ctx: AppCtx, repo: &str, number: u64) -> PrEditSignals {
         hydrated: RwSignal::new(false),
         title: RwSignal::new(ctx.read_draft(&keys.title)),
         body: RwSignal::new(ctx.read_draft(&keys.body)),
+        opened: StoredValue::new((String::new(), String::new())),
         busy: RwSignal::new(false),
         err: RwSignal::new(None),
         keys: StoredValue::new(keys),
@@ -286,7 +295,9 @@ async fn fetch_pr_bundle(
         },
         async {
             if tab == PrTab::Conversation {
-                client.list_events(Some(repo), 200).await
+                client
+                    .list_events(Some(repo), anvil_client::PR_TIMELINE_EVENT_LIMIT)
+                    .await
             } else {
                 Ok(Vec::new())
             }
@@ -301,22 +312,18 @@ async fn fetch_pr_bundle(
 }
 
 fn open_merge_sheet(ctx: AppCtx, pr: &PullRequest, checks: &Result<Vec<CheckRun>, ClientError>) {
-    let (checks_fail, checks_pending, checks_error) = match checks {
-        Ok(runs) => {
-            let summary = summarize_checks(runs);
-            (summary.bad, summary.warn, None)
-        }
-        Err(err) => (0, 0, Some(err.to_string())),
-    };
+    if !pr.can_request_merge() {
+        return;
+    }
+    let (checks_warn, checks_note) = pr_checks_evidence(checks);
     ctx.sheet.set(Some(ActiveSheet::Merge {
         repo: pr.repo.clone(),
         pr_number: pr.number,
         base_branch: pr.base_branch.clone(),
         head_branch: pr.head_branch.clone(),
         pr_title: pr.title.clone(),
-        checks_fail,
-        checks_pending,
-        checks_error,
+        checks_note,
+        checks_warn,
     }));
 }
 
@@ -329,7 +336,7 @@ fn wire_pr_merge_shortcut(ctx: AppCtx, data: LocalResource<Result<PrBundle, Clie
         }
         last_trigger.set(trig);
         if let Some(Ok(bundle)) = data.get_untracked()
-            && bundle.pr.state == "open"
+            && bundle.pr.can_request_merge()
         {
             open_merge_sheet(ctx, &bundle.pr, &bundle.checks);
         }
@@ -338,6 +345,7 @@ fn wire_pr_merge_shortcut(ctx: AppCtx, data: LocalResource<Result<PrBundle, Clie
 
 fn hydrate_pr_edit_fields(ctx: AppCtx, pr: &PullRequest, edit: PrEditSignals) {
     let keys = edit.keys.get_value();
+    edit.opened.set_value((pr.title.clone(), pr.body.clone()));
     edit.title.set(
         ctx.read_draft_opt(&keys.title)
             .unwrap_or_else(|| pr.title.clone()),
@@ -349,9 +357,12 @@ fn hydrate_pr_edit_fields(ctx: AppCtx, pr: &PullRequest, edit: PrEditSignals) {
 }
 
 fn spawn_save_pr_edit(ctx: AppCtx, repo: String, number: u64, edit: PrEditSignals) {
-    let title = edit.title.get_untracked();
-    let body = edit.body.get_untracked();
-    if title.trim().is_empty() || edit.busy.get_untracked() {
+    let (opened_title, opened_body) = edit.opened.get_value();
+    let (title, body) = (edit.title.get_untracked(), edit.body.get_untracked());
+    let Ok(patch) = UpdatePrRequest::from_edits(&opened_title, &opened_body, &title, &body) else {
+        return;
+    };
+    if edit.busy.get_untracked() {
         return;
     }
     let client = ctx.client();
@@ -365,12 +376,8 @@ fn spawn_save_pr_edit(ctx: AppCtx, repo: String, number: u64, edit: PrEditSignal
     edit.busy.set(true);
     edit.err.set(None);
     spawn_local(async move {
-        let patch = UpdatePrRequest {
-            title: Some(title),
-            body: Some(body),
-        };
         let res = client.update_pr(&repo, number, &patch).await;
-        lifecycle.finish_save(ctx, res, || keys.clear(ctx));
+        lifecycle.finish_save(ctx, res, || keys.clear_if_unchanged(ctx, &title, &body));
     });
 }
 
@@ -417,7 +424,7 @@ fn render_pr_bundle(
     let tab_body = match tab {
         PrTab::Conversation => render_pr_conversation(ctx, bundle, cached_diff, composer, now),
         PrTab::Files => render_pr_files(bundle, diff_data, target_comment, composer.active_anchor),
-        PrTab::Checks => render_pr_checks(&bundle.checks, now),
+        PrTab::Checks => render_pr_checks(&bundle.checks, now, bundle.pr.state == "open"),
     };
 
     view! {
@@ -471,10 +478,10 @@ fn render_pr_header(ctx: AppCtx, pr: &PullRequest, now: i64, edit: PrEditSignals
         <h1 class="title">
             {pr.title.clone()}
             " "
-            <span class="m">{format!("#{}", pr.number)}</span>
+            <span class="ref">{icon(Icon::Pull)}{format!("#{}", pr.number)}</span>
         </h1>
         <div class="meta">
-            <StateTag state=pr.state.clone() />
+            <StateTag state=pr.display_state().to_owned() />
             <b>{pr.head_branch.clone()}</b>
             " → "
             <b>{pr.base_branch.clone()}</b>
@@ -482,7 +489,7 @@ fn render_pr_header(ctx: AppCtx, pr: &PullRequest, now: i64, edit: PrEditSignals
             {issue_href.map(|(n, h)| view! { <a href=h>{format!("issue #{n}")}</a> })}
             <span>{ago(pr.created_at, now)}</span>
             <span class="grow"></span>
-            <button type="button" on:click=start_edit>"edit"</button>
+            <button type="button" on:click=start_edit>{icon(Icon::Edit)}"Edit"</button>
         </div>
     }
     .into_any()
@@ -707,6 +714,10 @@ fn render_pr_merge_card(
 ) -> AnyView {
     let protected = is_protected_base(&pr.base_branch);
     let (warn, note) = pr_merge_card_banner(&pr.base_branch, checks);
+    if pr.draft {
+        return view! {<div class="draft-note">"Draft · Mark ready before merging"</div>}
+            .into_any();
+    }
     let warn_cls = if warn { "card warn" } else { "card" };
     let btn_cls = if protected { "warn" } else { "" };
     let pr_m = pr.clone();
@@ -716,7 +727,7 @@ fn render_pr_merge_card(
             <div class="line">
                 <span class="grow">{note}</span>
                 <button type="button" class=btn_cls on:click=move |_| open_merge_sheet(ctx, &pr_m, &checks_m)>
-                    "merge"
+                    {icon(Icon::Merge)}"Merge"
                 </button>
             </div>
         </div>
@@ -779,7 +790,7 @@ fn render_pr_rail(bundle: &PrBundle, cached_diff: Option<&[DiffFile]>, now: i64)
         let files_count = files.len();
         view! {
             <div>
-                <b>"diff"</b>
+                <b>{icon(Icon::Diff)}"Changes"</b>
                 <span class="ok">{format!("+{total_add}")}</span>
                 " "
                 <span class="ba">{format!("-{total_del}")}</span>
@@ -789,7 +800,7 @@ fn render_pr_rail(bundle: &PrBundle, cached_diff: Option<&[DiffFile]>, now: i64)
     });
     let checks_row = match &bundle.checks {
         Ok(runs) if !runs.is_empty() => {
-            Some(view! { <div><b>"checks"</b><CheckDots checks=runs.clone() /></div> }.into_any())
+            Some(view! { <div><b>"Checks"</b>{(bundle.pr.state=="open").then(||view!{<crate::components::Working runs=runs.clone()/>})}<CheckDots checks=runs.clone() /></div> }.into_any())
         }
         Ok(_) => None,
         Err(_) => Some(
@@ -868,7 +879,7 @@ fn render_pr_files(
     .into_any()
 }
 
-fn render_pr_checks(checks: &Result<Vec<CheckRun>, ClientError>, now: i64) -> AnyView {
+fn render_pr_checks(checks: &Result<Vec<CheckRun>, ClientError>, now: i64, open: bool) -> AnyView {
     let runs = match checks {
         Ok(runs) => runs,
         Err(err) => {
@@ -892,12 +903,14 @@ fn render_pr_checks(checks: &Result<Vec<CheckRun>, ClientError>, now: i64) -> An
                 CheckClass::Warn => "wa",
                 CheckClass::Other => "m",
             };
+            let activity =
+                open.then(|| view! {<crate::components::Working runs=vec![run.clone()] />});
             let summary_text = (!run.summary.trim().is_empty()).then_some(run.summary);
             view! {
                 <div class="card">
                     <div class="line">
                         <span class=cls>"●"</span>
-                        <b>{run.name}</b>
+                        <b>{run.name}</b>{activity}
                         <StateTag state=run.state />
                         <span class="grow"></span>
                         <span class="m small">{ago(run.updated_at, now)}</span>
@@ -969,6 +982,47 @@ mod tests {
     }
 
     #[test]
+    fn pr_save_preserves_typing_entered_while_the_patch_was_pending() {
+        let owner = Owner::new();
+        owner.with(|| {
+            let ctx = AppCtx::init();
+            let keys = PrEditKeys::new("anvil-ui", 69);
+
+            // Title saved as typed; the body changed again while the PATCH was in flight.
+            ctx.write_draft(&keys.title, "Fix cache");
+            ctx.write_draft(&keys.body, "body v2");
+            assert!(!keys.clear_if_unchanged(ctx, "Fix cache", "body v1"));
+            assert_eq!(ctx.read_draft_opt(&keys.title), None);
+            assert_eq!(ctx.read_draft_opt(&keys.body).as_deref(), Some("body v2"));
+
+            let lifecycle = EditLifecycle {
+                editing: RwSignal::new(true),
+                hydrated: RwSignal::new(true),
+                busy: RwSignal::new(true),
+                err: RwSignal::new(None),
+            };
+            lifecycle.finish_save(ctx, Ok::<(), ClientError>(()), || {
+                keys.clear_if_unchanged(ctx, "", "body v1")
+            });
+            assert!(
+                lifecycle.editing.get_untracked(),
+                "newer typing keeps the editor open"
+            );
+            assert!(
+                !lifecycle.hydrated.get_untracked(),
+                "editor rehydrates from the saved PR"
+            );
+            assert!(!lifecycle.busy.get_untracked());
+
+            // Untouched fields (no draft) and drafts matching the save are settled.
+            assert!(keys.clear_if_unchanged(ctx, "Fix cache", "body v2"));
+            assert!(!keys.has_any(ctx));
+            lifecycle.finish_save(ctx, Ok::<(), ClientError>(()), || true);
+            assert!(!lifecycle.editing.get_untracked());
+        });
+    }
+
+    #[test]
     fn inline_commenting_requires_open_pr_and_available_comments_endpoint() {
         let ok_comments: Result<Vec<IssueComment>, ClientError> = Ok(Vec::new());
         let failed_comments: Result<Vec<IssueComment>, ClientError> = Err(ClientError::Http {
@@ -1000,17 +1054,39 @@ mod tests {
 
         let (warn_ok, msg_ok) = pr_merge_card_banner("staging", &empty_ok);
         assert!(!warn_ok);
-        assert_eq!(msg_ok, "ready to merge into staging");
+        assert_eq!(msg_ok, "No checks reported");
 
         let (warn_err, msg_err) = pr_merge_card_banner("staging", &failed);
         assert!(warn_err);
-        assert!(msg_err.contains("checks unavailable"));
+        assert!(msg_err.contains("Checks unavailable"));
         assert!(!msg_err.contains("ready to merge"));
+
+        // The merge confirmation counts unclassified runs too, never only failed and pending.
+        let mixed: Result<Vec<CheckRun>, ClientError> = Ok(["failure", "pending", "neutral"]
+            .into_iter()
+            .map(|state| CheckRun {
+                repo: "anvil-ui".into(),
+                sha: "abc".into(),
+                name: state.into(),
+                state: state.into(),
+                summary: String::new(),
+                updated_at: 0,
+            })
+            .collect());
+        let (warn_mixed, msg_mixed) = pr_checks_evidence(&mixed);
+        assert!(warn_mixed);
+        assert_eq!(
+            msg_mixed,
+            "1 check failed · 1 check pending · 1 check unclassified"
+        );
+        let (warn_failed, msg_failed) = pr_checks_evidence(&failed);
+        assert!(warn_failed);
+        assert!(msg_failed.contains("Checks unavailable") && msg_failed.contains("timed out"));
 
         let (warn_prot_err, msg_prot_err) = pr_merge_card_banner("main", &failed);
         assert!(warn_prot_err);
         assert!(msg_prot_err.contains("protected"));
-        assert!(msg_prot_err.contains("checks unavailable"));
+        assert!(msg_prot_err.contains("Checks unavailable"));
     }
 
     #[test]

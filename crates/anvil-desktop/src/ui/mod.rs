@@ -7,6 +7,7 @@ mod input;
 mod issues;
 mod markdown;
 mod meta;
+mod pr_editor;
 mod prs;
 mod repos;
 mod sheets;
@@ -97,7 +98,16 @@ pub(crate) fn launch(config: LaunchConfig) -> Result<(), String> {
         cx.open_window(opts, move |window, cx| {
             let focus = cx.focus_handle();
             window.focus(&focus, cx);
-            cx.new(|cx| AnvilApp::new(backend_c, cfg_c, focus, cx))
+            cx.new(|cx| {
+                sync_motion(cx);
+                cx.observe_window_activation(window, |_, window, cx| {
+                    if window.is_window_active() {
+                        sync_motion(cx);
+                    }
+                })
+                .detach();
+                AnvilApp::new(backend_c, cfg_c, focus, cx)
+            })
         })
         .detach_and_log_err(cx);
         cx.activate(true);
@@ -1026,6 +1036,10 @@ impl AnvilApp {
     }
 
     fn submit_route_draft(&mut self, draft_key: &str, cx: &mut Context<Self>) {
+        if self.ui.sheet == Some(ActiveSheet::PullEditor) {
+            self.save_pull_editor(cx);
+            return;
+        }
         match self.ui.route().clone() {
             Route::PrDetail {
                 repo,
@@ -1109,12 +1123,15 @@ impl AnvilApp {
 
     fn open_merge_shortcut(&mut self, cx: &mut Context<Self>) {
         if let Route::PrDetail { repo, number, .. } = self.ui.route() {
-            let protected = self.backend.read_state(|s| {
+            let Some(protected) = self.backend.read_state(|s| {
                 s.repo(repo)
                     .and_then(|r| r.pr_details.get(number))
                     .and_then(|d| d.pr.data.as_ref())
-                    .is_some_and(|p| anvil_client::is_protected_base(&p.base_branch))
-            });
+                    .filter(|p| p.can_request_merge())
+                    .map(|p| anvil_client::is_protected_base(&p.base_branch))
+            }) else {
+                return;
+            };
             let focus = protected.then_some(InputTarget::MergeConfirm);
             self.open_sheet_focus(ActiveSheet::Merge, focus, cx);
         }
@@ -1317,6 +1334,31 @@ impl AnvilApp {
             _ => render_repos(self, state, palette, now_secs, cx),
         }
     }
+}
+
+fn sync_motion(cx: &mut Context<AnvilApp>) {
+    let read = cx.background_executor().spawn(async {
+        std::process::Command::new("/usr/bin/defaults")
+            .args(["read", "com.apple.universalaccess", "reduceMotion"])
+            .output()
+            .is_ok_and(|out| {
+                out.status.success()
+                    && matches!(
+                        String::from_utf8_lossy(&out.stdout).trim(),
+                        "1" | "true" | "YES"
+                    )
+            })
+    });
+    cx.spawn(async move |weak, cx| {
+        let reduce = read.await;
+        drop(weak.update(cx, |_, cx| {
+            if cx.reduce_motion() != reduce {
+                cx.set_reduce_motion(reduce);
+                cx.notify();
+            }
+        }));
+    })
+    .detach();
 }
 
 impl Render for AnvilApp {

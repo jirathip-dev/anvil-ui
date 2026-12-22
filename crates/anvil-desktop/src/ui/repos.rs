@@ -10,7 +10,7 @@ use crate::model::theme::Palette;
 
 use super::AnvilApp;
 use super::input::{InputTarget, text_field_box};
-use super::style::{MONO_FONT, check_color, empty_line, hsla, list_row, load_gate};
+use super::style::{Icon, MONO_FONT, check_color, empty_line, fact, hsla, list_row, load_gate};
 
 fn sorted_repos(
     state: &AppState,
@@ -117,34 +117,42 @@ fn render_repo_row(
             div()
                 .flex()
                 .flex_col()
-                .gap(px(2.0))
+                .gap(px(4.0))
+                .child(
+                    div()
+                        .text_size(px(14.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(repo.name.clone()),
+                )
                 .child(
                     div()
                         .flex()
                         .flex_row()
-                        .gap(px(8.0))
-                        .text_size(px(13.0))
-                        .child(div().font_weight(FontWeight::BOLD).child(repo.name.clone()))
-                        .child(
-                            div()
-                                .text_color(hsla(palette.mute))
-                                .child(repo.default_branch.clone()),
-                        ),
-                )
-                .child(
-                    div()
-                        .text_size(px(11.0))
-                        .text_color(hsla(palette.mute))
-                        .child(format!(
-                            "{} · {}",
-                            plural(repo.open_prs, "pr"),
-                            plural(repo.open_issues, "issue")
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(12.))
+                        .when(!repo.default_branch.is_empty(), |e| {
+                            e.child(fact(
+                                Icon::Branch,
+                                repo.default_branch.clone(),
+                                hsla(palette.info),
+                            ))
+                        })
+                        .child(fact(
+                            Icon::Pull,
+                            plural(repo.open_prs, "PR"),
+                            hsla(palette.mute),
+                        ))
+                        .child(fact(
+                            Icon::Issue,
+                            plural(repo.open_issues, "issue"),
+                            hsla(palette.mute),
                         )),
                 ),
         )
         .child(
             div()
-                .text_size(px(11.0))
+                .text_size(px(12.0))
                 .text_color(hsla(palette.mute))
                 .child(ts.map_or_else(String::new, |t| ago(t, now_secs))),
         )
@@ -208,14 +216,14 @@ pub(crate) fn render_events(
                     .child(render_event_summary(ev, &desc, detail_color, palette))
                     .child(
                         div()
-                            .text_size(px(11.0))
+                            .text_size(px(12.0))
                             .text_color(hsla(palette.mute))
                             .child(ev.actor.clone()),
                     ),
             )
             .child(
                 div()
-                    .text_size(px(11.0))
+                    .text_size(px(12.0))
                     .text_color(hsla(palette.mute))
                     .child(ago(ev.ts, now_secs)),
             );

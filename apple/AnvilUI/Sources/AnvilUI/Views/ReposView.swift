@@ -52,7 +52,6 @@ public struct ReposView: View {
                             }
                         }
                     }
-                    .anvilCard(palette)
                 }
             }
             .padding(16)
@@ -70,34 +69,26 @@ struct RepoSummaryRow: View {
     let lastActivity: Int64?
 
     var body: some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Text(repo.name)
-                        .anvilMono(14, weight: .bold)
-                        .foregroundStyle(palette.fg)
-                    Text(repo.defaultBranch)
-                        .anvilMono(11)
-                        .foregroundStyle(palette.cyan)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1)
-                        .background(palette.bg, in: Capsule())
+        HStack(alignment: .center, spacing: Metrics.inline) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(repo.name).font(.body.weight(.semibold)).foregroundStyle(palette.fg)
+                HStack(spacing: Metrics.row) {
+                    if !repo.defaultBranch.isEmpty {
+                        InlineFact("arrow.triangle.branch", repo.defaultBranch).foregroundStyle(palette.cyan)
+                    }
+                    InlineFact("arrow.triangle.pull", AnvilFormatter.plural(repo.openPrs, "PR"))
+                    InlineFact("circle.circle", AnvilFormatter.plural(repo.openIssues, "issue"))
                 }
-                Text("\(AnvilFormatter.plural(repo.openPrs, "pr")) · \(AnvilFormatter.plural(repo.openIssues, "issue"))")
-                    .anvilMono(11)
-                    .foregroundStyle(palette.mute)
-            }
-            Spacer()
-            if let lastActivity {
-                Text(AnvilFormatter.ago(lastActivity))
-                    .anvilMono(11)
-                    .foregroundStyle(palette.mute)
-            }
-            Image(systemName: "chevron.right")
-                .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(palette.mute)
+            }
+            .multilineTextAlignment(.leading)
+            Spacer(minLength: 0)
+            if let lastActivity {
+                Text(AnvilFormatter.ago(lastActivity)).font(.caption).foregroundStyle(palette.mute)
+            }
+            Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(palette.mute)
         }
-        .padding(.vertical, 10)
+        .padding(.vertical, Metrics.row)
         .contentShape(Rectangle())
     }
 }

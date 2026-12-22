@@ -1,5 +1,6 @@
 //! Code search results view (`/:repo/search?q=`, `/?view=search&q=`) and Search modal (`.sheet.find`).
 
+use crate::components::{Icon, icon};
 use std::collections::BTreeMap;
 
 use anvil_client::{
@@ -199,7 +200,7 @@ fn render_file_hits(
 ) -> AnyView {
     let count = files.len();
     view! {
-        <h3 class="hits">{format!("files ({count})")}</h3>
+        <h3 class="hits">{icon(Icon::File)}{format!("Files ({count})")}</h3>
         {files
             .into_iter()
             .map(|f| {
@@ -243,7 +244,7 @@ fn render_line_hits(
     let line_count: usize = by_file.values().map(Vec::len).sum();
     let show_repo = scope_repo.is_none();
     view! {
-        <h3 class="hits">{format!("lines ({line_count})")}</h3>
+        <h3 class="hits">{icon(Icon::Code)}{format!("Lines ({line_count})")}</h3>
         {by_file
             .into_iter()
             .map(|((r, path), lines)| {

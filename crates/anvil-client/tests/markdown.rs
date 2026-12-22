@@ -2531,7 +2531,7 @@ fn bug_50_markdown_links_rules_and_safe_urls() {
 }
 
 #[test]
-fn markdown_parses_tables_strikethrough_known_dirs_and_fragments() {
+fn markdown_parses_tables_strikethrough_known_dirs_and_fragments() -> Result<(), &'static str> {
     let ctx = MdContext {
         repo: Some("anvil-ui".into()),
         git_ref: Some("main".into()),
@@ -2543,7 +2543,7 @@ fn markdown_parses_tables_strikethrough_known_dirs_and_fragments() {
     let blocks = parse_markdown(md, &ctx);
     assert_eq!(blocks.len(), 2);
     let Some(MdBlock::Paragraph(spans)) = blocks.first() else {
-        panic!("expected leading paragraph block");
+        return Err("expected leading paragraph block");
     };
     assert!(!spans.iter().any(|s| matches!(
         s,
@@ -2573,4 +2573,5 @@ fn markdown_parses_tables_strikethrough_known_dirs_and_fragments() {
         blocks.get(1),
         Some(MdBlock::Table { headers, rows }) if headers.len() == 2 && rows.len() == 1
     ));
+    Ok(())
 }

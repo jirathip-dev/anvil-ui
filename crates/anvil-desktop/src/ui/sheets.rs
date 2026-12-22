@@ -29,6 +29,7 @@ pub(crate) fn render_sheet(
     cx: &mut Context<AnvilApp>,
 ) -> AnyElement {
     let body: AnyElement = match sheet {
+        ActiveSheet::PullEditor => super::pr_editor::render(app, state, palette, cx),
         ActiveSheet::Help => render_help_sheet(palette, cx),
         ActiveSheet::Settings => render_settings_sheet(app, palette, cx),
         ActiveSheet::Search => render_search_sheet(app, state, palette, cx),
@@ -36,6 +37,7 @@ pub(crate) fn render_sheet(
         ActiveSheet::Promote => render_promote_sheet(app, state, palette, cx),
     };
     let modal = card(palette, false)
+        .p(px(anvil_client::presentation::SHEET_SPACE))
         .id("sheet-card")
         .w(px(620.0))
         .max_h(px(680.0))
@@ -56,7 +58,7 @@ pub(crate) fn render_sheet(
         .into_any_element()
 }
 
-fn sheet_header(title: &str, palette: &Palette, cx: &mut Context<AnvilApp>) -> Div {
+pub(super) fn sheet_header(title: &str, palette: &Palette, cx: &mut Context<AnvilApp>) -> Div {
     div()
         .flex()
         .flex_row()
@@ -614,12 +616,16 @@ fn render_merge_actions(
         )
 }
 
-fn head_checks<'a>(state: &'a AppState, repo: &str, sha: &str) -> &'a [anvil_client::CheckRun] {
+fn head_checks<'a>(
+    state: &'a AppState,
+    repo: &str,
+    sha: &str,
+) -> Option<&'a [anvil_client::CheckRun]> {
     state
         .repo(repo)
         .and_then(|r| r.checks.get(sha))
+        .filter(|c| c.error.is_none() && !c.stale)
         .and_then(|c| c.data.as_deref())
-        .unwrap_or(&[])
 }
 
 fn render_merge_sheet(
@@ -654,7 +660,7 @@ fn render_merge_body(
     let protected = is_protected_base(&pr.base_branch);
     let busy = app.ui.busy == Some(BusyAction::Merge);
     let can_merge =
-        pr.state == "open" && (!protected || app.ui.typed_confirm == pr.base_branch) && !busy;
+        pr.can_request_merge() && (!protected || app.ui.typed_confirm == pr.base_branch) && !busy;
     let mut col = div()
         .flex()
         .flex_col()
@@ -804,6 +810,14 @@ fn render_promote_sheet(
             palette,
         );
     };
+    if state
+        .repo(repo)
+        .and_then(|r| r.prs.open.data.as_deref())
+        .and_then(|prs| open_promotion_pr(prs, &pair))
+        .is_some_and(|pr| pr.draft)
+    {
+        return empty_line("Mark the draft ready before promoting.", palette);
+    }
     render_promote_body(app, state, repo, spec, cmp, &pair, palette, cx)
 }
 
@@ -944,13 +958,13 @@ fn render_promote_progress(
     }
 }
 
-fn render_checks_preview(checks: &[CheckRun], palette: &Palette) -> Div {
-    if checks.is_empty() {
+fn render_checks_preview(checks: Option<&[CheckRun]>, palette: &Palette) -> Div {
+    let Some(checks) = checks.filter(|runs| !runs.is_empty()) else {
         return div()
             .text_size(px(11.0))
             .text_color(hsla(palette.mute))
-            .child("no checks recorded");
-    }
+            .child(anvil_client::presentation::check_note(checks));
+    };
     let sorted = sort_checks(checks);
     let mut box_el = div().flex().flex_col().gap(px(3.0));
     for run in sorted.iter().take(6) {

@@ -5,9 +5,10 @@ use std::time::Duration;
 
 use anvil_client::{
     Action, AnvilClient, AnvilStore, AppState, BranchProtection, ClientConfig, ClientError,
-    CommitLogKey, CommitSummary, CreateIssueRequest, EventsKey, Issue, IssueComment, LineAnchor,
-    Loadable, MergeConfirmation, MirrorPushRequest, MirrorPushResult, PromotionPair, PromotionStep,
-    PullRequest, SearchKey, StreamUpdate, UpdateIssueRequest, UpdateProtectionRequest,
+    CommitLogKey, CommitSummary, CreateIssueRequest, CreatePrRequest, EventsKey, Issue,
+    IssueComment, LineAnchor, Loadable, MergeConfirmation, MirrorPushRequest, MirrorPushResult,
+    PromotionPair, PromotionStep, PullRequest, SearchKey, StreamUpdate, UpdateIssueRequest,
+    UpdatePrRequest, UpdateProtectionRequest,
 };
 use tokio::runtime::{Builder, Runtime};
 use tokio::sync::{mpsc, watch};
@@ -34,6 +35,27 @@ pub enum BackendEvent {
     PromoteProgress(PromotionStep),
     UpdateStateChanged(UpdateState),
     UpdateReadyToRelaunch,
+}
+
+/// A request running on the backend Tokio runtime, awaitable from GPUI's executor.
+#[must_use = "dropping the handle detaches the request without reporting its result"]
+pub(crate) struct OnRuntime<T>(tokio::task::JoinHandle<Result<T, ClientError>>);
+
+impl<T> std::future::Future for OnRuntime<T> {
+    type Output = Result<T, ClientError>;
+
+    fn poll(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Self::Output> {
+        std::pin::Pin::new(&mut self.0).poll(cx).map(|joined| {
+            joined.unwrap_or_else(|e| {
+                Err(ClientError::Local {
+                    message: format!("background request stopped: {e}"),
+                })
+            })
+        })
+    }
 }
 
 /// Manages the dedicated multi-threaded Tokio runtime, [`AnvilStore`], and live SSE loop.
@@ -199,6 +221,34 @@ impl DesktopBackend {
             .search_task
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(handle);
+    }
+
+    /// Runs `fut` on the backend Tokio runtime so any executor can await it.
+    ///
+    /// GPUI polls UI futures on its own executor, where reqwest has no Tokio reactor.
+    pub(crate) fn on_runtime<T, F>(&self, fut: F) -> OnRuntime<T>
+    where
+        T: Send + 'static,
+        F: std::future::Future<Output = Result<T, ClientError>> + Send + 'static,
+    {
+        OnRuntime(self.runtime.spawn(fut))
+    }
+
+    /// Creates a pull request on the backend runtime.
+    pub(crate) fn create_pr(&self, repo: &str, req: CreatePrRequest) -> OnRuntime<PullRequest> {
+        let (store, repo) = (self.store(), repo.to_owned());
+        self.on_runtime(async move { store.create_pr(&repo, &req).await })
+    }
+
+    /// Updates a pull request's title or body on the backend runtime.
+    pub(crate) fn update_pr(
+        &self,
+        repo: &str,
+        number: u64,
+        patch: UpdatePrRequest,
+    ) -> OnRuntime<PullRequest> {
+        let (store, repo) = (self.store(), repo.to_owned());
+        self.on_runtime(async move { store.update_pr(&repo, number, &patch).await })
     }
 
     /// Executes a typed issue creation.
@@ -553,12 +603,7 @@ async fn ensure_repos_loaded(store: &AnvilStore) {
 
 async fn ensure_repo_stats_strip(store: &AnvilStore, repo: &str) {
     let (has_stats, default_ref) = store.read_state(|s| {
-        let def = s
-            .repos
-            .data
-            .as_deref()
-            .and_then(|list| list.iter().find(|r| r.name == repo))
-            .map(|r| r.default_branch.clone());
+        let def = super::controller::stats_ref(s, repo, None).map(str::to_owned);
         (s.capabilities.supports_stats(), def)
     });
     if !has_stats {
@@ -753,7 +798,7 @@ async fn fetch_pr_detail(store: &AnvilStore, repo: &str, number: u64, tab: PrTab
             store.load_pr_diff(repo, number).await.ok();
         }
     } else if tab == PrTab::Conversation {
-        ensure_events(store, Some(repo), EVENTS_DASHBOARD_LIMIT).await;
+        ensure_events(store, Some(repo), anvil_client::PR_TIMELINE_EVENT_LIMIT).await;
         if let Some(issue_num) = linked_issue {
             ensure_issue_comments(store, repo, issue_num).await;
         }
@@ -835,9 +880,8 @@ async fn fetch_search(store: &AnvilStore, repo: Option<&str>, query: &str) {
 }
 
 async fn fetch_stats(store: &AnvilStore, repo: &str, git_ref: Option<&str>) {
-    let resolved = git_ref
-        .map(str::to_owned)
-        .or_else(|| resolve_default_branch(store, repo));
+    let resolved =
+        store.read_state(|s| super::controller::stats_ref(s, repo, git_ref).map(str::to_owned));
     let key = resolved.as_deref().unwrap_or("");
     let needs = store.read_state(|s| {
         s.capabilities.supports_stats()

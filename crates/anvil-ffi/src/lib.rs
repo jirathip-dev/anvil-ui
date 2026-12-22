@@ -14,6 +14,7 @@ uniffi::setup_scaffolding!();
 pub mod client;
 pub mod error;
 pub mod helpers;
+pub mod markdown;
 pub mod models;
 pub mod stream;
 

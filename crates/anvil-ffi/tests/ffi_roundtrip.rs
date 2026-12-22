@@ -8,7 +8,7 @@ use anvil_ffi::helpers::{
     anchor_of_diff_line, build_split_rows, classify_check, group_pr_inline_comments,
     is_protected_merge_base, next_scheme_choice, normalize_scheme_choice, parse_mirror_leak_hits,
     parse_protection_list, parse_unified_diff, promotion_pair_for_compare, scheme_display_name,
-    sort_check_runs, summarize_check_runs,
+    sort_check_runs, summarize_check_runs, validate_pr_edit,
 };
 use anvil_ffi::models::{
     FfiCheckClass, FfiCheckRun, FfiDiffSide, FfiIssueComment, FfiLineAnchor, FfiPromotionStep,
@@ -212,6 +212,24 @@ fn exported_pure_helpers_roundtrip_cleanly() {
 }
 
 #[test]
+fn exported_pr_edit_validation_keeps_only_changed_fields() {
+    let edit = |title: &str, body: &str| {
+        validate_pr_edit("Fix".into(), "body".into(), title.into(), body.into())
+    };
+    let unchanged = edit("  Fix ", "body");
+    assert_eq!(
+        (unchanged.title, unchanged.body, unchanged.error),
+        (None, None, None)
+    );
+    let renamed = edit(" Fix cache ", "body");
+    assert_eq!(renamed.title.as_deref(), Some("Fix cache"));
+    assert_eq!(renamed.body, None);
+    let blank = edit("   ", "new");
+    assert_eq!(blank.error.as_deref(), Some("Enter a PR title"));
+    assert_eq!((blank.title, blank.body), (None, None));
+}
+
+#[test]
 fn exported_diff_and_check_helpers_roundtrip_cleanly() {
     let files = parse_unified_diff(
         "diff --git a/x.rs b/x.rs\n--- a/x.rs\n+++ b/x.rs\n@@ -1 +1 @@\n-old\n+new\n".into(),
@@ -374,6 +392,20 @@ async fn ffi_client_async_actions_observer_sse_and_promote_work_end_to_end() {
     assert_ffi_stream_receives_init_and_tick(&client, &tick_tx).await;
     obs_sub.cancel();
     assert!(!observer.snapshots.lock().unwrap().is_empty());
+    server_task.abort();
+}
+
+#[tokio::test]
+async fn ffi_update_pr_refuses_a_blank_title_in_the_shared_client() {
+    let (url, _tick_tx, server_task) = start_mini_server().await;
+    let client = AnvilFfiClient::new(url, "ios-app".into(), None).unwrap();
+    let blank = client
+        .update_pr("demo".into(), 4, Some("   ".into()), None)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(blank, FfiError::InvalidInput { ref message } if message == "Enter a PR title")
+    );
     server_task.abort();
 }
 

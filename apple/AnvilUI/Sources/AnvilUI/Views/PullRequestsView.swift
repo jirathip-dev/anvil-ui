@@ -50,7 +50,7 @@ public struct PullRequestsView: View {
                         Label("New PR", systemImage: "plus")
                             .font(.system(size: 12, weight: .semibold))
                     }
-                    .buttonStyle(.borderedProminent)
+                    .anvilPrimary()
                 }
 
                 if !prs.isEmpty {
@@ -71,36 +71,7 @@ public struct PullRequestsView: View {
                             Button {
                                 onNavigate(.pullRequest(repo: repo, number: pr.number))
                             } label: {
-                                HStack(alignment: .top, spacing: 10) {
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        HStack(spacing: 5) {
-                                            Text("#\(pr.number)")
-                                                .anvilMono(13)
-                                                .foregroundStyle(palette.mute)
-                                            Text(pr.title)
-                                                .font(.system(size: 13, weight: .semibold))
-                                                .foregroundStyle(palette.fg)
-                                        }
-                                        .multilineTextAlignment(.leading)
-
-                                        LabelPillsView(pr.labels)
-
-                                        HStack(spacing: 6) {
-                                            Text("\(pr.headBranch) → \(pr.baseBranch)")
-                                                .foregroundStyle(palette.cyan)
-                                            Text("· \(AnvilFormatter.ago(pr.updatedAt))")
-                                                .foregroundStyle(palette.mute)
-                                            if let runs = checksBySha[pr.headSha] {
-                                                CheckDotsView(runs: runs)
-                                            }
-                                        }
-                                        .anvilMono(11)
-                                    }
-                                    Spacer()
-                                    StatePill.forState(pr.state)
-                                }
-                                .padding(.vertical, 10)
-                                .contentShape(Rectangle())
+                                row(pr)
                             }
                             .buttonStyle(.plain)
 
@@ -109,10 +80,9 @@ public struct PullRequestsView: View {
                             }
                         }
                     }
-                    .anvilCard(palette)
                 }
             }
-            .padding(16)
+            .padding(Metrics.sheet)
         }
         .background(palette.bg)
         .refreshable { await load() }
@@ -125,6 +95,41 @@ public struct PullRequestsView: View {
                 onNavigate(.pullRequest(repo: repo, number: created.number))
             }
         }
+    }
+
+    private func row(_ pr: FfiPullRequest) -> some View {
+        let runs = checksBySha[pr.headSha] ?? []
+        let counts = summarizeCheckRuns(runs: runs)
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .firstTextBaseline, spacing: Metrics.inline) {
+                Text(pr.title).font(.body.weight(.semibold)).foregroundStyle(palette.fg)
+                Spacer(minLength: 0)
+                StatePill.forState(pr.displayState)
+            }
+            HStack(spacing: Metrics.inline) {
+                InlineFact("arrow.triangle.pull", "#\(pr.number)").foregroundStyle(palette.link)
+                InlineFact("arrow.triangle.branch", "\(pr.headBranch) → \(pr.baseBranch)")
+                    .foregroundStyle(palette.cyan)
+                Text(AnvilFormatter.ago(pr.updatedAt)).font(.caption).foregroundStyle(palette.mute).fixedSize()
+            }
+            if !runs.isEmpty || pr.issue != nil || !pr.labels.isEmpty {
+                HStack(spacing: Metrics.inline) {
+                    if let issue = pr.issue {
+                        InlineFact("circle.circle", "#\(issue)").foregroundStyle(palette.link)
+                    }
+                    CheckActivity(runs: runs, live: store.connectionState == .live && pr.state == "open")
+                    if counts.bad > 0 {
+                        InlineFact("exclamationmark.circle", "\(counts.bad) failed").foregroundStyle(palette.red)
+                    } else {
+                        CheckDotsView(summary: counts)
+                    }
+                    LabelPillsView(pr.labels)
+                }
+            }
+        }
+        .multilineTextAlignment(.leading)
+        .padding(.vertical, Metrics.row)
+        .contentShape(Rectangle())
     }
 
     private func load() async {
@@ -172,20 +177,21 @@ struct NewPullRequestSheet: View {
 
     var body: some View {
         let branches = store.repoInfo(named: repo)?.branches ?? []
+        let form = validatePrForm(head: headBranch, base: baseBranch, title: title, issue: issueText)
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("Base").anvilMono(11).foregroundStyle(palette.mute)
-                            BranchPickerMenu(currentRef: baseBranch.isEmpty ? "staging" : baseBranch, branches: branches) {
+                            Text("Target").font(.caption).foregroundStyle(palette.mute)
+                            BranchPickerMenu(currentRef: baseBranch, branches: branches) {
                                 baseBranch = $0
                             }
                         }
                         Image(systemName: "arrow.left").foregroundStyle(palette.mute)
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("Head").anvilMono(11).foregroundStyle(palette.mute)
-                            BranchPickerMenu(currentRef: headBranch.isEmpty ? "branch" : headBranch, branches: branches) {
+                            Text("Source").font(.caption).foregroundStyle(palette.mute)
+                            BranchPickerMenu(currentRef: headBranch, branches: branches) {
                                 headBranch = $0
                             }
                         }
@@ -206,6 +212,9 @@ struct NewPullRequestSheet: View {
                         .background(palette.card, in: RoundedRectangle(cornerRadius: 8))
                         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(palette.edge, lineWidth: 1))
 
+                    if let detail = form.error, !headBranch.isEmpty || !issueText.isEmpty {
+                        Text(detail).font(.caption).foregroundStyle(palette.amber)
+                    }
                     MarkdownComposerView(
                         text: $bodyText,
                         placeholder: "description (markdown)",
@@ -216,7 +225,7 @@ struct NewPullRequestSheet: View {
                         EmptyView()
                     }
                 }
-                .padding(16)
+                .padding(Metrics.sheet)
             }
             .background(palette.bg)
             .navigationTitle("New PR · \(repo)")
@@ -231,28 +240,27 @@ struct NewPullRequestSheet: View {
                     Button("Create") {
                         Task { await submit() }
                     }
-                    .disabled(isBusy || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || headBranch.isEmpty || baseBranch.isEmpty)
+                    .disabled(isBusy || form.error != nil)
                 }
             }
             .onAppear {
                 let info = store.repoInfo(named: repo)
-                baseBranch = info?.defaultBranch ?? "staging"
-                headBranch = info?.branches.first(where: { $0 != baseBranch }) ?? baseBranch
+                if baseBranch.isEmpty { baseBranch = info?.defaultBranch ?? "staging" }
             }
         }
     }
 
     private func submit() async {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        let form = validatePrForm(head: headBranch, base: baseBranch, title: trimmed, issue: issueText)
+        guard !isBusy, form.error == nil else { return }
         isBusy = true
         errorMessage = nil
         defer { isBusy = false }
         do {
-            let issueNum = UInt64(issueText.trimmingCharacters(in: .whitespacesAndNewlines))
             let pr = try await store.createPullRequest(
                 repo: repo,
-                issue: issueNum,
+                issue: form.issue,
                 headBranch: headBranch,
                 baseBranch: baseBranch,
                 title: trimmed,

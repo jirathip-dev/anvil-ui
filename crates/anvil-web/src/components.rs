@@ -13,6 +13,40 @@ use leptos::task::spawn_local;
 
 use crate::state::AppCtx;
 
+pub use anvil_client::icons::Icon;
+
+pub fn icon(key: Icon) -> impl IntoView {
+    view! {<svg class="icon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d=anvil_client::icons::named(key)/></svg>}
+}
+
+/// Schedule only the expiry of this check. The page's coarse age clock is independent.
+#[component]
+pub fn Working(runs: Vec<CheckRun>) -> impl IntoView {
+    use anvil_client::presentation::{STALE_SECONDS, check_active};
+    let Some(ctx) = use_context::<AppCtx>() else {
+        return ().into_any();
+    };
+    let now = crate::browser::now_secs();
+    let Some(latest) = runs
+        .iter()
+        .filter(|r| check_active(r, true, now))
+        .max_by_key(|r| r.updated_at)
+        .cloned()
+    else {
+        return ().into_any();
+    };
+    let expired = RwSignal::new(false);
+    let ms = u64::try_from(STALE_SECONDS + 1 - now.saturating_sub(latest.updated_at))
+        .unwrap_or_default()
+        * 1000;
+    let _expiry = StoredValue::new_local(crate::browser::set_timeout(ms, move || {
+        expired.try_set(true);
+    }));
+    view! {{move || (!expired.get() && check_active(&latest,ctx.conn.get()==anvil_client::ConnectionState::Live,crate::browser::now_secs())).then(|| view! {
+        <span class="working" title="Checks running" role="img" aria-label="Checks running"><i></i><i></i><i></i></span>
+    })}}.into_any()
+}
+
 /// Renders a state badge (`open`, `merged`, `closed`, `pass`, `fail`, `pending`, etc.).
 #[component]
 pub fn StateTag(#[prop(into)] state: String) -> impl IntoView {
@@ -115,7 +149,7 @@ fn render_md_block(block: MdBlock) -> AnyView {
         MdBlock::Paragraph(spans) => view! { <p>{render_md_spans(spans)}</p> }.into_any(),
         MdBlock::CodeBlock { lang, code } => {
             let cls = (!lang.is_empty()).then(|| format!("lang-{lang}"));
-            view! { <pre><code class=cls>{code}</code></pre> }.into_any()
+            view! { <pre><code class=cls>{render_source(anvil_client::SyntaxLang::from_path_or_tag(&lang), &code, None)}</code></pre> }.into_any()
         }
         MdBlock::Blockquote(spans) => {
             view! { <blockquote><p>{render_md_spans(spans)}</p></blockquote> }.into_any()
@@ -392,22 +426,26 @@ pub struct EditLifecycle {
 }
 
 impl EditLifecycle {
-    /// Applies the outcome of saving an edit form: clears drafts and exits edit mode on success,
-    /// or surfaces the error and clears `busy` on failure.
+    /// Applies the outcome of saving an edit form: on success runs `clear_drafts` and exits edit
+    /// mode, unless it returns `false` because newer typing survived the save — then the editor
+    /// stays open and rehydrates from the saved record plus those drafts. On failure surfaces the
+    /// error and clears `busy`.
     ///
     /// Uses fallible signal writes so a detached save completing after navigation never panics.
     pub fn finish_save<T>(
         self,
         ctx: AppCtx,
         res: Result<T, anvil_client::ClientError>,
-        clear_drafts: impl FnOnce(),
+        clear_drafts: impl FnOnce() -> bool,
     ) {
         match res {
             Ok(_) => {
-                clear_drafts();
+                let settled = clear_drafts();
                 let _ = self.hydrated.try_set(false);
                 let _ = self.busy.try_set(false);
-                let _ = self.editing.try_set(false);
+                if settled {
+                    let _ = self.editing.try_set(false);
+                }
                 ctx.bump_tick();
             }
             Err(e) => {
@@ -868,6 +906,7 @@ fn append_split_hunk_rows(
         }
         let plan = plan_split_row(file_path, &pair);
         let left_td = render_split_side(
+            file_path,
             pair.left.as_ref(),
             plan.left_line_num,
             plan.left_anchor.clone(),
@@ -875,6 +914,7 @@ fn append_split_hunk_rows(
             fctx.active_anchor,
         );
         let right_td = render_split_side(
+            file_path,
             pair.right.as_ref(),
             plan.right_line_num,
             plan.right_anchor.clone(),
@@ -910,6 +950,7 @@ fn append_unified_hunk_rows(
         }
         let anchor = anchor_of(file_path, line);
         out.push(render_unified_line_row(
+            file_path,
             line,
             anchor.clone(),
             fctx.can_comment,
@@ -925,6 +966,7 @@ fn append_unified_hunk_rows(
 }
 
 fn render_unified_line_row(
+    file_path: &str,
     line: &DiffLine,
     anchor: Option<LineAnchor>,
     can_comment: bool,
@@ -944,7 +986,11 @@ fn render_unified_line_row(
     };
     let old_btn = render_line_comment_button(can_comment, old_anchor, active_anchor);
     let new_btn = render_line_comment_button(can_comment, new_anchor, active_anchor);
-    let content = render_emphasized_text(&line.text, line.emphasis);
+    let content = render_source(
+        anvil_client::SyntaxLang::from_path_or_tag(file_path),
+        &line.text,
+        line.emphasis,
+    );
     view! {
         <tr>
             <td class="ln">{old_btn}{old_num}</td>
@@ -1007,6 +1053,7 @@ fn render_line_comment_button(
 }
 
 fn render_split_side(
+    file_path: &str,
     line: Option<&DiffLine>,
     line_num: Option<u64>,
     anchor: Option<LineAnchor>,
@@ -1023,7 +1070,11 @@ fn render_split_side(
         DiffLineKind::Context | DiffLineKind::NoNewline => "",
     };
     let add_btn = render_line_comment_button(can_comment, anchor, active_anchor);
-    let content = render_emphasized_text(&l.text, l.emphasis);
+    let content = render_source(
+        anvil_client::SyntaxLang::from_path_or_tag(file_path),
+        &l.text,
+        l.emphasis,
+    );
     view! {
         <td class="ln">{add_btn}{num}</td>
         <td class=cls>{content}</td>
@@ -1202,43 +1253,39 @@ pub fn render_comment_card(comment: &IssueComment, now_secs: i64, md_ctx: &MdCon
     .into_any()
 }
 
-/// Splits `text` by char-indexed [`EmphasisSpan`] into `(before, <em>mid</em>, after)`.
-fn render_emphasized_text(text: &str, emphasis: Option<EmphasisSpan>) -> AnyView {
-    let Some(span) = emphasis else {
-        return text.to_owned().into_any();
-    };
-    let start_ch = usize::try_from(span.start).unwrap_or(0);
-    let end_ch = usize::try_from(span.end).unwrap_or(0);
-    if end_ch <= start_ch {
-        return text.to_owned().into_any();
-    }
-    let mut start_byte = None;
-    let mut end_byte = None;
-    for (idx, (b, _)) in text.char_indices().enumerate() {
-        if idx == start_ch {
-            start_byte = Some(b);
-        }
-        if idx == end_ch {
-            end_byte = Some(b);
-            break;
-        }
-    }
-    let Some(sb) = start_byte else {
-        return text.to_owned().into_any();
-    };
-    let eb = end_byte.unwrap_or(text.len());
-    if eb <= sb {
+/// Keep code text in escaped text nodes. Byte boundaries and diff emphasis come from Rust.
+pub(crate) fn render_source(
+    lang: anvil_client::SyntaxLang,
+    text: &str,
+    emphasis: Option<EmphasisSpan>,
+) -> AnyView {
+    use anvil_client::TokenKind;
+    if lang == anvil_client::SyntaxLang::Plain && emphasis.is_none() {
         return text.to_owned().into_any();
     }
-    let before = text.get(..sb).unwrap_or("").to_owned();
-    let mid = text.get(sb..eb).unwrap_or("").to_owned();
-    let after = text.get(eb..).unwrap_or("").to_owned();
-    view! {
-        {before}
-        <em>{mid}</em>
-        {after}
-    }
-    .into_any()
+    anvil_client::highlight::code_runs(lang, text, emphasis)
+        .into_iter()
+        .map(|run| {
+            let class = match run.kind {
+                TokenKind::Keyword => "syn-keyword",
+                TokenKind::Type => "syn-type",
+                TokenKind::String => "syn-string",
+                TokenKind::Comment => "syn-comment",
+                TokenKind::Number => "syn-number",
+                TokenKind::Macro => "syn-macro",
+                TokenKind::Plain => "",
+            };
+            let value = run.text.to_owned();
+            if run.emphasized {
+                view! { <em class=class>{value}</em> }.into_any()
+            } else if class.is_empty() {
+                value.into_any()
+            } else {
+                view! { <span class=class>{value}</span> }.into_any()
+            }
+        })
+        .collect_view()
+        .into_any()
 }
 
 #[cfg(test)]
@@ -1254,23 +1301,29 @@ mod tests {
         }
     }
 
-    fn sample_split_plans() -> Vec<SplitRowPlan> {
+    fn sample_split_plans() -> Result<[SplitRowPlan; 4], &'static str> {
         let raw = "diff --git a/src/lib.rs b/src/lib.rs\n--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -10,4 +20,5 @@\n ctx_before\n-old_val\n+new_val_1\n+new_val_2\n ctx_after\n";
         let files = parse_diff(raw);
-        let rows = split_rows(&files[0].hunks[0]);
+        let hunk = files
+            .first()
+            .and_then(|file| file.hunks.first())
+            .ok_or("expected a diff hunk")?;
+        let rows = split_rows(hunk);
         rows.iter()
             .map(|r| plan_split_row("src/lib.rs", r))
-            .collect()
+            .collect::<Vec<_>>()
+            .try_into()
+            .map_err(|_| "expected four split rows")
     }
 
     #[test]
-    fn split_context_row_shows_old_on_left_new_on_right_and_anchors_only_right() {
-        let plans = sample_split_plans();
-        assert_eq!(plans.len(), 4);
+    fn split_context_row_shows_old_on_left_new_on_right_and_anchors_only_right()
+    -> Result<(), &'static str> {
+        let [before, pair, added, after] = sample_split_plans()?;
 
         // Context lines show old on left, new on right, and attach comments/composers only on right.
         assert_eq!(
-            plans[0],
+            before,
             SplitRowPlan {
                 left_line_num: Some(10),
                 right_line_num: Some(20),
@@ -1279,7 +1332,7 @@ mod tests {
             }
         );
         assert_eq!(
-            plans[3],
+            after,
             SplitRowPlan {
                 left_line_num: Some(12),
                 right_line_num: Some(23),
@@ -1290,7 +1343,7 @@ mod tests {
 
         // Paired Del+Add keep distinct Old/New anchors; Add-only keeps right anchor only.
         assert_eq!(
-            plans[1],
+            pair,
             SplitRowPlan {
                 left_line_num: Some(11),
                 right_line_num: Some(21),
@@ -1299,7 +1352,7 @@ mod tests {
             }
         );
         assert_eq!(
-            plans[2],
+            added,
             SplitRowPlan {
                 left_line_num: None,
                 right_line_num: Some(22),
@@ -1307,6 +1360,7 @@ mod tests {
                 right_anchor: Some(anchor(DiffSide::New, 22)),
             }
         );
+        Ok(())
     }
 
     #[test]

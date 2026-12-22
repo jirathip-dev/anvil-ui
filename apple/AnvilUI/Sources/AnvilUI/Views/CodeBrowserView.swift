@@ -98,7 +98,9 @@ public struct CodeTreeView: View {
                                 .anvilMono(11, weight: .semibold)
                                 .foregroundStyle(palette.mute)
                             Divider().overlay(palette.line)
-                            MarkdownBlockView(readme.content)
+                            MarkdownBlockView(readme.content, repo: repo, gitRef: tree.gitRef,
+                                              baseDir: tree.path, knownDirs: sortedEntries.filter { $0.kind == "tree" }.map(\.path),
+                                              commits: true, navigate: onNavigate)
                         }
                         .anvilCard(palette)
                     }
@@ -246,7 +248,9 @@ public struct CodeBlobView: View {
                         } else if blob.tooLarge || blob.content == nil {
                             AnvilEmptyState("file too large to show · \(AnvilFormatter.byteSize(blob.size))")
                         } else if rendered, let content = blob.content {
-                            MarkdownBlockView(content)
+                            MarkdownBlockView(content, repo: repo, gitRef: blob.gitRef,
+                                              baseDir: (blob.path as NSString).deletingLastPathComponent,
+                                              commits: true, navigate: onNavigate)
                                 .anvilCard(palette)
                         } else if let content = blob.content {
                             let trimmed = content.hasSuffix("\n") ? String(content.dropLast()) : content
@@ -262,7 +266,7 @@ public struct CodeBlobView: View {
                                                 .anvilMono(11)
                                                 .foregroundStyle(highlighted ? palette.amber : palette.mute)
                                                 .frame(minWidth: 40, alignment: .trailing)
-                                            Text(clean.isEmpty ? " " : clean)
+                                            Text(palette.source(clean, path: blob.path))
                                                 .anvilMono(12)
                                                 .foregroundStyle(palette.fg)
                                                 .textSelection(.enabled)

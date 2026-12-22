@@ -30,7 +30,7 @@ struct GroupedCommitRowsView: View {
         VStack(alignment: .leading, spacing: 10) {
             ForEach(groups) { group in
                 Text(group.id)
-                    .anvilMono(11, weight: .bold)
+                    .font(.caption.weight(.semibold))
                     .foregroundStyle(palette.mute)
                 VStack(spacing: 0) {
                     ForEach(group.commits, id: \.sha) { commit in
@@ -40,11 +40,11 @@ struct GroupedCommitRowsView: View {
                             HStack(alignment: .top, spacing: 10) {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(commit.summary)
-                                        .font(.system(size: 13, weight: .medium))
+                                        .font(.body.weight(.medium))
                                         .foregroundStyle(palette.fg)
                                         .multilineTextAlignment(.leading)
                                     Text("\(commit.authorName) · \(AnvilFormatter.ago(commit.authorTime))")
-                                        .anvilMono(11)
+                                        .font(.caption)
                                         .foregroundStyle(palette.mute)
                                 }
                                 Spacer()
@@ -62,7 +62,6 @@ struct GroupedCommitRowsView: View {
                         }
                     }
                 }
-                .anvilCard(palette)
             }
         }
     }
@@ -228,13 +227,13 @@ public struct CommitDetailView: View {
                         .anvilMono(12)
 
                         Text(c.sha)
-                            .anvilMono(11)
+                            .font(.caption)
                             .foregroundStyle(palette.cyan)
                             .textSelection(.enabled)
 
                         if !c.parents.isEmpty {
                             HStack(spacing: 8) {
-                                Text("parent").anvilMono(11).foregroundStyle(palette.mute)
+                                Text("parent").font(.caption).foregroundStyle(palette.mute)
                                 ForEach(c.parents, id: \.self) { parent in
                                     Button(AnvilFormatter.shortSha(parent)) {
                                         onNavigate(.commit(repo: repo, sha: parent))

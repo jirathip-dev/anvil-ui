@@ -79,6 +79,238 @@ pub fn promotion_pair_for_compare(base: String, head: String) -> Option<FfiPromo
     promotion_pair(&base, &head).map(Into::into)
 }
 
+#[derive(Debug, uniffi::Enum)]
+pub enum FfiSyntaxRole {
+    Plain,
+    Keyword,
+    TypeName,
+    Literal,
+    Comment,
+    Number,
+    Macro,
+}
+
+#[derive(Debug, uniffi::Record)]
+pub struct FfiCodeRun {
+    pub text: String,
+    pub role: FfiSyntaxRole,
+    pub emphasized: bool,
+}
+
+/// Render the shared tokenizer's output as plain text runs, never injected markup.
+#[uniffi::export]
+#[must_use]
+#[allow(clippy::needless_pass_by_value, reason = "UniFFI receives owned text")]
+pub fn syntax_runs(
+    path: String,
+    text: String,
+    emphasis: Option<crate::models::FfiEmphasisSpan>,
+) -> Vec<FfiCodeRun> {
+    use anvil_client::{SyntaxLang, TokenKind, highlight::code_runs};
+    code_runs(
+        SyntaxLang::from_path_or_tag(&path),
+        &text,
+        emphasis.map(Into::into),
+    )
+    .into_iter()
+    .map(|run| FfiCodeRun {
+        text: run.text.to_owned(),
+        emphasized: run.emphasized,
+        role: match run.kind {
+            TokenKind::Plain => FfiSyntaxRole::Plain,
+            TokenKind::Keyword => FfiSyntaxRole::Keyword,
+            TokenKind::Type => FfiSyntaxRole::TypeName,
+            TokenKind::String => FfiSyntaxRole::Literal,
+            TokenKind::Comment => FfiSyntaxRole::Comment,
+            TokenKind::Number => FfiSyntaxRole::Number,
+            TokenKind::Macro => FfiSyntaxRole::Macro,
+        },
+    })
+    .collect()
+}
+
+/// Rendering and navigation both come from the same event description as web and GPUI.
+#[derive(Debug, uniffi::Record)]
+pub struct FfiActivityRow {
+    pub detail: String,
+    pub sha: Option<String>,
+    pub issue: Option<u64>,
+    pub pull: Option<u64>,
+    pub check_class: Option<FfiCheckClass>,
+}
+
+#[uniffi::export]
+#[must_use]
+pub fn activity_row(event: crate::models::FfiForgeEvent) -> FfiActivityRow {
+    use anvil_client::Route;
+    let row = anvil_client::describe_event(&core_event(event));
+    let (issue, pull) = match row.target {
+        Some(Route::IssueDetail { number, .. }) => (Some(number), None),
+        Some(Route::PrDetail { number, .. }) => (None, Some(number)),
+        _ => (None, None),
+    };
+    FfiActivityRow {
+        detail: row.detail,
+        sha: row.sha,
+        issue,
+        pull,
+        check_class: row.check_class.map(Into::into),
+    }
+}
+
+fn core_event(event: crate::models::FfiForgeEvent) -> anvil_client::ForgeEvent {
+    anvil_client::ForgeEvent {
+        seq: event.seq,
+        ts: event.ts,
+        repo: event.repo,
+        kind: event.kind,
+        actor: event.actor,
+        data: serde_json::from_str(&event.data_json).unwrap_or_default(),
+    }
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct FfiTimelineEntry {
+    pub seq: i64,
+    pub ts: i64,
+    pub actor: String,
+    pub detail: String,
+    pub sha: Option<String>,
+    pub check_class: Option<FfiCheckClass>,
+}
+
+/// Use the same PR number, SHA and chronology filters as web and GPUI.
+#[allow(clippy::needless_pass_by_value, reason = "UniFFI arguments are owned")]
+#[uniffi::export]
+#[must_use]
+pub fn pull_timeline(
+    events: Vec<crate::models::FfiForgeEvent>,
+    number: u64,
+    head: String,
+) -> Vec<FfiTimelineEntry> {
+    use anvil_client::{PrTimelineKind, short_sha};
+    let events: Vec<_> = events.into_iter().map(core_event).collect();
+    let short = |value: &str| (!value.is_empty()).then(|| short_sha(value));
+    anvil_client::fmt::pr_timeline_for_head(&events, number, &head)
+        .into_iter()
+        .map(|row| {
+            let (detail, sha, check_class) = match row.kind {
+                PrTimelineKind::Opened => ("Opened".to_owned(), None, None),
+                PrTimelineKind::Synchronize { sha } => ("Updated".to_owned(), short(&sha), None),
+                PrTimelineKind::Merged { merge_sha } => {
+                    ("Merged".to_owned(), short(&merge_sha), None)
+                }
+                PrTimelineKind::CheckUpdated { name, state, class } => {
+                    (format!("{name} {state}"), None, Some(class.into()))
+                }
+            };
+            FfiTimelineEntry {
+                seq: row.seq,
+                ts: row.ts,
+                actor: row.actor,
+                detail,
+                sha,
+                check_class,
+            }
+        })
+        .collect()
+}
+
+/// Keep the stored forge state separate from the label presented in an open PR row.
+#[uniffi::export]
+#[must_use]
+pub fn pull_display_state(state: String, draft: bool) -> String {
+    if draft {
+        anvil_client::presentation::pull_state(&state, true).to_owned()
+    } else {
+        state
+    }
+}
+
+/// A check may animate only when its source is live, current and running.
+#[uniffi::export]
+#[must_use]
+pub fn check_is_active(run: FfiCheckRun, live: bool, now: i64) -> bool {
+    anvil_client::presentation::check_active(&run.into(), live, now)
+}
+
+/// Use the same description on the native merge and detail sheets.
+#[uniffi::export]
+#[must_use]
+pub fn check_status_note(runs: Option<Vec<FfiCheckRun>>) -> String {
+    let checks = runs.map(|items| items.into_iter().map(CheckRun::from).collect::<Vec<_>>());
+    anvil_client::presentation::check_note(checks.as_deref())
+}
+
+/// Distinguish a passing result, an active wait, failure and missing evidence.
+#[uniffi::export]
+#[must_use]
+pub fn check_status_tone(runs: Option<Vec<FfiCheckRun>>) -> FfiCheckClass {
+    let checks = runs.map(|items| items.into_iter().map(CheckRun::from).collect::<Vec<_>>());
+    anvil_client::presentation::check_tone(checks.as_deref()).into()
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct FfiPrForm {
+    pub issue: Option<u64>,
+    pub error: Option<String>,
+}
+
+/// Validate unsubmitted form input before the native shell enables Create.
+#[allow(clippy::needless_pass_by_value, reason = "UniFFI arguments are owned")]
+#[uniffi::export]
+#[must_use]
+pub fn validate_pr_form(head: String, base: String, title: String, issue: String) -> FfiPrForm {
+    match anvil_client::CreatePrRequest::from_fields(&head, &base, &title, "", &issue) {
+        Ok(req) => FfiPrForm {
+            issue: req.issue,
+            error: None,
+        },
+        Err(anvil_client::ClientError::InvalidInput { message }) => FfiPrForm {
+            issue: None,
+            error: Some(message),
+        },
+        Err(error) => FfiPrForm {
+            issue: None,
+            error: Some(error.to_string()),
+        },
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct FfiPrEdit {
+    pub title: Option<String>,
+    pub body: Option<String>,
+    pub error: Option<String>,
+}
+
+/// Validate a PR edit against the values the sheet opened with; only changed fields are kept.
+#[allow(clippy::needless_pass_by_value, reason = "UniFFI arguments are owned")]
+#[uniffi::export]
+#[must_use]
+pub fn validate_pr_edit(
+    opened_title: String,
+    opened_body: String,
+    title: String,
+    body: String,
+) -> FfiPrEdit {
+    match anvil_client::UpdatePrRequest::from_edits(&opened_title, &opened_body, &title, &body) {
+        Ok(req) => FfiPrEdit {
+            title: req.title,
+            body: req.body,
+            error: None,
+        },
+        Err(error) => FfiPrEdit {
+            title: None,
+            body: None,
+            error: Some(match error {
+                anvil_client::ClientError::InvalidInput { message } => message,
+                other => other.to_string(),
+            }),
+        },
+    }
+}
+
 /// Classifies a free-text Anvil check state into a display bucket.
 #[allow(
     clippy::needless_pass_by_value,

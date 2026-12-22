@@ -1,5 +1,6 @@
 //! Code stats strip (`a.strip`) and full Stats view (`/:repo/stats[/:ref]`).
 
+use crate::components::{Icon, icon};
 use anvil_client::{
     Branch, ChecksSummary, FileLoc, GatekeeperBaselines, Hotspot, LocSummary, Route, StatsReport,
     ago, bar_segments, format_count, format_size, format_stats_pct, normalize_languages,
@@ -259,7 +260,7 @@ fn render_quality_section(checks: &ChecksSummary, gk: &GatekeeperBaselines) -> O
         .collect_view();
     Some(
         view! {
-            <h2 class="day">"quality & checks"</h2>
+            <h2 class="day">{icon(Icon::Stats)}"Quality & checks"</h2>
             <div class="qc">{checks_card}{ratchet_cards}{baseline_cards}</div>
         }
         .into_any(),

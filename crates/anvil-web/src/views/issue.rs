@@ -1,5 +1,6 @@
 //! Issue detail, edit, state toggle, and comment thread view (`/:repo/issues/:n`).
 
+use crate::components::{Icon, icon};
 use std::collections::BTreeSet;
 
 use anvil_client::{
@@ -257,7 +258,7 @@ fn render_issue_detail(
             <Labels labels=issue.labels.clone() />
             <span>{format!("opened {}", ago(issue.created_at, now))}</span>
             <span class="grow"></span>
-            <button type="button" on:click=start_edit>"edit"</button>
+            <button type="button" on:click=start_edit>{icon(Icon::Edit)}"Edit"</button>
         </div>
         {editor_view}
         {if issue.body.trim().is_empty() {
@@ -299,7 +300,10 @@ fn build_save_issue_cb(
         edit.err.set(None);
         spawn_local(async move {
             let res = client.update_issue(&r, number, &patch).await;
-            lifecycle.finish_save(ctx, res, || keys.clear(ctx));
+            lifecycle.finish_save(ctx, res, || {
+                keys.clear(ctx);
+                true
+            });
         });
     })
 }

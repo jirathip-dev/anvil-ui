@@ -243,6 +243,20 @@ fn browser_storage(local: bool) -> Option<web_sys::Storage> {
     }
 }
 
+/// Keep the active repository tab in the horizontal viewport without resetting page scroll.
+pub fn reveal_tab() {
+    #[cfg(target_arch = "wasm32")]
+    if let Some(tab) = web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.query_selector(".repo-tabs a.on").ok().flatten())
+    {
+        let opts = web_sys::ScrollIntoViewOptions::new();
+        opts.set_block(web_sys::ScrollLogicalPosition::Nearest);
+        opts.set_inline(web_sys::ScrollLogicalPosition::Nearest);
+        tab.scroll_into_view_with_scroll_into_view_options(&opts);
+    }
+}
+
 /// Scrolls the element with `id` into view (centered), returning `true` if the target element
 /// existed in the DOM and was scrolled.
 pub fn scroll_to_id(id: &str) -> bool {

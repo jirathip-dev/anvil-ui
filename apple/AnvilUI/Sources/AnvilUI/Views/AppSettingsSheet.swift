@@ -27,7 +27,7 @@ public struct AppSettingsSheet: View {
     public var body: some View {
         NavigationStack {
             Form {
-                Section("Anvil Server") {
+                Section("Server") {
                     TextField("http://127.0.0.1:7781", text: $serverURL)
                         .font(.system(size: 13))
                         .autocorrectionDisabled()
@@ -44,7 +44,7 @@ public struct AppSettingsSheet: View {
 
                     if store.hasToken {
                         Toggle("Remove saved token", isOn: $clearExistingToken)
-                            .anvilMono(12)
+                            .font(.subheadline)
                     }
 
                     HStack {
@@ -66,7 +66,7 @@ public struct AppSettingsSheet: View {
 
                     if let testStatus {
                         Text(testStatus)
-                            .anvilMono(12)
+                            .font(.subheadline)
                             .foregroundStyle(testFailed ? palette.red : palette.green)
                     }
                 }
@@ -105,17 +105,17 @@ public struct AppSettingsSheet: View {
 
                 Section("Capabilities & Runtime") {
                     LabeledContent("anvil-ffi", value: store.ffiLibraryVersion)
-                        .anvilMono(12)
+                        .font(.subheadline)
                     if let ver = store.serverVersion {
                         LabeledContent("Server", value: ver)
-                            .anvilMono(12)
+                            .font(.subheadline)
                     }
                     LabeledContent("Browse", value: store.capabilities.supportsBrowse ? "yes" : "no")
-                        .anvilMono(12)
+                        .font(.subheadline)
                     LabeledContent("Stats", value: store.capabilities.supportsStats ? "yes" : "no")
-                        .anvilMono(12)
+                        .font(.subheadline)
                     LabeledContent("Protection", value: store.capabilities.supportsProtection ? "yes" : "no")
-                        .anvilMono(12)
+                        .font(.subheadline)
                 }
             }
             .navigationTitle("Settings")

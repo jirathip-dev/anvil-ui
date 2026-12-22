@@ -98,7 +98,7 @@ fn config_cli_and_env_precedence_and_token_redaction() {
 }
 
 #[test]
-fn config_temporary_overrides_are_not_persisted() {
+fn config_temporary_overrides_are_not_persisted() -> Result<(), &'static str> {
     let saved = Prefs {
         server_url: "http://saved.local:4100".to_owned(),
         actor: "saved-actor".to_owned(),
@@ -107,7 +107,7 @@ fn config_temporary_overrides_are_not_persisted() {
     let args = vec!["--url".to_owned(), "http://other.local:9000".to_owned()];
     let Ok(CliOutcome::Run(cfg)) = parse_launch(&args, None, None, Some("env-actor"), saved, None)
     else {
-        panic!("parse_launch should succeed");
+        return Err("parse_launch should succeed");
     };
     let dir = unique_test_dir("overrides");
     let path = dir.join("prefs.json");
@@ -134,6 +134,7 @@ fn config_temporary_overrides_are_not_persisted() {
     assert_eq!(reloaded2.server_url, "http://explicit.local:4200");
     assert_eq!(reloaded2.actor, "saved-actor");
     drop(std::fs::remove_dir_all(&dir));
+    Ok(())
 }
 
 #[test]
@@ -498,7 +499,10 @@ fn add_tracker_routes(
             "/api/v1/repos/demo/prs",
             get(move || async move { mock_list_prs(open_prs_in_list) }).post(mock_create_pr),
         )
-        .route("/api/v1/repos/demo/prs/4", get(mock_get_pr))
+        .route(
+            "/api/v1/repos/demo/prs/4",
+            get(mock_get_pr).patch(mock_patch_pr),
+        )
         .route("/api/v1/repos/demo/prs/4/comments", get(mock_pr_comments))
         .route("/api/v1/repos/demo/prs/4/diff", get(mock_pr_diff))
         .route(
@@ -850,6 +854,18 @@ async fn mock_pr_diff() -> Json<Value> {
     }))
 }
 
+/// Echoes sent fields; an omitted field keeps a server-side marker so tests can tell.
+async fn mock_patch_pr(Json(patch): Json<Value>) -> Json<Value> {
+    let mut pr = sample_pr_json();
+    if let Some(fields) = pr.as_object_mut() {
+        for (field, marker) in [("title", "server title"), ("body", "server body")] {
+            let value = patch.get(field).cloned().unwrap_or_else(|| json!(marker));
+            fields.insert(field.to_owned(), value);
+        }
+    }
+    Json(pr)
+}
+
 async fn mock_create_pr() -> Json<Value> {
     Json(sample_pr_json())
 }
@@ -912,15 +928,15 @@ fn mock_global_search(
     }))
 }
 
-struct MockServer {
+pub(super) struct MockServer {
     rt: tokio::runtime::Runtime,
-    addr: std::net::SocketAddr,
+    pub(super) addr: std::net::SocketAddr,
     merge_calls: Arc<AtomicUsize>,
     search_calls: Arc<AtomicUsize>,
     search_rx: mpsc::UnboundedReceiver<String>,
 }
 
-fn spawn_mock_server(list_features: bool, open_prs_in_list: bool) -> Option<MockServer> {
+pub(super) fn spawn_mock_server(list_features: bool, open_prs_in_list: bool) -> Option<MockServer> {
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -954,14 +970,10 @@ fn spawn_mock_server(list_features: bool, open_prs_in_list: bool) -> Option<Mock
 }
 
 #[test]
-fn backend_bootstrap_mutations_and_promote_against_mock_server() {
-    let Some(server) = spawn_mock_server(true, false) else {
-        panic!("mock server failed to start");
-    };
-    let Ok(backend) = DesktopBackend::connect(ClientConfig::new(format!("http://{}", server.addr)))
-    else {
-        panic!("backend failed to connect");
-    };
+fn backend_bootstrap_mutations_and_promote_against_mock_server() -> Result<(), &'static str> {
+    let server = spawn_mock_server(true, false).ok_or("mock server failed to start")?;
+    let backend = DesktopBackend::connect(ClientConfig::new(format!("http://{}", server.addr)))
+        .map_err(|_| "backend failed to connect")?;
 
     let created = backend.block_on(backend.create_issue(
         "demo",
@@ -987,9 +999,8 @@ fn backend_bootstrap_mutations_and_promote_against_mock_server() {
     );
 
     assert!(MergeConfirmation::build("main", "wrong", None).is_err());
-    let Ok(confirmed) = MergeConfirmation::build("main", "main", Some("tester".into())) else {
-        panic!("valid confirmation must succeed");
-    };
+    let confirmed = MergeConfirmation::build("main", "main", Some("tester".into()))
+        .map_err(|_| "valid confirmation must succeed")?;
     let commits = vec![CommitSummary {
         sha: "abc1234567".into(),
         short_sha: "abc1234".into(),
@@ -1013,6 +1024,7 @@ fn backend_bootstrap_mutations_and_promote_against_mock_server() {
 
     drop(backend);
     drop(server);
+    Ok(())
 }
 
 fn browse_test_routes() -> Vec<Route> {
@@ -1128,10 +1140,26 @@ fn assert_global_and_search_loaded(s: &anvil_client::AppState) {
     }
 }
 
-fn assert_repo_slices_loaded(s: &anvil_client::AppState) {
-    let Some(r) = s.repo("demo") else {
-        panic!("demo repo state should be populated");
-    };
+#[test]
+fn stats_route_uses_repo_default_and_honors_explicit_refs() -> Result<(), serde_json::Error> {
+    use super::controller::stats_ref;
+    let mut state = anvil_client::AppState::default();
+    assert_eq!(stats_ref(&state, "sample", None), None);
+    state.repos.data = Some(serde_json::from_value(json!([{
+        "name":"sample", "default_branch":"staging", "path":"sample.git",
+        "branches":["main","staging"], "open_issues":0, "open_prs":0
+    }]))?);
+    assert_eq!(stats_ref(&state, "sample", None), Some("staging"));
+    assert_eq!(stats_ref(&state, "sample", Some("")), Some("staging"));
+    assert_eq!(stats_ref(&state, "sample", Some("main")), Some("main"));
+    assert_eq!(stats_ref(&state, "unloaded", None), None);
+    Ok(())
+}
+
+fn assert_repo_slices_loaded(s: &anvil_client::AppState) -> Result<(), &'static str> {
+    let r = s
+        .repo("demo")
+        .ok_or("demo repo state should be populated")?;
     assert!(r.trees.get("main").and_then(|t| t.data.as_ref()).is_some());
     assert!(
         r.blobs
@@ -1170,14 +1198,16 @@ fn assert_repo_slices_loaded(s: &anvil_client::AppState) {
             .and_then(|c| c.data.as_ref())
             .is_some()
     );
-    let Some(pr) = r.pr_details.get(&4) else {
-        panic!("PR #4 detail should be populated");
-    };
+    let pr = r
+        .pr_details
+        .get(&4)
+        .ok_or("PR #4 detail should be populated")?;
     assert!(pr.pr.data.is_some() && pr.comments.data.is_some() && pr.diff_raw.data.is_some());
     assert!(r.issues.open.data.is_some());
-    let Some(issue) = r.issue_details.get(&10) else {
-        panic!("issue #10 detail should be populated");
-    };
+    let issue = r
+        .issue_details
+        .get(&10)
+        .ok_or("issue #10 detail should be populated")?;
     assert!(issue.issue.data.is_some() && issue.comments.data.is_some());
     assert!(
         r.stats
@@ -1186,17 +1216,14 @@ fn assert_repo_slices_loaded(s: &anvil_client::AppState) {
             .is_some()
     );
     assert!(r.protection.data.is_some());
+    Ok(())
 }
 
 #[test]
-fn backend_route_fetching_covers_all_routes() {
-    let Some(server) = spawn_mock_server(true, true) else {
-        panic!("mock server failed to start");
-    };
-    let Ok(backend) = DesktopBackend::connect(ClientConfig::new(format!("http://{}", server.addr)))
-    else {
-        panic!("backend failed to connect");
-    };
+fn backend_route_fetching_covers_all_routes() -> Result<(), &'static str> {
+    let server = spawn_mock_server(true, true).ok_or("mock server failed to start")?;
+    let backend = DesktopBackend::connect(ClientConfig::new(format!("http://{}", server.addr)))
+        .map_err(|_| "backend failed to connect")?;
 
     backend.block_on(async {
         backend.bootstrap_route(&Route::Repos).await;
@@ -1207,11 +1234,12 @@ fn backend_route_fetching_covers_all_routes() {
 
     backend.read_state(|s| {
         assert_global_and_search_loaded(s);
-        assert_repo_slices_loaded(s);
-    });
+        assert_repo_slices_loaded(s)
+    })?;
 
     drop(backend);
     drop(server);
+    Ok(())
 }
 
 fn assert_reconnect_loads_route(
@@ -1219,7 +1247,7 @@ fn assert_reconnect_loads_route(
     events: &mut mpsc::UnboundedReceiver<BackendEvent>,
     addr: std::net::SocketAddr,
     route: &Route,
-) {
+) -> Result<(), &'static str> {
     assert!(
         backend
             .reconnect(ClientConfig::new(format!("http://{addr}")))
@@ -1243,42 +1271,36 @@ fn assert_reconnect_loads_route(
         assert!(s.capabilities.supports_browse());
         assert!(s.capabilities.supports_stats());
         assert!(s.capabilities.supports_protection());
-        let Some(r) = s.repo("demo") else {
-            panic!("repo state should exist after reconnect bootstrap");
-        };
+        let r = s
+            .repo("demo")
+            .ok_or("repo state should exist after reconnect bootstrap")?;
         match route {
             Route::Tree { .. } => {
                 assert!(r.trees.get("main").and_then(|t| t.data.as_ref()).is_some());
             }
-            Route::Stats { .. } => {
+            Route::Stats { repo, git_ref } => {
                 assert!(
-                    r.stats
-                        .get("main")
-                        .and_then(|st| st.data.as_ref())
+                    super::controller::stats_slot(s, repo, git_ref.as_deref())
+                        .and_then(|slot| slot.data.as_ref())
                         .is_some()
                 );
             }
             Route::Settings { .. } => assert!(r.protection.data.is_some()),
             _ => {}
         }
-    });
+        Ok(())
+    })
 }
 
 #[test]
-fn backend_reconnect_repopulates_capability_gated_routes() {
-    let Some(modern) = spawn_mock_server(true, true) else {
-        panic!("modern mock server failed to start");
-    };
-    let Some(legacy) = spawn_mock_server(false, true) else {
-        panic!("legacy mock server failed to start");
-    };
-    let Ok(backend) = DesktopBackend::connect(ClientConfig::new(format!("http://{}", modern.addr)))
-    else {
-        panic!("backend failed to connect");
-    };
-    let Some(mut events) = backend.take_event_receiver() else {
-        panic!("event receiver should be available");
-    };
+fn backend_reconnect_repopulates_capability_gated_routes() -> Result<(), &'static str> {
+    let modern = spawn_mock_server(true, true).ok_or("modern mock server failed to start")?;
+    let legacy = spawn_mock_server(false, true).ok_or("legacy mock server failed to start")?;
+    let backend = DesktopBackend::connect(ClientConfig::new(format!("http://{}", modern.addr)))
+        .map_err(|_| "backend failed to connect")?;
+    let mut events = backend
+        .take_event_receiver()
+        .ok_or("event receiver should be available")?;
 
     for route in [
         Route::Tree {
@@ -1293,7 +1315,7 @@ fn backend_reconnect_repopulates_capability_gated_routes() {
             repo: "demo".into(),
         },
     ] {
-        assert_reconnect_loads_route(&backend, &mut events, modern.addr, &route);
+        assert_reconnect_loads_route(&backend, &mut events, modern.addr, &route)?;
     }
 
     // Legacy servers without `/health` `features` must also probe capabilities and populate Tree.
@@ -1305,22 +1327,19 @@ fn backend_reconnect_repopulates_capability_gated_routes() {
             repo: "demo".into(),
             rest: None,
         },
-    );
+    )?;
 
     drop(backend);
     drop(legacy);
     drop(modern);
+    Ok(())
 }
 
 #[test]
-fn backend_search_debounce_coalesces_rapid_keystrokes() {
-    let Some(mut server) = spawn_mock_server(true, true) else {
-        panic!("mock server failed to start");
-    };
-    let Ok(backend) = DesktopBackend::connect(ClientConfig::new(format!("http://{}", server.addr)))
-    else {
-        panic!("backend failed to connect");
-    };
+fn backend_search_debounce_coalesces_rapid_keystrokes() -> Result<(), &'static str> {
+    let mut server = spawn_mock_server(true, true).ok_or("mock server failed to start")?;
+    let backend = DesktopBackend::connect(ClientConfig::new(format!("http://{}", server.addr)))
+        .map_err(|_| "backend failed to connect")?;
 
     let delay = Duration::from_millis(40);
     for partial in ["h", "he", "hel", "hell", "hello"] {
@@ -1351,6 +1370,7 @@ fn backend_search_debounce_coalesces_rapid_keystrokes() {
 
     drop(backend);
     drop(server);
+    Ok(())
 }
 
 #[test]

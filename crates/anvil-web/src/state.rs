@@ -235,15 +235,17 @@ pub enum ActiveSheet {
     Help,
     Settings,
     Search,
+    NewPull {
+        repo: String,
+    },
     Merge {
         repo: String,
         pr_number: u64,
         base_branch: String,
         head_branch: String,
         pr_title: String,
-        checks_fail: u64,
-        checks_pending: u64,
-        checks_error: Option<String>,
+        checks_note: String,
+        checks_warn: bool,
     },
     Promote {
         repo: String,

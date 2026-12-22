@@ -217,6 +217,14 @@ pub fn describe_event(ev: &ForgeEvent) -> EventDescription {
             format_num_tail(num, &format!("{} → {}", field("head"), field("base"))),
             pr_route(&ev.repo, num),
         ),
+        "pr.edited" => event_desc(
+            format_num_tail(num, field("title")),
+            pr_route(&ev.repo, num),
+        ),
+        "pr.commented" => event_desc(
+            format_num_tail(num, field("file_path")),
+            pr_route(&ev.repo, num),
+        ),
         "pr.synchronize" => {
             let sha = field("sha");
             let sha = if sha.is_empty() {
@@ -349,21 +357,35 @@ pub struct PrTimelineEntry {
     pub kind: PrTimelineKind,
 }
 
+/// Repository events fetched for a PR conversation timeline. Part of the events cache key,
+/// so every surface must fetch and read with this same value.
+pub const PR_TIMELINE_EVENT_LIMIT: usize = 200;
+
 /// Filters and chronologically sorts repository events relevant to `pr`'s conversation timeline.
 ///
 /// Includes `pr.opened`, `pr.synchronize`, and `pr.merged` matching `pr.number`, plus
 /// `check.updated` matching `pr.head_sha` (when non-empty), ordered by `(ts, seq)`.
 #[must_use]
 pub fn pr_timeline(events: &[ForgeEvent], pr: &PullRequest) -> Vec<PrTimelineEntry> {
+    pr_timeline_for_head(events, pr.number, &pr.head_sha)
+}
+
+/// Identical selection for FFI callers with a scoped event list and a PR identity.
+#[must_use]
+pub fn pr_timeline_for_head(
+    events: &[ForgeEvent],
+    number: u64,
+    head: &str,
+) -> Vec<PrTimelineEntry> {
     let mut out: Vec<PrTimelineEntry> = events
         .iter()
-        .filter_map(|ev| build_pr_timeline_entry(ev, pr))
+        .filter_map(|ev| build_pr_timeline_entry(ev, number, head))
         .collect();
     out.sort_by_key(|e| (e.ts, e.seq));
     out
 }
 
-fn build_pr_timeline_entry(ev: &ForgeEvent, pr: &PullRequest) -> Option<PrTimelineEntry> {
+fn build_pr_timeline_entry(ev: &ForgeEvent, number: u64, head: &str) -> Option<PrTimelineEntry> {
     let field = |k: &str| {
         ev.data
             .get(k)
@@ -372,13 +394,13 @@ fn build_pr_timeline_entry(ev: &ForgeEvent, pr: &PullRequest) -> Option<PrTimeli
     };
     let kind = match ev.kind.as_str() {
         "pr.opened" => {
-            if ev.data.get("number").and_then(serde_json::Value::as_u64) != Some(pr.number) {
+            if ev.data.get("number").and_then(serde_json::Value::as_u64) != Some(number) {
                 return None;
             }
             PrTimelineKind::Opened
         }
         "pr.synchronize" => {
-            if ev.data.get("number").and_then(serde_json::Value::as_u64) != Some(pr.number) {
+            if ev.data.get("number").and_then(serde_json::Value::as_u64) != Some(number) {
                 return None;
             }
             let sha = field("sha");
@@ -392,7 +414,7 @@ fn build_pr_timeline_entry(ev: &ForgeEvent, pr: &PullRequest) -> Option<PrTimeli
             }
         }
         "pr.merged" => {
-            if ev.data.get("number").and_then(serde_json::Value::as_u64) != Some(pr.number) {
+            if ev.data.get("number").and_then(serde_json::Value::as_u64) != Some(number) {
                 return None;
             }
             PrTimelineKind::Merged {
@@ -400,7 +422,7 @@ fn build_pr_timeline_entry(ev: &ForgeEvent, pr: &PullRequest) -> Option<PrTimeli
             }
         }
         "check.updated" => {
-            if pr.head_sha.is_empty() || field("sha") != pr.head_sha {
+            if head.is_empty() || field("sha") != head {
                 return None;
             }
             let state = field("state");
@@ -467,6 +489,7 @@ mod tests {
 
     fn sample_pr(number: u64, head_sha: &str) -> PullRequest {
         PullRequest {
+            draft: false,
             repo: "anvil-ui".into(),
             number,
             issue: None,

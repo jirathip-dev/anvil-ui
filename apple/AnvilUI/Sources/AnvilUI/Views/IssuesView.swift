@@ -49,7 +49,7 @@ public struct IssuesView: View {
                         Label("New", systemImage: "plus")
                             .font(.system(size: 12, weight: .semibold))
                     }
-                    .buttonStyle(.borderedProminent)
+                    .anvilPrimary()
                 }
 
                 if !issues.isEmpty {
@@ -70,29 +70,7 @@ public struct IssuesView: View {
                             Button {
                                 onNavigate(.issue(repo: repo, number: issue.number))
                             } label: {
-                                HStack(alignment: .top, spacing: 10) {
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        HStack(spacing: 5) {
-                                            Text("#\(issue.number)")
-                                                .anvilMono(13)
-                                                .foregroundStyle(palette.mute)
-                                            Text(issue.title)
-                                                .font(.system(size: 13, weight: .semibold))
-                                                .foregroundStyle(palette.fg)
-                                        }
-                                        .multilineTextAlignment(.leading)
-
-                                        LabelPillsView(issue.labels)
-
-                                        Text("opened \(AnvilFormatter.ago(issue.createdAt)) · updated \(AnvilFormatter.ago(issue.updatedAt))")
-                                            .font(.system(size: 11))
-                                            .foregroundStyle(palette.mute)
-                                    }
-                                    Spacer()
-                                    StatePill.forState(issue.state)
-                                }
-                                .padding(.vertical, 10)
-                                .contentShape(Rectangle())
+                                row(issue)
                             }
                             .buttonStyle(.plain)
 
@@ -101,7 +79,6 @@ public struct IssuesView: View {
                             }
                         }
                     }
-                    .anvilCard(palette)
                 }
             }
             .padding(16)
@@ -117,6 +94,24 @@ public struct IssuesView: View {
                 onNavigate(.issue(repo: repo, number: created.number))
             }
         }
+    }
+
+    private func row(_ issue: FfiIssue) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .firstTextBaseline, spacing: Metrics.inline) {
+                Text(issue.title).font(.body.weight(.semibold)).foregroundStyle(palette.fg)
+                Spacer(minLength: 0)
+                StatePill.forState(issue.state)
+            }
+            HStack(spacing: Metrics.inline) {
+                InlineFact("circle.circle", "#\(issue.number)").foregroundStyle(palette.link)
+                Text(AnvilFormatter.ago(issue.updatedAt)).font(.caption).foregroundStyle(palette.mute)
+                LabelPillsView(issue.labels)
+            }
+        }
+        .multilineTextAlignment(.leading)
+        .padding(.vertical, Metrics.row)
+        .contentShape(Rectangle())
     }
 
     private func load() async {

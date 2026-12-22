@@ -161,71 +161,11 @@ public enum AnvilFormatter {
         }
     }
 
-    private static func eventSha(_ sha: String?) -> String? {
-        let trimmed = (sha ?? "").trimmingCharacters(in: .whitespaces)
-        return trimmed.isEmpty ? nil : shortSha(trimmed)
-    }
-
     public static func describeEvent(_ event: FfiForgeEvent) -> EventDescription {
-        let data = decodeEventData(event.dataJson)
-        let number = (data["number"] as? NSNumber)?.uint64Value
-        switch event.kind {
-        case "issue.opened":
-            let title = data["title"] as? String ?? ""
-            let target = number.map { EventDescription.Target.issue(repo: event.repo, number: $0) }
-            return EventDescription(detail: number.map { "#\($0) \(title)" } ?? title, target: target, checkClass: nil)
-        case "issue.updated":
-            let state = data["state"] as? String ?? ""
-            let target = number.map { EventDescription.Target.issue(repo: event.repo, number: $0) }
-            return EventDescription(detail: number.map { "#\($0) \(state)" } ?? state, target: target, checkClass: nil)
-        case "issue.commented":
-            let target = number.map { EventDescription.Target.issue(repo: event.repo, number: $0) }
-            return EventDescription(detail: number.map { "#\($0)" } ?? "", target: target, checkClass: nil)
-        case "pr.opened":
-            let head = data["head"] as? String ?? ""
-            let base = data["base"] as? String ?? ""
-            let target = number.map { EventDescription.Target.pullRequest(repo: event.repo, number: $0) }
-            return EventDescription(detail: number.map { "#\($0) \(head) → \(base)" } ?? "\(head) → \(base)", target: target, checkClass: nil)
-        case "pr.synchronize":
-            let sha = eventSha((data["sha"] as? String) ?? (data["head_sha"] as? String))
-            let target = number.map { EventDescription.Target.pullRequest(repo: event.repo, number: $0) }
-            return EventDescription(detail: number.map { "#\($0)" } ?? "", sha: sha, target: target, checkClass: nil)
-        case "pr.merged":
-            let base = data["base"] as? String ?? ""
-            let target = number.map { EventDescription.Target.pullRequest(repo: event.repo, number: $0) }
-            return EventDescription(detail: number.map { "#\($0) into \(base)" } ?? base, target: target, checkClass: nil)
-        case "check.updated":
-            let name = data["name"] as? String ?? ""
-            let state = data["state"] as? String ?? ""
-            return EventDescription(
-                detail: "\(name) \(state)".trimmingCharacters(in: .whitespaces),
-                sha: eventSha(data["sha"] as? String),
-                target: nil,
-                checkClass: classifyCheck(state: state)
-            )
-        case "repo.mirrored":
-            let branch = data["branch"] as? String ?? ""
-            let remote = data["remote"] as? String ?? ""
-            return EventDescription(detail: "\(branch) → \(remote)", target: nil, checkClass: nil)
-        default:
-            return EventDescription(detail: "", target: nil, checkClass: nil)
-        }
-    }
-
-    /// Extracts PR timeline events matching `dist/@/views/pr.js` `timeline()`.
-    public static func prTimeline(events: [FfiForgeEvent], pr: FfiPullRequest) -> [FfiForgeEvent] {
-        events.filter { ev in
-            let d = decodeEventData(ev.dataJson)
-            if ev.kind.hasPrefix("pr.") {
-                return (d["number"] as? NSNumber)?.uint64Value == pr.number
-            }
-            if ev.kind == "check.updated" {
-                return (d["sha"] as? String) == pr.headSha
-            }
-            return false
-        }.sorted { a, b in
-            a.ts != b.ts ? a.ts < b.ts : a.seq < b.seq
-        }
+        let row = activityRow(event: event)
+        let target = row.issue.map { EventDescription.Target.issue(repo: event.repo, number: $0) }
+            ?? row.pull.map { EventDescription.Target.pullRequest(repo: event.repo, number: $0) }
+        return EventDescription(detail: row.detail, sha: row.sha, target: target, checkClass: row.checkClass)
     }
 
     /// Computes latest event timestamp per repo for dashboard sorting (`dist/@/views/repos.js`).
@@ -272,14 +212,5 @@ public enum AnvilFormatter {
             return status == 404
         }
         return false
-    }
-
-    private static func decodeEventData(_ json: String) -> [String: Any] {
-        guard let bytes = json.data(using: .utf8),
-              let obj = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any]
-        else {
-            return [:]
-        }
-        return obj
     }
 }

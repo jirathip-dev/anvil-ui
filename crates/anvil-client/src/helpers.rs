@@ -503,6 +503,7 @@ mod tests {
 
     fn sample_pr(number: u64, state: &str, head: &str, base: &str) -> PullRequest {
         PullRequest {
+            draft: false,
             repo: "demo".into(),
             number,
             issue: None,

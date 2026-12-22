@@ -467,6 +467,7 @@ async fn merge_pr_marks_repo_mutable_caches_stale_and_keeps_immutable_commits_fr
 
 fn sample_pr(number: u64) -> PullRequest {
     PullRequest {
+        draft: false,
         repo: "demo".into(),
         number,
         issue: None,

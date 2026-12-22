@@ -52,7 +52,6 @@ fn render_block(
                 2 => px(14.0),
                 _ => px(13.0),
             };
-            let prefix = "#".repeat(usize::from(*level));
             div()
                 .flex()
                 .flex_row()
@@ -60,7 +59,6 @@ fn render_block(
                 .gap(px(4.0))
                 .text_size(size)
                 .font_weight(FontWeight::BOLD)
-                .child(div().text_color(hsla(palette.mute)).child(prefix))
                 .child(render_spans(spans, palette, id_prefix, cx))
                 .into_any_element()
         }

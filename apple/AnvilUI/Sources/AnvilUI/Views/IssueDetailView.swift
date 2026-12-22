@@ -7,6 +7,7 @@ public struct IssueDetailView: View {
     let store: AnvilAppStore
     let repo: String
     let number: UInt64
+    let onNavigate: ((RepoRoute) -> Void)?
 
     @State private var issue: FfiIssue?
     @State private var comments: [FfiIssueComment] = []
@@ -16,7 +17,8 @@ public struct IssueDetailView: View {
     @State private var actionError: String?
     @State private var showEditSheet = false
 
-    public init(store: AnvilAppStore, repo: String, number: UInt64) {
+    public init(store: AnvilAppStore, repo: String, number: UInt64, onNavigate: ((RepoRoute) -> Void)? = nil) {
+        self.onNavigate = onNavigate
         self.store = store
         self.repo = repo
         self.number = number
@@ -84,7 +86,7 @@ public struct IssueDetailView: View {
                                 .font(.system(size: 13))
                                 .foregroundStyle(palette.mute)
                         } else {
-                            MarkdownBlockView(issue.body)
+                            MarkdownBlockView(issue.body, repo: repo, commits: store.capabilities.supportsBrowse, navigate: onNavigate)
                         }
                     }
                     .anvilCard(palette)
@@ -100,7 +102,7 @@ public struct IssueDetailView: View {
                                         .anvilMono(11)
                                         .foregroundStyle(palette.mute)
                                 }
-                                MarkdownBlockView(comment.body)
+                                MarkdownBlockView(comment.body, repo: repo, commits: store.capabilities.supportsBrowse, navigate: onNavigate)
                             }
                             .anvilCard(palette)
                         }
@@ -127,12 +129,12 @@ public struct IssueDetailView: View {
                             Task { await submitComment(nextState: nil) }
                         }
                         .anvilMono(12, weight: .semibold)
-                        .buttonStyle(.borderedProminent)
+                        .anvilPrimary()
                         .disabled(actionBusy || store.draft(for: commentDraftKey).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                 }
             }
-            .padding(16)
+            .padding(Metrics.sheet)
         }
         .background(palette.bg)
         .navigationTitle("#\(number)")
@@ -249,7 +251,7 @@ struct EditIssueSheet: View {
                         .background(palette.card, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(palette.edge, lineWidth: 1))
                 }
-                .padding(16)
+                .padding(Metrics.sheet)
             }
             .background(palette.bg)
             .navigationTitle("Edit #\(issue.number)")

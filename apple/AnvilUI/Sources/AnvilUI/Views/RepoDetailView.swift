@@ -106,40 +106,35 @@ public struct RepoDetailView: View {
     }
 
     private var sectionBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(visibleSections) { sec in
-                    let active = section == sec
-                    let count = badgeCount(for: sec)
-                    Button {
-                        section = sec
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: sec.systemImage)
-                                .font(.system(size: 11, weight: .semibold))
-                            Text(sec.title)
-                                .font(.system(size: 12, weight: active ? .bold : .medium))
-                            if count > 0 {
-                                Text("\(count)")
-                                    .anvilMono(11, weight: .bold)
-                                    .foregroundStyle(active ? palette.bg : palette.red)
+        ScrollViewReader { reader in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    ForEach(visibleSections) { sec in
+                        let active = section == sec
+                        let count = badgeCount(for: sec)
+                        Button {
+                            section = sec
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: sec.systemImage).imageScale(.small)
+                                Text(sec.title)
+                                if count > 0 { Text("\(count)").monospacedDigit() }
                             }
+                            .font(.subheadline.weight(active ? .semibold : .medium))
+                            .foregroundStyle(active ? palette.link : palette.mute)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .background(active ? palette.link.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 9))
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                         }
-                        .foregroundStyle(active ? palette.bg : palette.fg)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(
-                            active ? palette.accent : palette.card,
-                            in: Capsule()
-                        )
-                        .overlay(
-                            Capsule()
-                                .strokeBorder(active ? Color.clear : palette.line, lineWidth: 1)
-                        )
+                        .id(sec)
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(active ? .isSelected : [])
                     }
-                    .buttonStyle(.plain)
                 }
             }
+            .onChange(of: section, initial: true) { _, current in reader.scrollTo(current) }
         }
     }
 }
@@ -167,7 +162,7 @@ struct RepoRouteDestinationView: View {
                 onNavigate: onNavigate
             )
         case let .issue(repo, number):
-            IssueDetailView(store: store, repo: repo, number: number)
+            IssueDetailView(store: store, repo: repo, number: number, onNavigate: onNavigate)
         case let .commits(repo, gitRef):
             CommitsLogView(store: store, repo: repo, gitRef: gitRef, onNavigate: onNavigate)
         case let .commit(repo, sha):

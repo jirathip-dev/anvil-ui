@@ -1,5 +1,6 @@
 //! Repository Settings view (`/:repo/settings`): branch protection and mirror push.
 
+use crate::components::{Icon, icon};
 use anvil_client::{
     MirrorPushRequest, MirrorPushResult, UpdateProtectionRequest, parse_leak_hits,
     parse_settings_list, short_sha,
@@ -128,7 +129,7 @@ fn render_protection_section(
 ) -> AnyView {
     if !ctx.caps.get().supports_protection() {
         return view! {
-            <h3>"branch protection"</h3>
+            <h3>{icon(Icon::Branch)}"Branch protection"</h3>
             <div class="empty">"branch protection API is not enabled on this server"</div>
         }
         .into_any();
@@ -151,7 +152,7 @@ fn render_protection_form(
     };
     view! {
         <form on:submit=on_submit>
-            <h3>"branch protection"</h3>
+            <h3>{icon(Icon::Branch)}"Branch protection"</h3>
             <div class="set">
                 <span class="m">"protected branches"</span>
                 <input
@@ -246,7 +247,7 @@ fn render_mirror_form(ctx: AppCtx, repo: StoredValue<String>, mirror: MirrorStat
     };
     view! {
         <form on:submit=on_submit>
-            <h3>"mirror push"</h3>
+            <h3>{icon(Icon::Refresh)}"Mirror push"</h3>
             <div class="m small">"secret leak scan (leak_check) is always enabled"</div>
             <div class="set">
                 <span class="m">"remote url"</span>

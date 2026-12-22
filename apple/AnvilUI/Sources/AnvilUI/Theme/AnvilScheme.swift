@@ -60,36 +60,36 @@ public struct AnvilPalette: Equatable, Sendable {
 
     public static let cleanDark = AnvilPalette(
         isDark: true,
-        bg: Color(hex: 0x161616),
-        card: Color(hex: 0x1F1F1F),
-        edge: Color(hex: 0x3A3A3A),
-        line: Color(hex: 0x2A2A2A),
-        fg: Color(hex: 0xECECEC),
-        mute: Color(hex: 0xA3A3A3),
-        accent: Color(hex: 0xECECEC),
-        link: Color(hex: 0x8AB4F8),
-        green: Color(hex: 0x769672),
-        amber: Color(hex: 0xC5A370),
-        red: Color(hex: 0xBB776E),
-        purple: Color(hex: 0xA295BB),
-        cyan: Color(hex: 0x6DA1A5)
+        bg: Color(hex: 0x191B1E),
+        card: Color(hex: 0x22262B),
+        edge: Color(hex: 0x474D55),
+        line: Color(hex: 0x363A40),
+        fg: Color(hex: 0xF1F2F3),
+        mute: Color(hex: 0xA6AFB8),
+        accent: Color(hex: 0xF1F2F3),
+        link: Color(hex: 0x8BBCFF),
+        green: Color(hex: 0x86D0A2),
+        amber: Color(hex: 0xEBBD7D),
+        red: Color(hex: 0xFB998E),
+        purple: Color(hex: 0xBBAAFA),
+        cyan: Color(hex: 0x76C6C8)
     )
 
     public static let cleanLight = AnvilPalette(
         isDark: false,
-        bg: Color(hex: 0xF6F6F6),
-        card: Color(hex: 0xFFFFFF),
-        edge: Color(hex: 0xD0D0D0),
-        line: Color(hex: 0xE4E4E4),
-        fg: Color(hex: 0x1C1C1C),
-        mute: Color(hex: 0x5E5E5E),
-        accent: Color(hex: 0x1C1C1C),
-        link: Color(hex: 0x1D4ED8),
-        green: Color(hex: 0x547850),
-        amber: Color(hex: 0x927236),
-        red: Color(hex: 0xA75953),
-        purple: Color(hex: 0x74678E),
-        cyan: Color(hex: 0x3C797D)
+        bg: Color(hex: 0xFDFDFE),
+        card: Color(hex: 0xF2F4F7),
+        edge: Color(hex: 0xCAD3DD),
+        line: Color(hex: 0xDCE2E7),
+        fg: Color(hex: 0x1C222B),
+        mute: Color(hex: 0x55616D),
+        accent: Color(hex: 0x1C222B),
+        link: Color(hex: 0x205DB1),
+        green: Color(hex: 0x186A41),
+        amber: Color(hex: 0x8C5209),
+        red: Color(hex: 0xB4352F),
+        purple: Color(hex: 0x694BAE),
+        cyan: Color(hex: 0x00696D)
     )
 
     public static let githubDark = AnvilPalette(

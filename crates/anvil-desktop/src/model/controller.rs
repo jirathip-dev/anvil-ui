@@ -17,6 +17,7 @@ pub enum ActiveSheet {
     Search,
     Merge,
     Promote,
+    PullEditor,
 }
 
 /// Identifies an in-flight write action so the right button/card shows progress or errors.
@@ -28,6 +29,7 @@ pub enum BusyAction {
     LineComment,
     IssueState,
     IssueSave,
+    PullSave,
     IssueCreate,
     ProtectionSave,
     MirrorPush,
@@ -200,6 +202,11 @@ impl UiState {
 
     /// Closes any open modal sheet and clears its confirmation text.
     pub(crate) fn close_sheet(&mut self) {
+        if self.sheet == Some(ActiveSheet::PullEditor)
+            && let Some(keys) = super::pulls::PrDraftKeys::current(self)
+        {
+            self.discard_unchanged_pr_edit(&keys);
+        }
         self.sheet = None;
         self.typed_confirm.clear();
         self.promote = None;
@@ -371,13 +378,42 @@ pub(crate) fn repo_settings_keys(repo: &str) -> (String, String, String, String)
     )
 }
 
-/// Resolves the default branch for `repo` from cached repos (falling back to `"main"`).
+/// Resolves the default branch for `repo` from cached repos.
 #[must_use]
 pub(crate) fn default_branch_for(repos: &[RepoInfo], repo: &str) -> Option<String> {
     repos
         .iter()
         .find(|r| r.name == repo)
         .map(|r| r.default_branch.clone())
+}
+
+/// Loading a Stats route and displaying its cached response must use the same ref.
+#[must_use]
+pub(crate) fn stats_ref<'a>(
+    state: &'a anvil_client::AppState,
+    repo: &str,
+    requested: Option<&'a str>,
+) -> Option<&'a str> {
+    requested.filter(|r| !r.is_empty()).or_else(|| {
+        state
+            .repos
+            .data
+            .as_deref()?
+            .iter()
+            .find(|info| info.name == repo)
+            .map(|info| info.default_branch.as_str())
+            .filter(|r| !r.is_empty())
+    })
+}
+
+#[must_use]
+pub(crate) fn stats_slot<'a>(
+    state: &'a anvil_client::AppState,
+    repo: &str,
+    requested: Option<&str>,
+) -> Option<&'a anvil_client::Loadable<anvil_client::StatsReport>> {
+    let key = stats_ref(state, repo, requested).unwrap_or_default();
+    state.repo(repo)?.stats.get(key)
 }
 
 /// Validates mirror push inputs, returning `(remote_url, branch)` or a user-facing error message.

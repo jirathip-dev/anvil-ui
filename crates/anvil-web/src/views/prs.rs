@@ -1,5 +1,6 @@
 //! Pull Requests list view (`/:repo/pulls`).
 
+use crate::components::{Icon, icon};
 use std::collections::BTreeMap;
 
 use anvil_client::{AnvilClient, CheckRun, PrTab, PullRequest, Route, ago, filter_matches};
@@ -41,8 +42,9 @@ pub fn PrsView(repo: String, all: bool) -> impl IntoView {
 
     view! {
         <div class="bar">
-            <a class="btn" class:on=!all href=open_href>"open"</a>
-            <a class="btn" class:on=all href=all_href>"all"</a>
+            <a class="btn" class:on=!all href=open_href>"Open"</a>
+            <a class="btn" class:on=all href=all_href>"All"</a>
+            <button type="button" class="new-pr" on:click=move |_| ctx.sheet.set(Some(crate::state::ActiveSheet::NewPull {repo:repo_stored.get_value()}))>{icon(Icon::Plus)}"New PR"</button>
         </div>
         <input
             class="filter"
@@ -127,21 +129,26 @@ fn render_prs_list(
             }
             .to_href();
             let runs = checks.get(&pr.head_sha).cloned().unwrap_or_default();
-            let sub = format!(
-                "#{} · {} → {} · {}",
-                pr.number,
-                pr.head_branch,
-                pr.base_branch,
-                ago(pr.updated_at, now)
-            );
+            let state = pr.display_state().to_owned();
+            let open = pr.state=="open";
+            let age = ago(pr.updated_at,now);
+            let status = anvil_client::summarize_checks(&runs);
             view! {
                 <a class="row" href=href>
                     <span class="main">
-                        <span class="rt"><b>{pr.title}</b></span>
-                        <span class="rs">{sub}</span>
+                        <span class="title-line"><b>{pr.title}</b><StateTag state=state /></span>
+                        <span class="facts">
+                            <span class="ref">{icon(Icon::Pull)}{format!("#{}",pr.number)}</span>
+                            <span class="branch">{icon(Icon::Branch)}{format!("{} → {}",pr.head_branch,pr.base_branch)}</span>
+                            {pr.issue.map(|id|view!{<span class="ref">{icon(Icon::Issue)}{format!("#{id}")}</span>})}
+                            <span>{age}</span>
+                            {(!runs.is_empty()).then(|| view!{
+                                {open.then(||view!{<crate::components::Working runs=runs.clone()/>})}
+                                <CheckDots checks=runs />
+                            })}
+                        </span>
+                        {(status.bad>0).then(||view!{<span class="ba small">{icon(Icon::Alert)}{format!("{} failed",status.bad)}</span>})}
                     </span>
-                    {(!runs.is_empty()).then(|| view! { <CheckDots checks=runs /> })}
-                    <StateTag state=pr.state />
                 </a>
             }
         })

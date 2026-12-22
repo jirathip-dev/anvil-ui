@@ -12,9 +12,11 @@ pub mod highlight;
 pub mod http;
 #[cfg(target_arch = "wasm32")]
 mod http_wasm;
+pub mod icons;
 pub mod keys;
 pub mod markdown;
 pub mod models;
+pub mod presentation;
 pub mod route;
 pub mod sse;
 pub mod state;
@@ -27,9 +29,9 @@ pub use diff::{
 };
 pub use error::ClientError;
 pub use fmt::{
-    EventDescription, PrTimelineEntry, PrTimelineKind, ago, day, describe_event, filter_matches,
-    format_count, format_pct, format_size, format_stats_pct, last_activity, match_segments,
-    parse_labels, plural, pr_timeline, short_sha,
+    EventDescription, PR_TIMELINE_EVENT_LIMIT, PrTimelineEntry, PrTimelineKind, ago, day,
+    describe_event, filter_matches, format_count, format_pct, format_size, format_stats_pct,
+    last_activity, match_segments, parse_labels, plural, pr_timeline, short_sha,
 };
 pub use helpers::{
     DEFAULT_ACTOR, DEFAULT_PROMOTE_FROM, DEFAULT_PROMOTE_TO, DEFAULT_SEARCH_DELAY_MS,

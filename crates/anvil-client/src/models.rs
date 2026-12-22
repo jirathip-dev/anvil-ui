@@ -228,6 +228,9 @@ impl IssueComment {
 /// A pull request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullRequest {
+    /// Older Anvil hosts omit this flag.
+    #[serde(default)]
+    pub draft: bool,
     pub repo: String,
     pub number: u64,
     #[serde(default)]

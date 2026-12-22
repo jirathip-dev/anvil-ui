@@ -1,5 +1,6 @@
 //! Modal sheets: Help (`?`), Settings/Prefs (`⚙`), Search (`.sheet.find`), Merge, and Promote.
 
+use crate::components::{Icon, icon};
 use anvil_client::{
     CheckClass, CheckRun, ClientError, CommitSummary, DiffMode, HELP_ENTRIES, MergeConfirmation,
     PrTab, PromotionStep, Route, SchemeChoice, classify_check_state, is_protected_base, plural,
@@ -17,9 +18,8 @@ struct MergeSheetArgs {
     base_branch: String,
     head_branch: String,
     pr_title: String,
-    checks_fail: u64,
-    checks_pending: u64,
-    checks_error: Option<String>,
+    checks_note: String,
+    checks_warn: bool,
 }
 
 struct PromoteSheetArgs {
@@ -38,8 +38,8 @@ pub enum HeadChecksSummary {
     Unavailable(String),
     Empty,
     Runs {
-        /// `(is_failing, check_name)` pairs for non-passing checks, sorted worst-first.
-        non_ok: Vec<(bool, String)>,
+        /// `(is_failing, check_name, state)` pairs for non-passing checks, sorted worst-first.
+        non_ok: Vec<(bool, String, String)>,
         ok_count: u64,
     },
 }
@@ -88,8 +88,8 @@ pub fn summarize_head_checks(checks: &Result<Vec<CheckRun>, ClientError>) -> Hea
     for run in sorted {
         match classify_check_state(&run.state) {
             CheckClass::Ok => ok_count += 1,
-            CheckClass::Bad => non_ok.push((true, run.name)),
-            CheckClass::Warn | CheckClass::Other => non_ok.push((false, run.name)),
+            CheckClass::Bad => non_ok.push((true, run.name, run.state)),
+            CheckClass::Warn | CheckClass::Other => non_ok.push((false, run.name, run.state)),
         }
     }
     HeadChecksSummary::Runs { non_ok, ok_count }
@@ -158,6 +158,7 @@ pub fn SheetHost() -> impl IntoView {
 
 fn render_active_sheet(ctx: AppCtx, active: ActiveSheet) -> AnyView {
     match active {
+        ActiveSheet::NewPull { repo } => super::pr_new::new_pull(ctx, repo),
         ActiveSheet::Help => render_help_sheet(ctx),
         ActiveSheet::Settings => render_prefs_sheet(ctx),
         ActiveSheet::Search => view! { <SearchModal /> }.into_any(),
@@ -167,9 +168,8 @@ fn render_active_sheet(ctx: AppCtx, active: ActiveSheet) -> AnyView {
             base_branch,
             head_branch,
             pr_title,
-            checks_fail,
-            checks_pending,
-            checks_error,
+            checks_note,
+            checks_warn,
         } => render_merge_sheet(
             ctx,
             MergeSheetArgs {
@@ -178,9 +178,8 @@ fn render_active_sheet(ctx: AppCtx, active: ActiveSheet) -> AnyView {
                 base_branch,
                 head_branch,
                 pr_title,
-                checks_fail,
-                checks_pending,
-                checks_error,
+                checks_note,
+                checks_warn,
             },
         ),
         ActiveSheet::Promote {
@@ -208,7 +207,7 @@ fn render_active_sheet(ctx: AppCtx, active: ActiveSheet) -> AnyView {
 
 fn render_help_sheet(ctx: AppCtx) -> AnyView {
     view! {
-        <h3>"keyboard shortcuts"</h3>
+        <h3>{icon(Icon::Help)}"Keyboard shortcuts"</h3>
         <table class="keys">
             <tbody>
                 {HELP_ENTRIES
@@ -218,7 +217,7 @@ fn render_help_sheet(ctx: AppCtx) -> AnyView {
             </tbody>
         </table>
         <div class="acts">
-            <button type="button" on:click=move |_| ctx.sheet.set(None)>"close"</button>
+            <button type="button" on:click=move |_| ctx.sheet.set(None) aria-label="Close" title="Close" class="tool">{icon(Icon::Close)}</button>
         </div>
     }
     .into_any()
@@ -231,7 +230,7 @@ fn render_prefs_sheet(ctx: AppCtx) -> AnyView {
     let collapse_input = RwSignal::new(initial.collapse_lines.to_string());
     let idle_input = RwSignal::new(initial.idle_pause_mins.to_string());
     view! {
-        <h3>"preferences"</h3>
+        <h3>{icon(Icon::Preferences)}"Preferences"</h3>
         <div class="set">
             <span class="m">"actor"</span>
             <input
@@ -259,7 +258,7 @@ fn render_prefs_sheet(ctx: AppCtx) -> AnyView {
         {render_prefs_scheme_and_diff(ctx)}
         {render_prefs_number_rows(ctx, collapse_input, idle_input)}
         <div class="acts">
-            <button type="button" on:click=move |_| ctx.sheet.set(None)>"close"</button>
+            <button type="button" on:click=move |_| ctx.sheet.set(None) aria-label="Close" title="Close" class="tool">{icon(Icon::Close)}</button>
         </div>
     }
     .into_any()
@@ -431,13 +430,9 @@ fn render_merge_sheet(ctx: AppCtx, args: MergeSheetArgs) -> AnyView {
     );
     view! {
         <form on:submit=do_merge>
-            <h3>{heading}</h3>
+            <h3>{icon(Icon::Merge)}{heading}</h3>
             <div class="m small">{summary}</div>
-            {args.checks_error.map(|e| view! {
-                <div class="err" role="alert">{format!("checks unavailable: {e}")}</div>
-            })}
-            {(args.checks_fail > 0).then(|| view! { <div class="err">{format!("{} failing check(s)", args.checks_fail)}</div> })}
-            {(args.checks_pending > 0).then(|| view! { <div class="wa small">{format!("{} pending check(s)", args.checks_pending)}</div> })}
+            <div class=if args.checks_warn { "wa small" } else { "m small" } role="status">{args.checks_note}</div>
             {render_protected_confirm_box(sig, "merge")}
             {render_confirm_actions(ctx, sig, "confirm merge", "merging...")}
         </form>
@@ -458,14 +453,14 @@ fn render_head_checks_view(summary: HeadChecksSummary) -> AnyView {
             <div class="meta">
                 {non_ok
                     .into_iter()
-                    .map(|(is_bad, name)| {
+                    .map(|(is_bad, name, state)| {
                         let cls = if is_bad { "ba" } else { "wa" };
                         let mark = if is_bad { "✕" } else { "○" };
-                        view! { <span class=cls>{format!("{mark} {name}")}</span> }
+                        view! { <span class=cls>{format!("{mark} {name} · {state}")}</span> }
                     })
                     .collect_view()}
                 {(ok_count > 0).then(|| view! {
-                    <span class="ok">{format!("✓ {} pass", plural(ok_count, "check"))}</span>
+                    <span class="ok">{format!("✓ {} passed", plural(ok_count, "check"))}</span>
                 })}
             </div>
         }
@@ -480,7 +475,7 @@ fn render_promote_unavailable(ctx: AppCtx, head: &str, base: &str) -> AnyView {
         <h3>"promotion unavailable"</h3>
         <div class="err" role="alert">{msg}</div>
         <div class="acts">
-            <button type="button" on:click=move |_| ctx.sheet.set(None)>"close"</button>
+            <button type="button" on:click=move |_| ctx.sheet.set(None) aria-label="Close" title="Close" class="tool">{icon(Icon::Close)}</button>
         </div>
     }
     .into_any()
@@ -534,7 +529,7 @@ fn render_promote_sheet(ctx: AppCtx, args: PromoteSheetArgs) -> AnyView {
     let pr_detail = render_promote_pr_detail(args.repo, args.open_pr_number);
     view! {
         <form on:submit=do_promote>
-            <h3>{heading}</h3>
+            <h3>{icon(Icon::Merge)}{heading}</h3>
             {move || match head_checks.get() {
                 None => view! { <div class="meta"><span class="m">"loading checks..."</span></div> }.into_any(),
                 Some(res) => render_head_checks_view(summarize_head_checks(&res)),
@@ -686,7 +681,10 @@ mod tests {
         assert_eq!(
             summarize_head_checks(&Ok(runs)),
             HeadChecksSummary::Runs {
-                non_ok: vec![(true, "build".into()), (false, "deploy".into())],
+                non_ok: vec![
+                    (true, "build".into(), "failure".into()),
+                    (false, "deploy".into(), "pending".into())
+                ],
                 ok_count: 2,
             }
         );

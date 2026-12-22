@@ -1,5 +1,6 @@
 //! Repositories landing view (`/`).
 
+use crate::components::{Icon, icon};
 use std::collections::BTreeMap;
 
 use anvil_client::{RepoInfo, Route, ago, filter_matches, last_activity};
@@ -74,18 +75,15 @@ fn render_repos_list(
         .map(|r| {
             let href = Route::repo_home(&r.name, has_browse).to_href();
             let last = activity.get(&r.name).map(|&ts| ago(ts, now));
-            let mut parts = Vec::new();
-            if !r.default_branch.is_empty() {
-                parts.push(r.default_branch);
-            }
-            parts.push(format!("{} open prs", r.open_prs));
-            parts.push(format!("{} open issues", r.open_issues));
-            let sub = parts.join(" · ");
             view! {
                 <a class="row" href=href>
                     <span class="main">
                         <span class="rt"><b>{r.name}</b></span>
-                        <span class="rs">{sub}</span>
+                        <span class="facts">
+                            {(!r.default_branch.is_empty()).then(||view!{<span class="branch">{icon(Icon::Branch)}{r.default_branch}</span>})}
+                            <span title="Open pull requests">{icon(Icon::Pull)}{format!("{} {}",r.open_prs,if r.open_prs==1 {"PR"}else{"PRs"})}</span>
+                            <span title="Open issues">{icon(Icon::Issue)}{format!("{} {}",r.open_issues,if r.open_issues==1 {"issue"}else{"issues"})}</span>
+                        </span>
                     </span>
                     {last.map(|t| view! { <span class="rv">{t}</span> })}
                 </a>

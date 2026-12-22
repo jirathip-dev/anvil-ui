@@ -255,8 +255,7 @@ pub(crate) fn render_stats(
     now_secs: i64,
     cx: &mut Context<AnvilApp>,
 ) -> AnyElement {
-    let key = git_ref.unwrap_or("");
-    let slot = state.repo(repo).and_then(|r| r.stats.get(key));
+    let slot = crate::model::controller::stats_slot(state, repo, git_ref);
     if let Some(gated) = load_gate(slot, palette) {
         return gated;
     }

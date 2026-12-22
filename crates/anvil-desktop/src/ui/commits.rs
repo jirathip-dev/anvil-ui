@@ -272,7 +272,8 @@ pub(crate) fn render_compare(
         .child(render_compare_meta(
             state, repo, base, head, three_dot, cmp, palette, cx,
         ));
-    if let Some(banner) = render_compare_promote(base, head, cmp.ahead_by, palette, cx) {
+    let draft = draft_promotion(state, repo, base, head);
+    if !draft && let Some(banner) = render_compare_promote(base, head, cmp.ahead_by, palette, cx) {
         root = root.child(banner);
     }
     if cmp.commits.is_empty() {
@@ -323,7 +324,8 @@ fn render_compare_meta(
         .unwrap_or(&[]);
     let linked_pr = open_prs
         .iter()
-        .find(|p| p.head_branch == head && p.base_branch == base);
+        .filter(|p| p.state == "open" && p.head_branch == head && p.base_branch == base)
+        .min_by_key(|p| p.number);
     let swap_target = Route::Compare {
         repo: repo.to_owned(),
         base: head.to_owned(),
@@ -365,7 +367,10 @@ fn render_compare_meta(
                     )
                     .child(format!("#{}", pr.number)),
             )
-            .child(pill(pr.state.clone(), state_color(palette, &pr.state)));
+            .child(pill(
+                pr.display_state().to_owned(),
+                state_color(palette, pr.display_state()),
+            ));
     }
     meta.child(
         bracket_btn("cmp-swap", "swap", palette, false, false, false)
@@ -738,4 +743,15 @@ fn promote_shortcut_card(
             .child(div().text_color(hsla(palette.info)).child("staging"))
             .child(div().text_color(hsla(palette.mute)).child("compare")),
     )
+}
+
+fn draft_promotion(state: &AppState, repo: &str, base: &str, head: &str) -> bool {
+    promotion_pair(base, head)
+        .and_then(|pair| {
+            state
+                .repo(repo)
+                .and_then(|r| r.prs.open.data.as_deref())
+                .and_then(|prs| anvil_client::open_promotion_pr(prs, &pair))
+        })
+        .is_some_and(|pr| pr.draft)
 }

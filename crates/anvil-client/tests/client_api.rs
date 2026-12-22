@@ -821,3 +821,28 @@ async fn detect_capabilities_for_skips_repos_on_single_repo_deep_link() {
         recorded.requests
     );
 }
+
+#[tokio::test]
+async fn draft_blocks_direct_merge_and_reused_promotion_before_post() {
+    let server = FakeServer::start_with(Recorded {
+        draft_pr: true,
+        ..Recorded::default()
+    })
+    .await;
+    let client = AnvilClient::new(ClientConfig::new(&server.url)).unwrap();
+    let target = MergeConfirmation::build("staging", "staging", None).unwrap();
+    let err = client.merge_pr("anvil-ui", 10, &target).await.unwrap_err();
+    assert!(err.to_string().contains("draft"));
+    let main = MergeConfirmation::build("main", "main", None).unwrap();
+    let err = client
+        .promote("anvil-ui", &main, &[], &PromotionPair::default(), |_| {})
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("draft"));
+    let requests = &server.state.rec.lock().unwrap().requests;
+    assert!(
+        requests
+            .iter()
+            .all(|(kind, _)| kind != "merge_pr" && kind != "create_pr")
+    );
+}

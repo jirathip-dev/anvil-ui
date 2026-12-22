@@ -130,6 +130,6 @@ mod tests {
                 "--c",
             ]
         );
-        assert_eq!(dark.bg_hex(), "#161616");
+        assert_eq!(dark.bg_hex(), "#191b1e");
     }
 }

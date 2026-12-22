@@ -575,11 +575,7 @@ impl AnvilClient {
         repo: &str,
         req: &CreatePrRequest,
     ) -> Result<PullRequest, ClientError> {
-        if req.title.trim().is_empty() {
-            return Err(ClientError::InvalidInput {
-                message: "PR title must not be empty".into(),
-            });
-        }
+        req.validate()?;
         let endpoint = format!("{}/prs", repo_prefix(repo)?);
         self.send_json(
             HttpMethod::Post,
@@ -603,6 +599,7 @@ impl AnvilClient {
         number: u64,
         patch: &UpdatePrRequest,
     ) -> Result<PullRequest, ClientError> {
+        let patch = patch.validated()?;
         let mut body = Map::new();
         body.insert("actor".into(), Value::String(self.actor()));
         if let Some(title) = &patch.title {
@@ -699,6 +696,7 @@ impl AnvilClient {
                 ),
             });
         }
+        pr.require_ready_for_merge()?;
         self.post_merge_pr(repo, number, confirmation).await
     }
 
@@ -757,6 +755,7 @@ impl AnvilClient {
                 ),
             });
         }
+        pr.require_ready_for_merge()?;
         on_step(PromotionStep::Merge {
             pr_number: pr.number,
         });

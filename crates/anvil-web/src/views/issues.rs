@@ -1,5 +1,6 @@
 //! Issues list view (`/:repo/issues`).
 
+use crate::components::{Icon, icon};
 use anvil_client::{Issue, Route, ago, filter_matches};
 use leptos::prelude::*;
 
@@ -35,10 +36,10 @@ pub fn IssuesView(repo: String, all: bool) -> impl IntoView {
 
     view! {
         <div class="bar">
-            <a class="btn" class:on=!all href=open_href>"open"</a>
-            <a class="btn" class:on=all href=all_href>"all"</a>
+            <a class="btn" class:on=!all href=open_href>"Open"</a>
+            <a class="btn" class:on=all href=all_href>"All"</a>
             <span class="grow"></span>
-            <a class="btn" href=new_href>"new"</a>
+            <a class="btn" href=new_href>{icon(Icon::Plus)}"New issue"</a>
         </div>
         <input
             class="filter"
@@ -82,17 +83,15 @@ fn render_issues_list(repo: &str, issues: Vec<Issue>, query: &str, now: i64) -> 
                 number: issue.number,
             }
             .to_href();
-            let sub = format!("#{} · {}", issue.number, ago(issue.updated_at, now));
+            let age = ago(issue.updated_at, now);
             view! {
                 <a class="row" href=href>
                     <span class="main">
-                        <span class="rt">
-                            <b>{issue.title}</b>
-                            <Labels labels=issue.labels />
+                        <span class="title-line"><b>{issue.title}</b><StateTag state=issue.state /></span>
+                        <span class="facts"><span class="ref">{icon(Icon::Issue)}{format!("#{}",issue.number)}</span>
+                            <span>{age}</span><Labels labels=issue.labels />
                         </span>
-                        <span class="rs">{sub}</span>
                     </span>
-                    <StateTag state=issue.state />
                 </a>
             }
         })

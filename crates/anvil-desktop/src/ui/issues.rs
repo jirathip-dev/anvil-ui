@@ -17,8 +17,8 @@ use super::markdown::{
     comment_composer_shell, render_comment_card, render_markdown, render_md_composer,
 };
 use super::style::{
-    bracket_btn, card, empty_line, error_line, hsla, item_title_row, label_pills, list_row,
-    load_gate, pill, section_heading, state_color,
+    Icon, bracket_btn, card, empty_line, error_line, fact, hsla, label_pills, list_row, load_gate,
+    pill, section_heading, state_color,
 };
 
 /// Renders the Issues list with `[open]`/`[all]` toggle, `[new]` button, and filter input.
@@ -162,21 +162,34 @@ fn render_issue_row(
         .flex()
         .flex_col()
         .gap(px(3.0))
-        .child(item_title_row(
-            issue.number,
-            &issue.title,
-            &issue.labels,
-            palette,
-        ))
+        .min_w(px(0.))
+        .flex_1()
         .child(
             div()
-                .text_size(px(11.0))
+                .text_size(px(14.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(issue.title.clone()),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap(px(10.))
+                .text_size(px(12.))
                 .text_color(hsla(palette.mute))
+                .child(fact(
+                    Icon::Issue,
+                    format!("#{}", issue.number),
+                    hsla(palette.link),
+                ))
                 .child(format!(
-                    "opened {} · updated {}",
+                    "Opened {} · Updated {}",
                     ago(issue.created_at, now_secs),
                     ago(issue.updated_at, now_secs)
-                )),
+                ))
+                .child(label_pills(&issue.labels, palette)),
         );
     list_row(format!("iss-row-{}", issue.number), selected, palette)
         .on_click(cx.listener(move |this, _, _, cx| this.navigate(target.clone(), cx)))
@@ -187,7 +200,7 @@ fn render_issue_row(
         ))
 }
 
-fn issue_md_ctx(state: &AppState, repo: &str) -> MdContext {
+pub(super) fn issue_md_ctx(state: &AppState, repo: &str) -> MdContext {
     let default_branch = state
         .repos
         .data
@@ -635,7 +648,7 @@ fn render_issue_composer(
     )
 }
 
-fn draft_line_field(
+pub(super) fn draft_line_field(
     app: &AnvilApp,
     key: &str,
     placeholder: &str,

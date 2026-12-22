@@ -93,7 +93,7 @@ public struct RepoSettingsView: View {
                         Task { await saveProtection() }
                     }
                     .anvilMono(12, weight: .semibold)
-                    .buttonStyle(.borderedProminent)
+                    .anvilPrimary()
                     .disabled(isSavingProtection)
                 }
             }
@@ -153,7 +153,7 @@ public struct RepoSettingsView: View {
                     Task { await pushMirror() }
                 }
                 .anvilMono(12, weight: .semibold)
-                .buttonStyle(.borderedProminent)
+                .anvilPrimary()
                 .disabled(isPushingMirror || mirrorURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
