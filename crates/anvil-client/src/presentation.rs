@@ -164,6 +164,53 @@ pub fn check_warning(runs: Option<&[CheckRun]>) -> bool {
     runs.is_none_or(|items| !items.is_empty() && check_tone(runs) != CheckClass::Ok)
 }
 
+/// Lead with the most important check result. Never infer success from an empty list.
+#[must_use]
+pub fn check_caption(runs: &[CheckRun]) -> String {
+    let s = crate::summarize_checks(runs);
+    [
+        (s.bad, "failed"),
+        (s.warn, "pending"),
+        (s.other, "unknown"),
+        (s.ok, "passed"),
+    ]
+    .into_iter()
+    .find(|(count, _)| *count != 0)
+    .map_or_else(String::new, |(count, state)| format!("{count} {state}"))
+}
+
+/// Visible label names and, when labels are hidden, a `+N` count that clients never truncate.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LabelCaption {
+    pub names: String,
+    pub more: Option<String>,
+}
+
+#[must_use]
+pub fn label_caption(labels: &[String]) -> LabelCaption {
+    match labels {
+        [first, second, more @ ..] if !more.is_empty() => LabelCaption {
+            names: format!("{first} · {second}"),
+            more: Some(format!("+{}", more.len())),
+        },
+        _ => LabelCaption {
+            names: labels.join(" · "),
+            more: None,
+        },
+    }
+}
+
+#[must_use]
+pub fn pull_icon(state: &str) -> crate::icons::Icon {
+    use crate::icons::Icon;
+    match state {
+        "merged" => Icon::Merge,
+        "draft" => Icon::Edit,
+        "closed" => Icon::Close,
+        _ => Icon::Pull,
+    }
+}
+
 /// Report evidence, never promise branch policy permits a merge.
 #[must_use]
 pub fn check_note(runs: Option<&[CheckRun]>) -> String {
@@ -193,6 +240,28 @@ pub fn check_note(runs: Option<&[CheckRun]>) -> String {
 mod tests {
     use super::*;
     use serde_json::Value;
+
+    #[test]
+    fn work_metadata_is_bounded() {
+        assert_eq!(label_caption(&[]), LabelCaption::default());
+        let labels = ["review", "ui", "discovery", "high"].map(str::to_owned);
+        assert_eq!(
+            label_caption(&labels),
+            LabelCaption {
+                names: "review · ui".into(),
+                more: Some("+2".into()),
+            }
+        );
+        assert_eq!(label_caption(&labels[..2]).more, None);
+        assert_eq!(
+            pull_icon(pull_state("merged", true)),
+            crate::icons::Icon::Merge
+        );
+        assert_eq!(
+            pull_icon(pull_state("open", true)),
+            crate::icons::Icon::Edit
+        );
+    }
 
     #[test]
     fn edits_send_only_changed_fields_and_reject_blank_titles() -> Result<(), ClientError> {
@@ -292,6 +361,13 @@ mod tests {
         failed.state = "failed".into();
         let mut passed = run.clone();
         passed.state = "pass".into();
+        assert_eq!(check_caption(&[]), "");
+        assert_eq!(check_caption(std::slice::from_ref(&passed)), "1 passed");
+        assert_eq!(check_caption(&[run.clone(), passed.clone()]), "1 pending");
+        assert_eq!(
+            check_caption(&[run.clone(), failed.clone(), passed.clone()]),
+            "1 failed"
+        );
         assert!(check_warning(None));
         assert!(!check_warning(Some(&[])));
         assert!(check_warning(Some(std::slice::from_ref(&run))));

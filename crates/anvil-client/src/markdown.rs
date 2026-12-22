@@ -1,4 +1,9 @@
+pub mod display;
+mod emphasis;
+
 use std::collections::{BTreeSet, HashMap};
+
+use emphasis::{EmphasisIndex, Links};
 
 /// Context for resolving `#123` issue/PR autolinks, short-SHA commit links, and relative paths.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -50,31 +55,31 @@ pub enum MdSpan {
 
 /// One item in a bullet, numbered, or task list.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MdListItem {
+pub struct MdListItem<S = MdSpan> {
     pub checked: Option<bool>,
-    pub spans: Vec<MdSpan>,
+    pub spans: Vec<S>,
 }
 
 /// Top-level block emitted by [`parse_markdown`].
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum MdBlock {
+pub enum MdBlock<S = MdSpan> {
     Heading {
         level: u8,
-        spans: Vec<MdSpan>,
+        spans: Vec<S>,
     },
-    Paragraph(Vec<MdSpan>),
+    Paragraph(Vec<S>),
     CodeBlock {
         lang: String,
         code: String,
     },
-    Blockquote(Vec<MdSpan>),
+    Blockquote(Vec<S>),
     List {
         ordered: bool,
-        items: Vec<MdListItem>,
+        items: Vec<MdListItem<S>>,
     },
     Table {
-        headers: Vec<Vec<MdSpan>>,
-        rows: Vec<Vec<Vec<MdSpan>>>,
+        headers: Vec<Vec<S>>,
+        rows: Vec<Vec<Vec<S>>>,
     },
     Rule,
 }
@@ -376,6 +381,7 @@ impl InlineCodeIndex {
 pub fn parse_inlines(text: &str, ctx: &MdContext) -> Vec<MdSpan> {
     let inline_codes = InlineCodeIndex::build(text);
     let mut links = LinkIndex::build(text, ctx);
+    let mut emphasis = EmphasisIndex::build(text);
     let mut out = Vec::new();
     let mut buf = String::new();
     let mut idx = 0;
@@ -404,7 +410,9 @@ pub fn parse_inlines(text: &str, ctx: &MdContext) -> Vec<MdSpan> {
             }
             continue;
         }
-        if let Some((span, consumed)) = try_inline_token(rest, idx, text, &mut links, ctx) {
+        if let Some((span, consumed)) =
+            try_inline_token(rest, idx, text, &mut links, &mut emphasis, ctx)
+        {
             flush_text(&mut out, &mut buf);
             out.push(span);
             idx += consumed;
@@ -433,25 +441,6 @@ fn at_word_boundary(offset: usize, full: &str) -> bool {
             .is_some_and(|c| !c.is_alphanumeric() && c != '_')
 }
 
-fn try_emphasis_token(rest: &str, offset: usize, full: &str) -> Option<(MdSpan, usize)> {
-    if rest.starts_with("**") {
-        return try_delimited(rest, "**", MdSpan::Bold);
-    }
-    if rest.starts_with("__") {
-        return try_delimited(rest, "__", MdSpan::Bold);
-    }
-    if rest.starts_with("~~") {
-        return try_delimited(rest, "~~", MdSpan::Strikethrough);
-    }
-    if rest.starts_with('*') && !rest.starts_with("* ") {
-        return try_delimited(rest, "*", MdSpan::Italic);
-    }
-    if rest.starts_with('_') && !rest.starts_with("_ ") && at_word_boundary(offset, full) {
-        return try_delimited(rest, "_", MdSpan::Italic);
-    }
-    None
-}
-
 fn try_angle_autolink(rest: &str, ctx: &MdContext) -> Option<(MdSpan, usize)> {
     let close = rest.find('>')?;
     let inner = rest.get(1..close)?;
@@ -473,9 +462,10 @@ fn try_inline_token(
     offset: usize,
     full: &str,
     links: &mut LinkIndex,
+    emphasis: &mut EmphasisIndex,
     ctx: &MdContext,
 ) -> Option<(MdSpan, usize)> {
-    if let Some(hit) = try_emphasis_token(rest, offset, full) {
+    if let Some(hit) = emphasis.try_token(full, offset, &mut Links { index: links, ctx }) {
         return Some(hit);
     }
     if rest.starts_with('[')
@@ -499,16 +489,6 @@ fn try_inline_token(
         }
     }
     None
-}
-
-fn try_delimited(rest: &str, delim: &str, build: fn(String) -> MdSpan) -> Option<(MdSpan, usize)> {
-    let after = rest.strip_prefix(delim)?;
-    let end = after.find(delim)?;
-    if end == 0 {
-        return None;
-    }
-    let inner = after.get(..end)?;
-    Some((build(inner.to_owned()), delim.len() * 2 + end))
 }
 
 const MAX_URL_LEN: usize = 2048;

@@ -34,6 +34,7 @@ gpui_platform_macos = { version = "=0.3.0", default-features = false, features =
 # HTTP and SSE client over Anvil's /api/v1 API. TLS is enabled on Apple targets only via native-tls
 # (Apple Security.framework), avoiding cross-compiled C crypto on iOS and OpenSSL in Linux CI.
 reqwest = { version = "=0.13.5", default-features = false }
+pulldown-cmark = { version = "=0.13.6", default-features = false }
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
 thiserror = "=2.0.21"

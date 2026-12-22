@@ -25,6 +25,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- Prioritize repository work on Web, GPUI and iOS. PR and issue rows show the title, state and the most
+  important check or labels. Open a row for the full details. Code and Stats show language information.
+  Sheets protect unsaved changes and pending submissions. Markdown preserves nested formatting (#72).
+
 - Enforce the strict Rust and TypeScript comment policy in source and tests.
   Document reconnect behavior and the shared client contracts. See [API contracts](docs/public-contracts.md).
 

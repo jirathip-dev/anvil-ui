@@ -15,8 +15,8 @@ use super::markdown::{
     comment_composer_shell, render_comment_card, render_markdown, render_md_composer,
 };
 use super::style::{
-    Icon, bracket_btn, card, empty_line, error_line, fact, hsla, label_pills, list_row, load_gate,
-    pill, section_heading, state_color,
+    Icon, bracket_btn, empty_line, error_line, hsla, label_pills, list_row, load_gate, pill,
+    section_heading, state_color,
 };
 
 #[must_use]
@@ -155,46 +155,38 @@ fn render_issue_row(
         repo: issue.repo.clone(),
         number: issue.number,
     };
-    let left = div()
+    let mark = if issue.state == "closed" {
+        Icon::Check
+    } else {
+        Icon::Issue
+    };
+    let labels = anvil_client::presentation::label_caption(&issue.labels);
+    let body = div()
         .flex()
         .flex_col()
-        .gap(px(3.0))
+        .gap(px(4.))
         .min_w(px(0.))
         .flex_1()
+        .child(super::style::work_title(
+            issue.number,
+            &issue.title,
+            ago(issue.updated_at, now_secs),
+            palette,
+        ))
         .child(
-            div()
-                .text_size(px(14.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(issue.title.clone()),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .items_center()
-                .gap(px(10.))
-                .text_size(px(12.))
-                .text_color(hsla(palette.mute))
-                .child(fact(
-                    Icon::Issue,
-                    format!("#{}", issue.number),
-                    hsla(palette.link),
-                ))
-                .child(format!(
-                    "Opened {} · Updated {}",
-                    ago(issue.created_at, now_secs),
-                    ago(issue.updated_at, now_secs)
-                ))
-                .child(label_pills(&issue.labels, palette)),
+            super::style::work_facts(&issue.state, palette)
+                .child(div().truncate().min_w(px(0.)).child(labels.names))
+                .children(labels.more.map(|count| div().flex_none().child(count))),
         );
     list_row(format!("iss-row-{}", issue.number), selected, palette)
         .on_click(cx.listener(move |this, _, _, cx| this.navigate(target.clone(), cx)))
-        .child(left)
-        .child(pill(
-            issue.state.clone(),
+        .items_start()
+        .child(div().pt(px(1.)).child(super::style::glyph(
+            mark,
             state_color(palette, &issue.state),
-        ))
+            18.,
+        )))
+        .child(body)
 }
 
 pub(super) fn issue_md_ctx(state: &AppState, repo: &str) -> MdContext {
@@ -340,6 +332,40 @@ pub(crate) fn render_issue_detail(
         .into_any_element()
 }
 
+fn issue_title(issue: &Issue, palette: &Palette) -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap(px(8.0))
+        .min_w(px(0.))
+        .flex_1()
+        .child(super::style::glyph(
+            Icon::Issue,
+            state_color(palette, &issue.state),
+            18.,
+        ))
+        .child(
+            div()
+                .font_weight(FontWeight::BOLD)
+                .text_size(px(16.))
+                .child(format!("#{}", issue.number)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.))
+                .text_size(px(16.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(issue.title.clone()),
+        )
+        .child(pill(
+            issue.state.clone(),
+            state_color(palette, &issue.state),
+        ))
+}
+
 fn render_issue_header(
     app: &AnvilApp,
     issue: &Issue,
@@ -347,29 +373,6 @@ fn render_issue_header(
     now_secs: i64,
     cx: &mut Context<AnvilApp>,
 ) -> Div {
-    let title_bar = div()
-        .flex()
-        .flex_row()
-        .flex_wrap()
-        .items_center()
-        .gap(px(8.0))
-        .child(
-            div()
-                .text_size(px(16.0))
-                .font_weight(FontWeight::BOLD)
-                .text_color(hsla(palette.fg))
-                .child(issue.title.clone()),
-        )
-        .child(
-            div()
-                .text_size(px(14.0))
-                .text_color(hsla(palette.mute))
-                .child(format!("#{}", issue.number)),
-        )
-        .child(pill(
-            issue.state.clone(),
-            state_color(palette, &issue.state),
-        ));
     div()
         .flex()
         .flex_col()
@@ -384,7 +387,7 @@ fn render_issue_header(
                 .items_center()
                 .justify_between()
                 .gap(px(12.0))
-                .child(title_bar)
+                .child(issue_title(issue, palette))
                 .child(render_issue_header_actions(app, issue, palette, cx)),
         )
         .child(
@@ -550,14 +553,17 @@ fn render_issue_thread(
     cx: &mut Context<AnvilApp>,
 ) -> AnyElement {
     let mut col = div().flex().flex_col().gap(px(12.0));
-    if !issue.body.trim().is_empty() {
-        col = col.child(card(palette, false).child(render_markdown(
+    col = col.child(section_heading("Description", palette));
+    if issue.body.trim().is_empty() {
+        col = col.child(empty_line("No description", palette));
+    } else {
+        col = col.child(render_markdown(
             &issue.body,
             md_ctx,
             palette,
             "iss-body",
             cx,
-        )));
+        ));
     }
     let comments = detail.comments.data.as_deref().unwrap_or(&[]);
     for (idx, c) in comments.iter().enumerate() {

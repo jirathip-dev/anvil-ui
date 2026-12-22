@@ -39,7 +39,11 @@ for(const [file,before,after] of [
   [swift+"Theme/Syntax.swift","case .number: amber","case .number: mute"],
   [swift+"Views/DiffViewerView.swift","palette.source(","plain("],
   [swift+"Theme/AnvilComponents.swift","checkIsActive(","guessActive("],
-  [ffi+"markdown.rs","parse_markdown(","local_parser("]
+  [ffi+"markdown.rs","parse_markdown(","local_parser("],
+  [web+"views/prs.rs","check_caption(","local_caption("],
+  [gpui+"issues.rs","label_caption(","local_labels("],
+  [swift+"Views/PullRequestsView.swift","checkCaption(","localCaption("],
+  [swift+"Views/SheetEdits.swift","interactiveDismissDisabled(","allowSwipe("]
 ]){
   test("reject drift in "+file+" · "+before,()=>{
     const original=readFileSync(file,"utf8");

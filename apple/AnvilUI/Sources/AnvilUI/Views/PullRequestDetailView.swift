@@ -68,7 +68,7 @@ public struct PullRequestDetailView: View {
                 } else if let pr {
                     let summary = summarizeCheckRuns(runs: checks)
 
-                    headerSection(pr: pr, summary: summary)
+                    headerSection(pr: pr)
 
                     Picker("Section", selection: $selectedTab) {
                         Text("Conversation").tag(PRDetailTab.conversation)
@@ -79,7 +79,7 @@ public struct PullRequestDetailView: View {
 
                     switch selectedTab {
                     case .conversation:
-                        conversationTab(pr: pr, summary: summary)
+                        conversationTab(pr: pr)
                     case .files:
                         filesTab(pr: pr)
                     case .checks:
@@ -91,7 +91,7 @@ public struct PullRequestDetailView: View {
         }
         .background(palette.bg)
         .onGeometryChange(for: Bool.self) { $0.size.width >= 760 } action: { isWide = $0 }
-        .navigationTitle("PR #\(number)")
+        .navigationTitle(repo)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -127,9 +127,10 @@ public struct PullRequestDetailView: View {
         }
     }
 
-    private func headerSection(pr: FfiPullRequest, summary: FfiCheckSummary) -> some View {
+    private func headerSection(pr: FfiPullRequest) -> some View {
         VStack(alignment: .leading, spacing: Metrics.inline) {
             HStack(alignment: .firstTextBaseline, spacing: Metrics.inline) {
+                Text("#\(pr.number)").font(.headline).foregroundStyle(palette.link).fixedSize()
                 Text(pr.title).font(.headline).foregroundStyle(palette.fg)
                 Spacer(minLength: 0)
                 StatePill.forState(pr.displayState)
@@ -140,25 +141,22 @@ public struct PullRequestDetailView: View {
                 .accessibilityLabel("Edit pull request")
             }
             HStack(spacing: Metrics.inline) {
-                InlineFact("arrow.triangle.pull", "#\(pr.number)").foregroundStyle(palette.link)
                 InlineFact("arrow.triangle.branch", "\(pr.headBranch) → \(pr.baseBranch)")
                     .foregroundStyle(palette.cyan)
                 Text(AnvilFormatter.ago(pr.createdAt)).font(.caption)
                     .foregroundStyle(palette.mute).fixedSize()
-                if selectedTab != .checks { CheckActivity(runs: checks, live: store.connectionState == .live && pr.state == "open") }
-                CheckDotsView(summary: summary)
             }
             LabelPillsView(pr.labels)
         }
     }
 
     @ViewBuilder
-    private func conversationTab(pr: FfiPullRequest, summary: FfiCheckSummary) -> some View {
+    private func conversationTab(pr: FfiPullRequest) -> some View {
         if isWide {
             HStack(alignment: .top, spacing: 16) {
-                conversationMainColumn(pr: pr, summary: summary)
+                conversationMainColumn(pr: pr)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                metaRail(pr: pr, summary: summary)
+                metaRail(pr: pr)
                     .frame(width: 240)
             }
         } else {
@@ -171,17 +169,17 @@ public struct PullRequestDetailView: View {
                     Text(AnvilFormatter.shortSha(pr.headSha)).anvilMono(12).foregroundStyle(palette.cyan)
                         .textSelection(.enabled)
                     Spacer()
-                    if checksUnavailable { Text("Checks unavailable").foregroundStyle(palette.amber) }
-                    else { ChecksSummaryLine(summary: summary) }
                 }
                 .font(.caption)
-                conversationMainColumn(pr: pr, summary: summary)
+                conversationMainColumn(pr: pr)
             }
         }
     }
 
-    private func conversationMainColumn(pr: FfiPullRequest, summary: FfiCheckSummary) -> some View {
+    private func conversationMainColumn(pr: FfiPullRequest) -> some View {
         VStack(alignment: .leading, spacing: 12) {
+            mergeBox(pr: pr)
+            Text("Description").font(.subheadline.weight(.semibold)).foregroundStyle(palette.mute)
             Group {
                 if pr.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     Text("no description")
@@ -191,10 +189,10 @@ public struct PullRequestDetailView: View {
                     MarkdownBlockView(pr.body, repo: repo, gitRef: pr.headBranch, commits: store.capabilities.supportsBrowse, navigate: onNavigate)
                 }
             }
-            .anvilCard(palette)
 
             let timeline = pullTimeline(events: repoEvents, number: pr.number, head: pr.headSha)
             if !timeline.isEmpty {
+                Text("Activity").font(.subheadline.weight(.semibold)).foregroundStyle(palette.mute)
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(timeline, id: \.seq) { ev in
                         HStack(alignment: .firstTextBaseline, spacing: Metrics.inline) {
@@ -234,7 +232,6 @@ public struct PullRequestDetailView: View {
                 }
             }
 
-            mergeBox(pr: pr, summary: summary)
 
             let commentTargetIssue = pr.issue
             let draftKey = commentTargetIssue.map { "c:\(repo)#\($0)" } ?? "prc:\(repo)#\(number)"
@@ -294,17 +291,10 @@ public struct PullRequestDetailView: View {
         .anvilCard(palette)
     }
 
-    private func metaRail(pr: FfiPullRequest, summary: FfiCheckSummary) -> some View {
+    private func metaRail(pr: FfiPullRequest) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            metaRow("State", value: pr.displayState)
-            metaRow("branches", value: "\(pr.headBranch) → \(pr.baseBranch)")
-            metaRow("head", value: AnvilFormatter.shortSha(pr.headSha), tint: palette.cyan)
-            HStack {
-                Text("checks").font(.caption.weight(.medium)).foregroundStyle(palette.mute)
-                Spacer()
-                if checksUnavailable { Text("Checks unavailable").foregroundStyle(palette.amber) }
-                else { ChecksSummaryLine(summary: summary) }
-            }
+            metaRow("Head commit", value: AnvilFormatter.shortSha(pr.headSha), tint: palette.cyan)
+            metaRow("Updated", value: AnvilFormatter.ago(pr.updatedAt))
             if let issueNum = pr.issue {
                 HStack {
                     Text("linked").font(.caption.weight(.medium)).foregroundStyle(palette.mute)
@@ -329,8 +319,17 @@ public struct PullRequestDetailView: View {
         }
     }
 
+    private var checkSummary: some View {
+        HStack(spacing: Metrics.inline) {
+            CheckActivity(runs: checks, live: store.connectionState == .live && pr?.state == "open")
+            Text(checkStatusNote(runs: checksUnavailable ? nil : checks))
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(palette.checkTone(checksUnavailable ? nil : checks))
+        }
+    }
+
     @ViewBuilder
-    private func mergeBox(pr: FfiPullRequest, summary: FfiCheckSummary) -> some View {
+    private func mergeBox(pr: FfiPullRequest) -> some View {
         if pr.state == "merged" {
             HStack(spacing: 8) {
                 StatePill("merged", tone: .merged)
@@ -346,31 +345,34 @@ public struct PullRequestDetailView: View {
             }
             .anvilCard(palette)
         } else if pr.displayState == "draft" {
+            checkSummary
             Label("Draft · Mark ready before merging", systemImage: "pencil.line")
                 .foregroundStyle(palette.amber)
                 .font(.subheadline)
         } else if pr.state == "open" {
             let isProtected = isProtectedMergeBase(branch: pr.baseBranch)
-            VStack(alignment: .leading, spacing: 8) {
-                Text(checkStatusNote(runs: checksUnavailable ? nil : checks))
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(palette.checkTone(checksUnavailable ? nil : checks))
-                HStack(spacing: 8) {
-                    Text("\(pr.headBranch) → \(pr.baseBranch)")
-                        .anvilMono(12, weight: .semibold)
-                        .foregroundStyle(palette.cyan)
-                    if isProtected {
-                        Label("protected", systemImage: "shield.lefthalf.filled")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(palette.amber)
-                    }
-                    Spacer()
-                    Button(isProtected ? "Merge into \(pr.baseBranch)…" : "Merge") {
-                        showMergeSheet = true
-                    }
-                    .font(.subheadline.weight(.semibold))
-                    .anvilPrimary(isProtected ? palette.amber : palette.mergeTint(checksUnavailable ? nil : checks))
+            let action = Button {
+                showMergeSheet = true
+            } label: {
+                if isProtected {
+                    Label("Merge into \(pr.baseBranch)…", systemImage: "shield.lefthalf.filled")
+                } else {
+                    Text("Merge")
                 }
+            }
+            .font(.subheadline.weight(.semibold))
+            .anvilPrimary(isProtected ? palette.amber : palette.mergeTint(checksUnavailable ? nil : checks))
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    checkSummary.fixedSize(horizontal: true, vertical: false)
+                    Spacer(minLength: Metrics.inline)
+                    action.fixedSize(horizontal: true, vertical: false)
+                }
+                VStack(alignment: .leading, spacing: Metrics.inline) {
+                    checkSummary
+                    action
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .anvilCard(palette, highlighted: isProtected ? palette.amber.opacity(0.7) : nil)
         }
@@ -664,10 +666,6 @@ struct MergePullRequestSheet: View {
                 Spacer()
 
                 HStack {
-                    Button("Cancel") { dismiss() }
-                        .font(.system(size: 12))
-                        .buttonStyle(.bordered)
-                        .disabled(isBusy)
                     Spacer()
                     if isBusy {
                         ProgressView().controlSize(.small)
@@ -682,12 +680,13 @@ struct MergePullRequestSheet: View {
             }
             .padding(20)
             .background(palette.bg)
+            .modifier(SheetEdits(dirty: !typed.isEmpty, pending: isBusy))
             .navigationTitle("Confirm Merge")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
         }
-        .presentationDetents([.medium])
+        .presentationDetents([.medium, .large])
     }
 
     private func confirmMerge() async {
@@ -754,10 +753,11 @@ struct EditPullRequestSheet: View {
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
+            .modifier(SheetEdits(
+                dirty: draft.title != draft.openedTitle || draft.body != draft.openedBody,
+                pending: isBusy
+            ))
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
                         Task { await save() }

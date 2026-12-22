@@ -60,7 +60,17 @@ export function checkAdapters(source=read) {
   needs(web+"views/pr.rs",/can_request_merge\(/,/\.display_state\(\)/,/check_note\(/,/check_warning\(/,/\bpr_timeline\(/,/Working runs=/,/\.update_pr\(/,/UpdatePrRequest::from_edits\(/,/PR_TIMELINE_EVENT_LIMIT/);
   needs(web+"views/code.rs",/render_source\(/);
   needs(ffi+"helpers.rs",/pr_timeline_for_head\(/,/code_runs\(/,/check_active\(/,/check_note\(/,/CreatePrRequest::from_fields\(/,/UpdatePrRequest::from_edits\(/);
-  needs(ffi+"markdown.rs",/parse_markdown\(/,/Route::from_md_link\(/);
+  needs(ffi+"markdown.rs",/parse_markdown\(/,/Route::from_md_link\(/,/display::\{/);
+  needs(ffi+"helpers.rs",/check_caption\(/,/label_caption\(/);
+  needs(web+"components.rs",/display::\{/,/fn WorkRow\(/,/span\.emphasis\.bold/);
+  needs(web+"views/prs.rs",/check_caption\(/,/<WorkRow /);
+  needs(web+"views/issues.rs",/label_caption\(/,/<WorkRow /);
+  needs(gpui+"markdown.rs",/display::\{/,/InteractiveText::new/,/span\.emphasis\.bold/);
+  needs(gpui+"prs.rs",/check_caption\(/,/work_title\(/);
+  needs(gpui+"issues.rs",/label_caption\(/,/work_title\(/);
+  needs(swift+"Views/PullRequestsView.swift",/WorkRow\(/,/checkCaption\(/);
+  needs(swift+"Views/IssuesView.swift",/WorkRow\(/,/labelCaption\(/);
+  needs(swift+"Views/SheetEdits.swift",/interactiveDismissDisabled\(/,/presentationControllerDidAttemptToDismiss/);
   needs(swift+"Views/PullRequestsView.swift",/validatePrForm\(/,/CheckActivity\(/,/Metrics\.row/,/Metrics\.inline/);
   needs(swift+"Views/PullRequestDetailView.swift",/pullTimeline\(/,/Metrics\.sheet/,/checkStatusNote\(/,/CheckActivity\(/,/pr\.displayState == "draft"/,/pr\.displayState == "open"/,/validatePrEdit\(/,/gitRef: pr\.headBranch/);
   needs(swift+"Views/DiffViewerView.swift",/palette\.source\(line\.text,/);

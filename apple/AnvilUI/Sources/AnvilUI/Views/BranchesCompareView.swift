@@ -368,7 +368,6 @@ public struct CompareView: View {
 /// One-click promotion sheet streaming live `FfiPromotionStep` updates from `AnvilFFI`.
 struct PromoteConfirmationSheet: View {
     @Environment(\.anvilPalette) private var palette
-    @Environment(\.dismiss) private var dismiss
 
     let store: AnvilAppStore
     let repo: String
@@ -430,16 +429,7 @@ struct PromoteConfirmationSheet: View {
                 Spacer()
 
                 HStack {
-                    if isDone {
-                        Spacer()
-                        Button("Close") { dismiss() }
-                            .font(.system(size: 12, weight: .semibold))
-                            .anvilPrimary()
-                    } else {
-                        Button("Cancel") { dismiss() }
-                            .font(.system(size: 12))
-                            .buttonStyle(.bordered)
-                            .disabled(isBusy)
+                    if !isDone {
                         Spacer()
                         if isBusy {
                             ProgressView().controlSize(.small)
@@ -455,12 +445,13 @@ struct PromoteConfirmationSheet: View {
             }
             .padding(20)
             .background(palette.bg)
+            .modifier(SheetEdits(dirty: !isDone && !typed.isEmpty, pending: isBusy, label: isDone ? "Close" : "Cancel"))
             .navigationTitle("Promote")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
         }
-        .presentationDetents([.medium])
+        .presentationDetents([.medium, .large])
     }
 
     @ViewBuilder

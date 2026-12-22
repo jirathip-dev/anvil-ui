@@ -33,6 +33,52 @@ struct PresentationTests {
         #expect(checkStatusNote(runs: [check]) == "1 check failed")
     }
 
+    @Test("Work rows prioritize failures and keep a count for hidden labels")
+    func workRows() {
+        var run = FfiCheckRun(repo: "atlas", sha: "abcd", name: "build", state: "running",
+                              summary: "", updatedAt: 100)
+        let active = run
+        run.state = "failed"
+        #expect(checkCaption(runs: [active, run]) == "1 failed")
+        #expect(checkCaption(runs: [active]) == "1 pending")
+        #expect(checkCaption(runs: []) == "")
+        let labels = labelCaption(labels: ["ui", "cache", "sync", "docs"])
+        #expect(labels.names == "ui · cache")
+        #expect(labels.more == "+2")
+        #expect(labelCaption(labels: ["ui", "cache"]).more == nil)
+    }
+
+    @Test("Nested styles and safe links survive the Markdown bridge")
+    func markdownRuns() {
+        let blocks = markdownBlocks(text: "**Fix _nested_ `#23` [source](src/lib.rs#L4)**",
+                                    repo: "atlas", gitRef: "topic", baseDir: "", knownDirs: [], commitsEnabled: true)
+        guard case let .paragraph(runs) = blocks.first else {
+            Issue.record("Missing formatted paragraph")
+            return
+        }
+        #expect(runs.contains { $0.text == "nested" && $0.bold && $0.italic })
+        #expect(runs.contains { $0.text == "#23" && $0.bold && $0.code && $0.target == nil })
+        #expect(runs.contains { $0.text == "source" && $0.bold && $0.target != nil })
+    }
+
+    @Test("Code spans, nested emphasis and URL labels stay literal across the Markdown bridge")
+    func markdownLiterals() {
+        let runs = { (text: String) -> [FfiMdSpan] in
+            let blocks = markdownBlocks(text: text, repo: "atlas", gitRef: "topic", baseDir: "",
+                                        knownDirs: [], commitsEnabled: true)
+            guard case let .paragraph(runs) = blocks.first else { return [] }
+            return runs
+        }
+        let nested = runs("*outer **bold** end*")
+        #expect(nested.map(\.text).joined() == "outer bold end")
+        #expect(nested.contains { $0.text == "bold" && $0.bold && $0.italic })
+        let code = runs("**use `a ** #23` now**")
+        #expect(code.contains { $0.text == "a ** #23" && $0.code && $0.target == nil })
+        #expect(code.allSatisfy { $0.target == nil })
+        let url = runs("<https://example.com/a~~hidden~~b>")
+        #expect(url.count == 1 && url.first?.text == "https://example.com/a~~hidden~~b" && url.first?.strike == false)
+    }
+
     @Test("New PRs require a source and never silently drop malformed issue links")
     func create() {
         let form = { (head: String, issue: String) in

@@ -18,6 +18,17 @@ struct Form {
 }
 
 impl Form {
+    fn guard_dismissal(self, ctx: AppCtx) {
+        let target = self.base.get_untracked();
+        ctx.guard_sheet(move || {
+            !self.busy.get_untracked()
+                && ((self.head.get_untracked().is_empty() && self.base.get_untracked() == target)
+                    || crate::browser::confirm_exit(
+                        "Close and reset branch choices? Your text draft will be kept.",
+                    ))
+        });
+    }
+
     fn request(self, body: &str) -> Result<CreatePrRequest, anvil_client::ClientError> {
         CreatePrRequest::from_fields(
             &self.head.get_untracked(),
@@ -94,14 +105,19 @@ where
 }
 
 fn unavailable(ctx: AppCtx, message: String) -> AnyView {
-    view!{ <p>{message}</p><button type="button" on:click=move |_|ctx.sheet.set(None)>"Close"</button> }.into_any()
+    view!{ <p>{message}</p><button type="button" on:click=move |_|ctx.dismiss_sheet()>"Close"</button> }.into_any()
 }
 
-fn picker(label: &'static str, names: Vec<String>, selection: RwSignal<String>) -> AnyView {
+fn picker(
+    label: &'static str,
+    names: Vec<String>,
+    selection: RwSignal<String>,
+    busy: RwSignal<bool>,
+) -> AnyView {
     let selected = selection.get_untracked();
     view! {
         <label>{label}
-            <select aria-label=label on:change=move |ev|selection.set(event_target_value(&ev))>
+            <select aria-label=label disabled=move || busy.get() on:change=move |ev|selection.set(event_target_value(&ev))>
                 <option value="" selected=selected.is_empty() disabled=true>"Choose branch"</option>
                 {names.into_iter().map(|branch|{
                     let active = branch==selected;
@@ -131,6 +147,7 @@ fn editor(ctx: AppCtx, repo: String, branches: Vec<String>, base: String) -> Any
         busy: RwSignal::new(false),
         error: RwSignal::new(None),
     };
+    form.guard_dismissal(ctx);
     let invalid = Memo::new(move |_| {
         CreatePrRequest::from_fields(
             &form.head.get(),
@@ -150,8 +167,8 @@ fn editor(ctx: AppCtx, repo: String, branches: Vec<String>, base: String) -> Any
     view!{
         <div class="composer pr-form">
             <div class="pr-branches">
-                {picker("Target",branches.clone(),form.base)}
-                {picker("Source",branches,form.head)}
+                {picker("Target",branches.clone(),form.base,form.busy)}
+                {picker("Source",branches,form.head,form.busy)}
             </div>
             {render_draft_input(ctx,form.title,title_key,"Title")}
             {render_draft_input(ctx,form.issue,issue_key,"Linked issue # (optional)")}
@@ -160,7 +177,7 @@ fn editor(ctx: AppCtx, repo: String, branches: Vec<String>, base: String) -> Any
             {move || render_composer_body(Some(ctx),form.body,preview.get(),&body_key,"Description (Markdown)",&md_ctx)}
             {move || form.error.get().map(|message|view!{<div class="err" role="alert">{message}</div>})}
             <div class="acts">
-                <button type="button" on:click=move |_|ctx.sheet.set(None) disabled=move || form.busy.get()>"Cancel"</button>
+                <button type="button" on:click=move |_|ctx.dismiss_sheet() disabled=move || form.busy.get()>"Cancel"</button>
                 <button type="button" data-submit="1" disabled=move || form.busy.get() || invalid.get().is_some()
                     on:click=move |_|submit(ctx,repo.clone(),form)>
                     {move || if form.busy.get() {"Creating…"}else{"Create PR"}}
@@ -191,14 +208,16 @@ fn submit(ctx: AppCtx, repo: String, form: Form) {
                 for (field, value) in fields {
                     ctx.clear_draft_if_unchanged(&format!("new-pr-{repo}-{field}"), &value);
                 }
-                ctx.bump_tick();
                 if form.busy.try_get_untracked().is_some() {
+                    ctx.sheet.set(None);
                     ctx.navigate_route(&Route::PrDetail {
                         repo,
                         number: pr.number,
                         tab: PrTab::Conversation,
                         target_comment: None,
                     });
+                } else {
+                    ctx.bump_tick();
                 }
             }
             Err(error) => {

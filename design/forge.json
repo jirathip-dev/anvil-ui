@@ -93,7 +93,7 @@
         "bug",
         "cache"
       ],
-      "body": "## Changes\n\nKeep the most recent snapshot. Closes #7.\n\n- Serialize writers\n- Keep the previous file on failure\n\n```rust\nlet limit = cache_size();\n```",
+      "body": "## Changes\n\nKeep the **most recent `snapshot`**. Closes #7.\n\n- Serialize writers\n- Keep the previous file on failure\n\n```rust\nlet limit = cache_size();\n```",
       "created_at": 30,
       "updated_at": 85
     },
@@ -181,7 +181,9 @@
       "state": "open",
       "labels": [
         "bug",
-        "cache"
+        "cache",
+        "storage",
+        "reliability"
       ],
       "body": "The previous build can be newer than the pending write.\n\n## Steps\n\n1. Save the current state\n2. Reconnect\n\nSee `src/cache.rs` for the retry policy.",
       "created_at": 22,

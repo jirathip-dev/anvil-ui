@@ -33,7 +33,7 @@ fn finish(
                 }
             }
             if showing {
-                this.close_sheet(cx);
+                this.close_sheet_if(ActiveSheet::PullEditor, cx);
                 if form.number.is_none() {
                     this.navigate(
                         Route::PrDetail {
@@ -149,7 +149,9 @@ fn branch_input(
                 .child(label.to_owned()),
         )
         .child(draft_line_field(app, key, "Choose branch", palette, cx));
-    if !matches!(&app.active_input,Some(InputTarget::Draft{key:k,..}) if k==key) {
+    if app.ui.branch_draft_locked(key)
+        || !matches!(&app.active_input,Some(InputTarget::Draft{key:k,..}) if k==key)
+    {
         return field;
     }
     let query = app.ui.draft(key).to_lowercase();

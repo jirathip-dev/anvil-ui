@@ -35,6 +35,11 @@ any missing evidence with the PR. The automated checks cannot detect every visua
 
 - Check global tabs, repo navigation, filters, quick search, settings and reconnect. Show the
   current view and a single connection indicator. Retain native glass on Apple.
+- On compact screens keep Code, PRs and Issues available and put secondary destinations under More.
+  Compare two-line work rows with long titles and labels. Check that failures outrank pending work,
+  extra labels have a count and opening the row reveals the omitted details.
+- Open a sheet, then dismiss it from the backdrop, keyboard or native swipe. Repeat with changes and
+  during a submission. A dismissal must affect only the top layer and preserve saved drafts.
 - Compare PR titles, states, checks and draft affordances. Check new and edit forms, source and
   target, Markdown preview, inline replies, timeline, failed requests and retry. Verify that a
   draft cannot start a merge or promotion. Preserve typed confirmation for protected targets.

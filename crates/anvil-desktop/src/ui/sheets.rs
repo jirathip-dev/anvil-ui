@@ -25,25 +25,33 @@ pub(crate) fn render_sheet(
     palette: &Palette,
     cx: &mut Context<AnvilApp>,
 ) -> AnyElement {
-    let body: AnyElement = match sheet {
-        ActiveSheet::PullEditor => super::pr_editor::render(app, state, palette, cx),
-        ActiveSheet::Help => render_help_sheet(palette, cx),
-        ActiveSheet::Settings => render_settings_sheet(app, palette, cx),
-        ActiveSheet::Search => render_search_sheet(app, state, palette, cx),
-        ActiveSheet::Merge => render_merge_sheet(app, state, palette, cx),
-        ActiveSheet::Promote => render_promote_sheet(app, state, palette, cx),
+    let body = if app.ui.confirm_close {
+        close_prompt(sheet, palette, cx)
+    } else {
+        match sheet {
+            ActiveSheet::PullEditor => super::pr_editor::render(app, state, palette, cx),
+            ActiveSheet::Help => render_help_sheet(palette, cx),
+            ActiveSheet::Settings => render_settings_sheet(app, palette, cx),
+            ActiveSheet::Search => render_search_sheet(app, state, palette, cx),
+            ActiveSheet::Merge => render_merge_sheet(app, state, palette, cx),
+            ActiveSheet::Promote => render_promote_sheet(app, state, palette, cx),
+        }
     };
     let modal = card(palette, false)
         .p(px(anvil_client::presentation::SHEET_SPACE))
         .id("sheet-card")
-        .w(px(620.0))
-        .max_h(px(680.0))
+        .occlude()
+        .w_full()
+        .max_w(px(620.0))
+        .max_h_full()
         .overflow_y_scroll()
         .on_click(|_, _, cx| cx.stop_propagation())
         .child(body);
 
     div()
         .id("sheet-scrim")
+        .occlude()
+        .p(px(20.))
         .absolute()
         .inset_0()
         .flex()
@@ -52,6 +60,38 @@ pub(crate) fn render_sheet(
         .bg(hsla(RgbaColor::rgba(0x00_00_00, 148)))
         .on_click(cx.listener(|this, _, _, cx| this.close_sheet(cx)))
         .child(modal)
+        .into_any_element()
+}
+
+fn close_prompt(sheet: ActiveSheet, palette: &Palette, cx: &mut Context<AnvilApp>) -> AnyElement {
+    let (question, label) = if sheet == ActiveSheet::PullEditor {
+        (
+            "Close and reset branch choices? Your text draft will be kept.",
+            "Close",
+        )
+    } else {
+        ("Discard the typed confirmation?", "Discard")
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .child(question)
+        .child(
+            div()
+                .flex()
+                .justify_end()
+                .gap(px(10.))
+                .child(
+                    bracket_btn("keep-editing", "Keep editing", palette, true, false, false)
+                        .on_click(cx.listener(|this, _, _, cx| this.close_sheet(cx))),
+                )
+                .child(
+                    bracket_btn("discard", label, palette, false, true, false).on_click(
+                        cx.listener(move |this, _, _, cx| this.close_sheet_if(sheet, cx)),
+                    ),
+                ),
+        )
         .into_any_element()
 }
 

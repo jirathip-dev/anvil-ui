@@ -40,12 +40,9 @@ public struct IssueDetailView: View {
 
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Text(issue.title)
-                                .font(.system(size: 16, weight: .bold))
-                                .foregroundStyle(palette.fg)
-                            Text("#\(issue.number)")
-                                .anvilMono(14)
-                                .foregroundStyle(palette.mute)
+                            Image(systemName: "circle.circle").foregroundStyle(isOpen ? palette.green : palette.red)
+                            Text("#\(issue.number)").font(.headline).fixedSize()
+                            Text(issue.title).font(.headline).foregroundStyle(palette.fg)
                         }
 
                         HStack(spacing: 8) {
@@ -80,6 +77,7 @@ public struct IssueDetailView: View {
                         .disabled(actionBusy)
                     }
 
+                    Text("Description").font(.subheadline.weight(.semibold)).foregroundStyle(palette.mute)
                     Group {
                         if issue.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                             Text("no description")
@@ -89,7 +87,6 @@ public struct IssueDetailView: View {
                             MarkdownBlockView(issue.body, repo: repo, commits: store.capabilities.supportsBrowse, navigate: onNavigate)
                         }
                     }
-                    .anvilCard(palette)
 
                     if !comments.isEmpty {
                         ForEach(comments, id: \.id) { comment in
@@ -137,7 +134,7 @@ public struct IssueDetailView: View {
             .padding(Metrics.sheet)
         }
         .background(palette.bg)
-        .navigationTitle("#\(number)")
+        .navigationTitle(repo)
         .refreshable { await load() }
         .task(id: "\(repo):\(number):\(store.liveRefreshToken)") {
             await load()
@@ -251,6 +248,7 @@ struct EditIssueSheet: View {
                         .background(palette.card, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(palette.edge, lineWidth: 1))
                 }
+                .disabled(isBusy)
                 .padding(Metrics.sheet)
             }
             .background(palette.bg)
@@ -258,10 +256,11 @@ struct EditIssueSheet: View {
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
+            .modifier(SheetEdits(
+                dirty: title != issue.title || bodyText != issue.body || labelsText != issue.labels.joined(separator: ", "),
+                pending: isBusy
+            ))
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
                         Task { await save() }

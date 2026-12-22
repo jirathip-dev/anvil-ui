@@ -231,7 +231,30 @@ pub fn check_is_active(run: FfiCheckRun, live: bool, now: i64) -> bool {
     anvil_client::presentation::check_active(&run.into(), live, now)
 }
 
-/// Use the same description on the native merge and detail sheets.
+#[uniffi::export]
+#[must_use]
+pub fn check_caption(runs: Vec<FfiCheckRun>) -> String {
+    let checks: Vec<CheckRun> = runs.into_iter().map(Into::into).collect();
+    anvil_client::presentation::check_caption(&checks)
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct FfiLabelCaption {
+    pub names: String,
+    pub more: Option<String>,
+}
+
+#[allow(clippy::needless_pass_by_value, reason = "UniFFI arguments are owned")]
+#[uniffi::export]
+#[must_use]
+pub fn label_caption(labels: Vec<String>) -> FfiLabelCaption {
+    let caption = anvil_client::presentation::label_caption(&labels);
+    FfiLabelCaption {
+        names: caption.names,
+        more: caption.more,
+    }
+}
+
 #[uniffi::export]
 #[must_use]
 pub fn check_status_note(runs: Option<Vec<FfiCheckRun>>) -> String {

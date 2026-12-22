@@ -1,8 +1,12 @@
 use anvil_client::{
-    IssueComment, MdBlock, MdContext, MdLinkTarget, MdListItem, MdSpan, parse_markdown,
+    IssueComment, MdContext, MdLinkTarget,
+    markdown::display::{MdBlock, MdListItem, Run, parse_markdown},
 };
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Div, FontWeight, SharedString, div, px};
+use gpui::{
+    AnyElement, Context, Div, FontStyle, FontWeight, HighlightStyle, InteractiveText, SharedString,
+    StrikethroughStyle, StyledText, UnderlineStyle, div, px,
+};
 
 use crate::model::fmt::ago;
 use crate::model::highlight::{SyntaxLang, highlight_line};
@@ -24,7 +28,12 @@ pub(crate) fn render_markdown(
     cx: &mut Context<AnvilApp>,
 ) -> Div {
     let blocks = parse_markdown(input, md_ctx);
-    let mut root = div().flex().flex_col().gap(px(8.0)).max_w(px(760.0));
+    let mut root = div()
+        .flex()
+        .flex_col()
+        .gap(px(10.0))
+        .text_size(px(14.))
+        .max_w(px(760.0));
     for (idx, block) in blocks.iter().enumerate() {
         root = root.child(render_block(
             block,
@@ -45,15 +54,17 @@ fn render_block(
     match block {
         MdBlock::Heading { level, spans } => {
             let size = match level {
-                1 => px(15.0),
-                2 => px(14.0),
-                _ => px(13.0),
+                1 => px(20.),
+                2 => px(18.),
+                _ => px(16.),
             };
             div()
                 .flex()
-                .flex_row()
-                .flex_wrap()
-                .gap(px(4.0))
+                .flex_col()
+                .pt(px(4.))
+                .when(*level <= 2, |d| {
+                    d.pb(px(5.)).border_b_1().border_color(hsla(palette.line))
+                })
                 .text_size(size)
                 .font_weight(FontWeight::BOLD)
                 .child(render_spans(spans, palette, id_prefix, cx))
@@ -86,8 +97,8 @@ fn render_block(
 }
 
 fn render_table_block(
-    headers: &[Vec<MdSpan>],
-    rows: &[Vec<Vec<MdSpan>>],
+    headers: &[Vec<Run>],
+    rows: &[Vec<Vec<Run>>],
     palette: &Palette,
     id_prefix: &str,
     cx: &mut Context<AnvilApp>,
@@ -193,74 +204,106 @@ fn render_code_block(lang: &str, code: &str, palette: &Palette) -> Div {
     box_el
 }
 
-fn render_spans(
-    spans: &[MdSpan],
-    palette: &Palette,
-    id_prefix: &str,
-    cx: &mut Context<AnvilApp>,
-) -> Div {
-    let mut row = div()
-        .flex()
-        .flex_row()
-        .flex_wrap()
-        .items_baseline()
-        .gap(px(2.0))
-        .text_size(px(13.0));
-    for (idx, span) in spans.iter().enumerate() {
-        row = row.child(render_one_span(
-            span,
-            palette,
-            &format!("{id_prefix}-s{idx}"),
-            cx,
-        ));
+fn render_spans(spans: &[Run], palette: &Palette, id: &str, cx: &mut Context<AnvilApp>) -> Div {
+    let mut text = String::new();
+    let mut highlights = Vec::new();
+    let mut targets = Vec::new();
+    let mut ranges = Vec::new();
+    for span in spans.iter().filter(|s| !s.text.is_empty()) {
+        let start = text.len();
+        text.push_str(&span.text);
+        let range = start..text.len();
+        let mut style = HighlightStyle {
+            font_weight: span.emphasis.bold.then_some(FontWeight::BOLD),
+            font_style: span.emphasis.italic.then_some(FontStyle::Italic),
+            strikethrough: span.emphasis.strike.then(|| StrikethroughStyle {
+                thickness: px(1.),
+                color: None,
+            }),
+            background_color: span.code.then(|| hsla(palette.card)),
+            color: span.code.then(|| hsla(palette.info)),
+            ..Default::default()
+        };
+        if let Some(target) = &span.target {
+            style.color = Some(hsla(palette.link));
+            style.underline = Some(UnderlineStyle {
+                thickness: px(1.),
+                ..Default::default()
+            });
+            ranges.push(range);
+            targets.push(target.clone());
+        }
+        highlights.push((span.text.len(), style, span.code));
     }
-    row
+    div().min_w(px(0.)).flex_1().child(Paragraph {
+        text,
+        highlights,
+        targets,
+        ranges,
+        app: cx.weak_entity(),
+        id: SharedString::from(id.to_owned()),
+    })
+}
+
+#[derive(IntoElement)]
+struct Paragraph {
+    text: String,
+    highlights: Vec<(usize, HighlightStyle, bool)>,
+    targets: Vec<MdLinkTarget>,
+    ranges: Vec<std::ops::Range<usize>>,
+    app: gpui::WeakEntity<AnvilApp>,
+    id: SharedString,
 }
 
 fn render_one_span(
-    span: &MdSpan,
-    palette: &Palette,
-    id: &str,
-    cx: &mut Context<AnvilApp>,
-) -> AnyElement {
-    match span {
-        MdSpan::Text(t) => div().child(t.clone()).into_any_element(),
-        MdSpan::Bold(t) => div()
-            .font_weight(FontWeight::BOLD)
-            .child(t.clone())
-            .into_any_element(),
-        MdSpan::Italic(t) => div().italic().child(t.clone()).into_any_element(),
-        MdSpan::Strikethrough(t) => div()
-            .line_through()
-            .text_color(hsla(palette.mute))
-            .child(t.clone())
-            .into_any_element(),
-        MdSpan::Code(t) => div()
-            .px(px(4.0))
-            .rounded(px(3.0))
-            .bg(hsla(palette.card))
-            .font_family(MONO_FONT)
-            .text_color(hsla(palette.info))
-            .child(t.clone())
-            .into_any_element(),
-        MdSpan::Link { label, target } => {
-            let target = target.clone();
-            div()
-                .id(SharedString::from(id.to_owned()))
-                .text_color(hsla(palette.link))
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _window, cx| match &target {
+    base: &gpui::TextStyle,
+    len: usize,
+    style: HighlightStyle,
+    code: bool,
+) -> gpui::TextRun {
+    let mut styled = base.clone().highlight(style);
+    if code {
+        styled.font_family = MONO_FONT.into();
+    }
+    styled.to_run(len)
+}
+
+impl RenderOnce for Paragraph {
+    fn render(self, window: &mut gpui::Window, _: &mut gpui::App) -> impl IntoElement {
+        let Self {
+            text,
+            highlights,
+            targets,
+            ranges,
+            app,
+            id,
+        } = self;
+        let base = window.text_style();
+        let runs = highlights
+            .into_iter()
+            .map(|(len, style, code)| render_one_span(&base, len, style, code))
+            .collect();
+        let words = StyledText::new(text).with_runs(runs);
+        let line = div().w_full();
+        if targets.is_empty() {
+            return line.child(words);
+        }
+        line.child(
+            InteractiveText::new(id, words).on_click(ranges, move |index, _, cx| {
+                let Some(target) = targets.get(index) else {
+                    return;
+                };
+                match target {
                     MdLinkTarget::External(url) => cx.open_url(url),
                     MdLinkTarget::Fragment(_) => {}
                     other => {
                         if let Some(route) = Route::from_md_link(other) {
-                            this.navigate(route, cx);
+                            drop(app.update(cx, |this, cx| this.navigate_from_content(route, cx)));
                         }
                     }
-                }))
-                .child(label.clone())
-                .into_any_element()
-        }
+                }
+            }),
+        )
     }
 }
 
@@ -433,7 +476,21 @@ mod tests {
     use crate::model::theme::Palette;
 
     use super::super::style::{MONO_FONT, UI_FONT, bracket_btn, card, pill};
-    use super::render_code_block;
+    use super::{render_code_block, render_one_span};
+
+    #[test]
+    fn inline_code_inherits_heading_weight_and_uses_mono_with_byte_lengths() {
+        let base = TextStyle {
+            font_weight: gpui::FontWeight::BOLD,
+            ..TextStyle::default()
+        };
+        let inline = render_one_span(&base, "λ".len(), gpui::HighlightStyle::default(), true);
+        let ordinary = render_one_span(&base, 1, gpui::HighlightStyle::default(), false);
+        assert_eq!(inline.font.family.as_ref(), MONO_FONT);
+        assert_eq!(inline.font.weight, gpui::FontWeight::BOLD);
+        assert_eq!(inline.len, 2);
+        assert_eq!(ordinary.font.family.as_ref(), UI_FONT);
+    }
 
     #[test]
     fn gpui_code_block_uses_mono_and_controls_inherit_system_sans() {

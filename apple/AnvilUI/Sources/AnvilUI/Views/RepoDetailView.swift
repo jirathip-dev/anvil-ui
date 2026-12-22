@@ -40,7 +40,7 @@ public struct RepoDetailView: View {
                 .padding(.vertical, 8)
                 .background(palette.bg)
 
-            if section != .stats, let statsReport = store.repoStatsStrip[repo] {
+            if section == .code, let statsReport = store.repoStatsStrip[repo] {
                 LanguageStripView(report: statsReport) {
                     section = .stats
                 }
@@ -100,42 +100,69 @@ public struct RepoDetailView: View {
                 section = allowed.first ?? .pulls
             }
         }
-        .task(id: "\(repo):\(store.capabilities.supportsStats)") {
+        .task(id: "\(repo):\(store.capabilities.supportsStats):\(section == .code)") {
+            guard section == .code else { return }
             await store.loadStatsStripIfNeeded(repo: repo)
         }
     }
 
     private var sectionBar: some View {
-        ScrollViewReader { reader in
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 4) {
-                    ForEach(visibleSections) { sec in
-                        let active = section == sec
-                        let count = badgeCount(for: sec)
-                        Button {
-                            section = sec
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: sec.systemImage).imageScale(.small)
-                                Text(sec.title)
-                                if count > 0 { Text("\(count)").monospacedDigit() }
-                            }
-                            .font(.subheadline.weight(active ? .semibold : .medium))
-                            .foregroundStyle(active ? palette.link : palette.mute)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 7)
-                            .background(active ? palette.link.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 9))
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
-                        }
-                        .id(sec)
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(active ? .isSelected : [])
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 4) {
+                ForEach(visibleSections) { sectionButton($0, compact: false) }
+            }
+            .fixedSize(horizontal: true, vertical: false)
+            HStack(spacing: 4) {
+                ForEach(visibleSections.filter { [.code, .pulls, .issues].contains($0) }) {
+                    sectionButton($0, compact: true)
+                }
+                Spacer(minLength: 0)
+                let more = visibleSections.filter { ![.code, .pulls, .issues].contains($0) }
+                Menu {
+                    ForEach(more) { item in
+                        Button { section = item } label: { Label(item.title, systemImage: item.systemImage) }
                     }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(more.contains(section) ? section.title : "More")
+                        Image(systemName: "chevron.down").imageScale(.small)
+                    }
+                    .foregroundStyle(more.contains(section) ? palette.link : palette.mute)
+                    .frame(minHeight: 44)
                 }
             }
-            .onChange(of: section, initial: true) { _, current in reader.scrollTo(current) }
+            .font(.subheadline.weight(.medium))
+            .fixedSize(horizontal: true, vertical: false)
+            Menu {
+                ForEach(visibleSections) { item in
+                    Button { section = item } label: { Label(item.title, systemImage: item.systemImage) }
+                }
+            } label: {
+                Label(section.title, systemImage: "chevron.down").frame(minHeight: 44)
+            }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func sectionButton(_ item: RepoSection, compact: Bool) -> some View {
+        let active = section == item
+        let count = badgeCount(for: item)
+        return Button { section = item } label: {
+            HStack(spacing: 5) {
+                if !compact { Image(systemName: item.systemImage).imageScale(.small) }
+                Text(item.title)
+                if count > 0, !compact { Text("\(count)").monospacedDigit() }
+            }
+            .font(.subheadline.weight(active ? .semibold : .medium))
+            .foregroundStyle(active ? palette.link : palette.mute)
+            .padding(.horizontal, compact ? 7 : 10)
+            .padding(.vertical, 7)
+            .background(active ? palette.link.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 9))
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 }
 

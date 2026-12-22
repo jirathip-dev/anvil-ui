@@ -121,6 +121,53 @@ public struct StatePill: View {
     }
 }
 
+struct WorkRow<Facts: View>: View {
+    @Environment(\.anvilPalette) private var palette
+    @Environment(\.dynamicTypeSize) private var type
+    let symbol: String
+    let number: UInt64
+    let title: String
+    let state: String
+    let age: String
+    @ViewBuilder let facts: () -> Facts
+
+    private var tint: Color {
+        switch state {
+        case "open": palette.green
+        case "closed": palette.red
+        case "merged": palette.purple
+        default: palette.mute
+        }
+    }
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: Metrics.inline) {
+            Image(systemName: symbol).foregroundStyle(tint).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: Metrics.inline) {
+                    Text("#\(number)").bold().fixedSize()
+                    Text(title).lineLimit(type.isAccessibilitySize ? nil : 1)
+                    Spacer(minLength: 0)
+                    Text(age).font(.caption).monospacedDigit().foregroundStyle(palette.mute).fixedSize()
+                }
+                .foregroundStyle(palette.fg)
+                let layout = type.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                    : AnyLayout(HStackLayout(spacing: Metrics.inline))
+                layout {
+                    StatePill.forState(state)
+                    facts()
+                }
+                .font(.caption).foregroundStyle(palette.mute).lineLimit(type.isAccessibilitySize ? nil : 1)
+            }
+        }
+        .multilineTextAlignment(.leading)
+        .padding(.vertical, Metrics.row)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+}
+
 enum Metrics {
     static let inline: CGFloat = 8
     static let row: CGFloat = 12

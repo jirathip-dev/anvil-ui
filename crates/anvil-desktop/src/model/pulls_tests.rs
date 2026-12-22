@@ -181,3 +181,40 @@ fn checks_view_keeps_loading_unavailable_and_empty_apart() {
     let empty = ready(Vec::new());
     assert_eq!(ChecksView::of(Some(&empty)).runs(), Some(&[][..]));
 }
+
+#[test]
+fn content_links_respect_unsaved_and_pending_pr_editor_sheets() -> Result<(), &'static str> {
+    let mut ui = UiState::new(Prefs::default(), LaunchOverrides::default());
+    let list = Route::Prs {
+        repo: "demo".into(),
+        all: false,
+    };
+    ui.navigate(list.clone());
+    let keys = PrDraftKeys::current(&ui).ok_or("PR list must give keys")?;
+    ui.open_sheet(ActiveSheet::PullEditor);
+    ui.set_draft(keys.head.clone(), "feature".into());
+
+    assert!(!ui.release_sheet_for_navigation());
+    assert_eq!(ui.sheet, Some(ActiveSheet::PullEditor));
+    assert!(ui.confirm_close);
+    assert_eq!(ui.route(), &list);
+    assert!(!ui.release_sheet_for_navigation());
+    assert!(!ui.confirm_close);
+
+    ui.set_draft(keys.head.clone(), String::new());
+    assert!(!ui.branch_draft_locked(&keys.base));
+    ui.busy = Some(super::controller::BusyAction::PullSave);
+    assert!(ui.branch_draft_locked(&keys.base));
+    assert!(ui.branch_draft_locked(&keys.head));
+    assert!(!ui.branch_draft_locked(&keys.title));
+    assert!(!ui.release_sheet_for_navigation());
+    assert_eq!(ui.sheet, Some(ActiveSheet::PullEditor));
+    assert!(!ui.confirm_close);
+
+    ui.busy = None;
+    assert!(!ui.branch_draft_locked(&keys.base));
+    assert!(ui.release_sheet_for_navigation());
+    assert!(ui.sheet.is_none());
+    assert!(ui.release_sheet_for_navigation());
+    Ok(())
+}

@@ -34,7 +34,7 @@ public struct MarkdownBlockView: View {
         switch value {
         case let .heading(level, parts):
             inline(parts)
-                .font(level == 1 ? .title3.bold() : .headline)
+                .font(level == 1 ? .title2.bold() : level == 2 ? .title3.bold() : .headline)
                 .accessibilityAddTraits(.isHeader)
         case let .paragraph(parts):
             inline(parts)
@@ -53,7 +53,7 @@ public struct MarkdownBlockView: View {
                 }
             }
             .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-            .background(palette.bg, in: RoundedRectangle(cornerRadius: 8))
+            .background(palette.card, in: RoundedRectangle(cornerRadius: 8))
         case let .list(ordered, items):
             VStack(alignment: .leading, spacing: 5) {
                 ForEach(items.indices, id: \.self) { index in
@@ -92,31 +92,24 @@ public struct MarkdownBlockView: View {
         var content = AttributedString()
         var targets: [URL: RepoRoute] = [:]
         for (index, part) in parts.enumerated() {
-            var span: AttributedString
-            switch part {
-            case let .text(value): span = AttributedString(value)
-            case let .bold(value):
-                span = AttributedString(value)
-                span.inlinePresentationIntent = .stronglyEmphasized
-            case let .italic(value):
-                span = AttributedString(value)
-                span.inlinePresentationIntent = .emphasized
-            case let .strike(value):
-                span = AttributedString(value)
-                span.strikethroughStyle = .single
-            case let .code(value):
-                span = AttributedString(value)
+            var span = AttributedString(part.text)
+            var style: InlinePresentationIntent = []
+            if part.bold { style.insert(.stronglyEmphasized) }
+            if part.italic { style.insert(.emphasized) }
+            if part.strike { style.insert(.strikethrough) }
+            if part.code {
+                style.insert(.code)
                 span.font = .system(.footnote, design: .monospaced)
                 span.foregroundColor = palette.cyan
-            case let .link(label, destination):
-                span = AttributedString(label)
-                if case let .external(url) = destination {
-                    span.link = URL(string: url)
-                } else if navigate != nil, let route = destination?.route,
-                          let local = URL(string: "anvil-inline://route/\(index)") {
-                    span.link = local
-                    targets[local] = route
-                }
+                span.backgroundColor = palette.card
+            }
+            span.inlinePresentationIntent = style
+            if case let .external(url) = part.target {
+                span.link = URL(string: url)
+            } else if navigate != nil, let route = part.target?.route,
+                      let local = URL(string: "anvil-inline://route/\(index)") {
+                span.link = local
+                targets[local] = route
             }
             content += span
         }

@@ -240,6 +240,14 @@ impl AnvilApp {
         }
     }
 
+    pub(crate) fn navigate_from_content(&mut self, route: Route, cx: &mut Context<Self>) {
+        if self.ui.release_sheet_for_navigation() {
+            self.navigate(route, cx);
+        } else {
+            cx.notify();
+        }
+    }
+
     pub(crate) fn go_back(&mut self, cx: &mut Context<Self>) {
         if self.ui.go_back() {
             self.active_input = None;
@@ -257,6 +265,11 @@ impl AnvilApp {
     }
 
     pub(crate) fn focus_input(&mut self, target: InputTarget, cx: &mut Context<Self>) {
+        if let InputTarget::Draft { key, .. } = &target
+            && self.ui.branch_draft_locked(key)
+        {
+            return;
+        }
         self.active_input = Some(target);
         cx.notify();
     }
@@ -307,8 +320,10 @@ impl AnvilApp {
     }
 
     pub(crate) fn close_sheet(&mut self, cx: &mut Context<Self>) {
-        self.ui.close_sheet();
-        self.active_input = None;
+        self.ui.request_dismiss();
+        if self.ui.sheet.is_none() {
+            self.active_input = None;
+        }
         cx.notify();
     }
 
@@ -854,6 +869,15 @@ impl AnvilApp {
         let ctrl = ks.modifiers.control;
         let alt = ks.modifiers.alt;
 
+        if self.ui.sheet.is_some() && ks.key.eq_ignore_ascii_case("escape") {
+            self.close_sheet(cx);
+            return;
+        }
+        if self.ui.confirm_close
+            || (self.ui.sheet.is_some() && (meta || ctrl) && ks.key.eq_ignore_ascii_case("k"))
+        {
+            return;
+        }
         if self.active_input.is_some() && self.handle_input_key(ks, meta, ctrl, cx) {
             return;
         }
@@ -952,6 +976,7 @@ impl AnvilApp {
             InputTarget::SettingsToken => f(&mut self.settings_token),
             InputTarget::SettingsActor => f(&mut self.settings_actor),
             InputTarget::SettingsCollapse => f(&mut self.settings_collapse),
+            InputTarget::Draft { key, .. } if self.ui.branch_draft_locked(key) => {}
             InputTarget::Draft { key, .. } => {
                 let entry = self.ui.drafts.entry(key.clone()).or_default();
                 f(entry);
@@ -1368,7 +1393,8 @@ impl Render for AnvilApp {
         let now_secs = now_unix_secs();
 
         let header = render_header(self, &state, &palette, cx);
-        let tabs = render_tabs(self, &state, &palette, cx);
+        let compact = window.viewport_size().width < px(shell::COMPACT_TABS_WIDTH);
+        let tabs = render_tabs(self, &state, &palette, compact, cx);
         let stats_strip = render_stats_strip(self, &state, &palette, cx);
         let page = self.render_route(&state, &palette, now_secs, cx);
 

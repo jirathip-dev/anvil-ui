@@ -98,14 +98,20 @@ struct ConfirmSignals {
 }
 
 impl ConfirmSignals {
-    fn new(base_branch: &str) -> Self {
-        Self {
+    fn new(ctx: AppCtx, base_branch: &str) -> Self {
+        let sig = Self {
             typed: RwSignal::new(String::new()),
             busy: RwSignal::new(false),
             err: RwSignal::new(None),
             protected: is_protected_base(base_branch),
             base: StoredValue::new(base_branch.to_owned()),
-        }
+        };
+        ctx.guard_sheet(move || {
+            !sig.busy.get_untracked()
+                && (sig.typed.get_untracked().is_empty()
+                    || crate::browser::confirm_exit("Discard the typed confirmation?"))
+        });
+        sig
     }
 
     fn can_submit(self) -> bool {
@@ -139,10 +145,14 @@ pub fn SheetHost() -> impl IntoView {
         {move || {
             let active = ctx.sheet.get()?;
             let sheet_cls = if matches!(active, ActiveSheet::Search) { "sheet find" } else { "sheet" };
+            ctx.sheet_guard.set_value(None);
+            if !matches!(active, ActiveSheet::Search) {
+                crate::browser::schedule_next_frame(|| { let _ = crate::browser::focus_selector(".sheet"); });
+            }
             let body = render_active_sheet(ctx, active);
             Some(view! {
-                <div class="scrim" on:click=move |_| ctx.sheet.set(None)></div>
-                <div class=sheet_cls role="dialog" aria-modal="true">{body}</div>
+                <div class="scrim" on:click=move |_| ctx.dismiss_sheet()></div>
+                <div class=sheet_cls tabindex="-1" role="dialog" aria-modal="true">{body}</div>
             })
         }}
     }
@@ -210,7 +220,7 @@ fn render_help_sheet(ctx: AppCtx) -> AnyView {
             </tbody>
         </table>
         <div class="acts">
-            <button type="button" on:click=move |_| ctx.sheet.set(None) aria-label="Close" title="Close" class="tool">{icon(Icon::Close)}</button>
+            <button type="button" on:click=move |_| ctx.dismiss_sheet() aria-label="Close" title="Close" class="tool">{icon(Icon::Close)}</button>
         </div>
     }
     .into_any()
@@ -222,6 +232,13 @@ fn render_prefs_sheet(ctx: AppCtx) -> AnyView {
     let actor_invalid = RwSignal::new(false);
     let collapse_input = RwSignal::new(initial.collapse_lines.to_string());
     let idle_input = RwSignal::new(initial.idle_pause_mins.to_string());
+    ctx.guard_sheet(move || {
+        let saved = ctx.prefs.get_untracked();
+        (actor_input.get_untracked().trim() == saved.actor
+            && collapse_input.get_untracked() == saved.collapse_lines.to_string()
+            && idle_input.get_untracked() == saved.idle_pause_mins.to_string())
+            || crate::browser::confirm_exit("Discard unsaved preference values?")
+    });
     view! {
         <h3>{icon(Icon::Preferences)}"Preferences"</h3>
         <div class="set">
@@ -251,7 +268,7 @@ fn render_prefs_sheet(ctx: AppCtx) -> AnyView {
         {render_prefs_scheme_and_diff(ctx)}
         {render_prefs_number_rows(ctx, collapse_input, idle_input)}
         <div class="acts">
-            <button type="button" on:click=move |_| ctx.sheet.set(None) aria-label="Close" title="Close" class="tool">{icon(Icon::Close)}</button>
+            <button type="button" on:click=move |_| ctx.dismiss_sheet() aria-label="Close" title="Close" class="tool">{icon(Icon::Close)}</button>
         </div>
     }
     .into_any()
@@ -373,7 +390,7 @@ fn render_confirm_actions(
     view! {
         {move || sig.err.get().map(|e| view! { <div class="err">{e}</div> })}
         <div class="acts">
-            <button type="button" on:click=move |_| ctx.sheet.set(None)>"cancel"</button>
+            <button type="button" disabled=move || sig.busy.get() on:click=move |_| ctx.dismiss_sheet()>"cancel"</button>
             <button
                 type="submit"
                 data-submit="1"
@@ -388,7 +405,7 @@ fn render_confirm_actions(
 }
 
 fn render_merge_sheet(ctx: AppCtx, args: MergeSheetArgs) -> AnyView {
-    let sig = ConfirmSignals::new(&args.base_branch);
+    let sig = ConfirmSignals::new(ctx, &args.base_branch);
     let repo_stored = StoredValue::new(args.repo);
     let pr_number = args.pr_number;
     let do_merge = move |ev: leptos::ev::SubmitEvent| {
@@ -468,7 +485,7 @@ fn render_promote_unavailable(ctx: AppCtx, head: &str, base: &str) -> AnyView {
         <h3>"promotion unavailable"</h3>
         <div class="err" role="alert">{msg}</div>
         <div class="acts">
-            <button type="button" on:click=move |_| ctx.sheet.set(None) aria-label="Close" title="Close" class="tool">{icon(Icon::Close)}</button>
+            <button type="button" on:click=move |_| ctx.dismiss_sheet() aria-label="Close" title="Close" class="tool">{icon(Icon::Close)}</button>
         </div>
     }
     .into_any()
@@ -494,7 +511,7 @@ fn render_promote_sheet(ctx: AppCtx, args: PromoteSheetArgs) -> AnyView {
     let Some(pair) = promotion_pair(&args.base_branch, &args.head_branch) else {
         return render_promote_unavailable(ctx, &args.head_branch, &args.base_branch);
     };
-    let sig = ConfirmSignals::new(&pair.to);
+    let sig = ConfirmSignals::new(ctx, &pair.to);
     let step_msg = RwSignal::new(Option::<String>::None);
     let repo_stored = StoredValue::new(args.repo.clone());
     let head_stored = StoredValue::new(pair.from.clone());

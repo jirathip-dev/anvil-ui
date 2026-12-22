@@ -258,6 +258,7 @@ pub struct AppCtx {
     pub prefers_dark: RwSignal<bool>,
     pub prefs: RwSignal<WebPrefs>,
     pub sheet: RwSignal<Option<ActiveSheet>>,
+    pub(crate) sheet_guard: StoredValue<Option<Callback<(), bool>>>,
     pub repos_cache: RwSignal<Option<Vec<RepoInfo>>>,
     pub filter_text: RwSignal<String>,
     pub pr_merge_trigger: RwSignal<u64>,
@@ -300,6 +301,7 @@ impl AppCtx {
             prefers_dark: RwSignal::new(browser::prefers_dark()),
             prefs: RwSignal::new(prefs),
             sheet: RwSignal::new(None),
+            sheet_guard: StoredValue::new(None),
             repos_cache: RwSignal::new(None),
             filter_text: RwSignal::new(String::new()),
             pr_merge_trigger: RwSignal::new(0),
@@ -401,7 +403,29 @@ impl AppCtx {
         self.apply_href(&route.to_href(), true);
     }
 
+    fn may_leave_sheet(&self) -> bool {
+        self.sheet.get_untracked().is_none()
+            || self
+                .sheet_guard
+                .get_value()
+                .is_none_or(|guard| guard.run(()))
+    }
+
+    pub(crate) fn dismiss_sheet(&self) {
+        if self.may_leave_sheet() {
+            self.sheet.set(None);
+        }
+    }
+
+    pub(crate) fn guard_sheet(&self, guard: impl Fn() -> bool + Send + Sync + 'static) {
+        self.sheet_guard
+            .set_value(Some(Callback::new(move |()| guard())));
+    }
+
     fn apply_href(&self, href: &str, replace: bool) {
+        if !self.may_leave_sheet() {
+            return;
+        }
         browser::set_url(href, replace);
         let (before_hash, hash) = href.split_once('#').unwrap_or((href, ""));
         let (path, search) = before_hash.split_once('?').unwrap_or((before_hash, ""));
@@ -420,6 +444,13 @@ impl AppCtx {
     pub fn sync_location(&self, path: &str, search: &str, hash: &str) {
         let next = parse_url(path, search, hash);
         let next_hash = hash_id(hash);
+        let unchanged =
+            next == self.web_route.get_untracked() && next_hash == self.target_hash.get_untracked();
+        let accepted = unchanged || self.may_leave_sheet();
+        browser::settle_history_move(accepted);
+        if unchanged || !accepted {
+            return;
+        }
         self.sheet.set(None);
         self.filter_text.set(String::new());
         self.target_hash.set(next_hash);
@@ -589,10 +620,20 @@ impl AppCtx {
 
     /// Dispatches a global keyboard shortcut produced by `anvil_client::keys::step`.
     pub fn handle_key_action(&self, action: KeyAction) {
+        if self.sheet.get_untracked().is_some()
+            && !matches!(action, KeyAction::Escape | KeyAction::Submit)
+        {
+            if matches!(action, KeyAction::Help)
+                && matches!(self.sheet.get_untracked(), Some(ActiveSheet::Help))
+            {
+                self.dismiss_sheet();
+            }
+            return;
+        }
         match action {
             KeyAction::Escape => {
                 if self.sheet.get_untracked().is_some() {
-                    self.sheet.set(None);
+                    self.dismiss_sheet();
                 } else {
                     browser::blur_active();
                 }

@@ -1,7 +1,6 @@
 import AnvilFFI
 import SwiftUI
 
-/// Issues list matching `dist/@/views/issues.js` with Open/All toggle, filter, and New Issue sheet.
 public struct IssuesView: View {
     @Environment(\.anvilPalette) private var palette
     let store: AnvilAppStore
@@ -46,14 +45,14 @@ public struct IssuesView: View {
                     Button {
                         showNewIssue = true
                     } label: {
-                        Label("New", systemImage: "plus")
+                        Label("New issue", systemImage: "plus")
                             .font(.system(size: 12, weight: .semibold))
                     }
                     .anvilPrimary()
                 }
 
                 if !issues.isEmpty {
-                    FilterFieldBar(text: $query, placeholder: "filter issues")
+                    FilterFieldBar(text: $query, placeholder: "Filter issues")
                 }
 
                 if isLoading && issues.isEmpty {
@@ -97,21 +96,14 @@ public struct IssuesView: View {
     }
 
     private func row(_ issue: FfiIssue) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(alignment: .firstTextBaseline, spacing: Metrics.inline) {
-                Text(issue.title).font(.body.weight(.semibold)).foregroundStyle(palette.fg)
-                Spacer(minLength: 0)
-                StatePill.forState(issue.state)
-            }
-            HStack(spacing: Metrics.inline) {
-                InlineFact("circle.circle", "#\(issue.number)").foregroundStyle(palette.link)
-                Text(AnvilFormatter.ago(issue.updatedAt)).font(.caption).foregroundStyle(palette.mute)
-                LabelPillsView(issue.labels)
+        WorkRow(symbol: issue.state == "closed" ? "checkmark.circle" : "circle.circle", number: issue.number,
+                title: issue.title, state: issue.state, age: AnvilFormatter.ago(issue.updatedAt)) {
+            let labels = labelCaption(labels: issue.labels)
+            Text(labels.names)
+            if let more = labels.more {
+                Text(more).fixedSize()
             }
         }
-        .multilineTextAlignment(.leading)
-        .padding(.vertical, Metrics.row)
-        .contentShape(Rectangle())
     }
 
     private func load() async {
@@ -183,6 +175,7 @@ struct NewIssueSheet: View {
                         .background(palette.card, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(palette.edge, lineWidth: 1))
                 }
+                .disabled(isBusy)
                 .padding(16)
             }
             .background(palette.bg)
@@ -190,10 +183,11 @@ struct NewIssueSheet: View {
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
+            .modifier(SheetEdits(
+                dirty: false,
+                pending: isBusy, label: "Close"
+            ))
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Create") {
                         Task { await submit() }

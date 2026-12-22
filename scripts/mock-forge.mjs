@@ -9,7 +9,7 @@ export function reply(url,state={}){
   if(path==='/health')return {ok:true,service:"anvil",version:"dev",features:state.features??["repos","issues","prs","checks","stream","events","stats","browse","protection"]};
   if(path==='/repos')return state.empty ? [] : fixture.repos;
   const prs=fixture.prs.map((p,i)=>({...p,created_at:time-9000-i*2100,updated_at:time-220-i*600}));
-  const issues=fixture.issues.map((p,i)=>({...p,created_at:time-9000-i*12000,updated_at:time-430-i*800}));
+  const issues=fixture.issues.map((p,i)=>({...p,labels:(i===0&&state.issueLabels)||p.labels,created_at:time-9000-i*12000,updated_at:time-430-i*800}));
   const checks=sha=>(state.checks??fixture.checks[sha]??[]).map(c=>({...c,repo,sha,updated_at:time-(state.age??7)}));
   if(path==='/events')return state.empty?[]:fixture.events.map((e,i)=>({...e,repo,actor:'dev',ts:time-i*117-10,seq:80-i}));
   const [, ,name,kind,id,extra]=path.split('/');

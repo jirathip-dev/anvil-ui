@@ -118,14 +118,18 @@ public struct AppSettingsSheet: View {
                         .font(.subheadline)
                 }
             }
+            .disabled(isSaving)
             .navigationTitle("Settings")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
+            .modifier(SheetEdits(
+                dirty: serverURL != store.preferences.serverURL || actor != store.preferences.actor
+                    || !tokenInput.isEmpty || clearExistingToken || scheme != store.preferences.scheme
+                    || diffMode != store.preferences.diffMode || collapseLines != store.preferences.collapseLines,
+                pending: isSaving || isTesting
+            ))
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
                         Task { await saveAndClose() }

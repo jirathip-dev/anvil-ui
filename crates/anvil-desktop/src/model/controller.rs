@@ -54,6 +54,23 @@ pub struct PromoteUiState {
     pub failed: bool,
 }
 
+/// Whether the compact repository tab bar's "More" menu is expanded.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum MoreTabs {
+    #[default]
+    Closed,
+    Open,
+}
+
+impl MoreTabs {
+    pub(crate) const fn toggle(&mut self) {
+        *self = match self {
+            Self::Closed => Self::Open,
+            Self::Open => Self::Closed,
+        };
+    }
+}
+
 /// All transient desktop UI state outside `anvil_client::AppState`.
 #[derive(Debug, Clone)]
 pub struct UiState {
@@ -63,6 +80,8 @@ pub struct UiState {
     pub overrides: LaunchOverrides,
     pub history: NavHistory,
     pub sheet: Option<ActiveSheet>,
+    pub confirm_close: bool,
+    opened_target: String,
     pub filter_query: String,
     pub search_query: String,
     pub selected_row: usize,
@@ -81,6 +100,7 @@ pub struct UiState {
     pub key_state: KeyState,
     pub protect_reject_co_authored: Option<bool>,
     pub update: UpdateState,
+    pub more_tabs: MoreTabs,
 }
 
 impl UiState {
@@ -91,6 +111,8 @@ impl UiState {
             overrides,
             history: NavHistory::default(),
             sheet: None,
+            confirm_close: false,
+            opened_target: String::new(),
             filter_query: String::new(),
             search_query: String::new(),
             selected_row: 0,
@@ -109,6 +131,7 @@ impl UiState {
             key_state: KeyState::default(),
             protect_reject_co_authored: None,
             update: UpdateState::Idle,
+            more_tabs: MoreTabs::Closed,
         }
     }
 
@@ -148,6 +171,13 @@ impl UiState {
         true
     }
 
+    pub(crate) fn release_sheet_for_navigation(&mut self) -> bool {
+        if self.sheet.is_some() {
+            self.request_dismiss();
+        }
+        self.sheet.is_none()
+    }
+
     pub(crate) fn go_back(&mut self) -> bool {
         if !self.history.go_back() {
             return false;
@@ -166,6 +196,8 @@ impl UiState {
 
     fn reset_route_transient(&mut self) {
         self.sheet = None;
+        self.more_tabs = MoreTabs::Closed;
+        self.confirm_close = false;
         self.filter_query.clear();
         self.selected_row = 0;
         self.selected_file = 0;
@@ -181,10 +213,43 @@ impl UiState {
 
     pub(crate) fn open_sheet(&mut self, sheet: ActiveSheet) {
         self.sheet = Some(sheet);
+        self.confirm_close = false;
+        if sheet == ActiveSheet::PullEditor
+            && let Some(keys) = super::pulls::PrDraftKeys::current(self)
+        {
+            self.opened_target = self.draft(&keys.base).to_owned();
+        }
         if matches!(sheet, ActiveSheet::Merge | ActiveSheet::Promote) {
             self.typed_confirm.clear();
             self.promote = None;
             self.error = None;
+        }
+    }
+
+    pub(crate) fn request_dismiss(&mut self) {
+        if self.confirm_close {
+            self.confirm_close = false;
+            return;
+        }
+        match self.sheet {
+            Some(ActiveSheet::Merge | ActiveSheet::Promote | ActiveSheet::PullEditor)
+                if matches!(
+                    self.busy,
+                    Some(BusyAction::Merge | BusyAction::Promote | BusyAction::PullSave)
+                ) => {}
+            Some(ActiveSheet::Merge | ActiveSheet::Promote) if !self.typed_confirm.is_empty() => {
+                self.confirm_close = true;
+            }
+            Some(ActiveSheet::PullEditor)
+                if super::pulls::PrDraftKeys::current(self).is_some_and(|keys| {
+                    keys.number.is_none()
+                        && (!self.draft(&keys.head).is_empty()
+                            || self.draft(&keys.base) != self.opened_target)
+                }) =>
+            {
+                self.confirm_close = true;
+            }
+            _ => self.close_sheet(),
         }
     }
 
@@ -195,6 +260,7 @@ impl UiState {
             self.discard_unchanged_pr_edit(&keys);
         }
         self.sheet = None;
+        self.confirm_close = false;
         self.typed_confirm.clear();
         self.promote = None;
     }

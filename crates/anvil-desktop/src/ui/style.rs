@@ -1,5 +1,5 @@
 pub(crate) use anvil_client::icons::Icon;
-use anvil_client::{CheckClass, CheckSummary, Loadable};
+use anvil_client::{CheckClass, Loadable};
 use anvil_client::{icons, presentation};
 use gpui::prelude::*;
 use gpui::{
@@ -312,36 +312,6 @@ pub(crate) fn load_gate<T>(entry: Option<&Loadable<T>>, palette: &Palette) -> Op
 }
 
 #[must_use]
-pub(crate) fn check_dots(summary: CheckSummary, palette: &Palette) -> Div {
-    let mut row = div().flex().flex_row().items_center().gap(px(2.0));
-    if summary.ok > 0 {
-        let count = usize::try_from(summary.ok.min(12)).unwrap_or(12);
-        row = row.child(div().text_color(hsla(palette.ok)).child("●".repeat(count)));
-    }
-    if summary.warn > 0 {
-        let count = usize::try_from(summary.warn.min(12)).unwrap_or(12);
-        row = row.child(
-            div()
-                .text_color(hsla(palette.warn))
-                .child("○".repeat(count)),
-        );
-    }
-    if summary.bad > 0 {
-        let count = usize::try_from(summary.bad.min(12)).unwrap_or(12);
-        row = row.child(div().text_color(hsla(palette.bad)).child("✕".repeat(count)));
-    }
-    if summary.other > 0 {
-        let count = usize::try_from(summary.other.min(12)).unwrap_or(12);
-        row = row.child(
-            div()
-                .text_color(hsla(palette.mute))
-                .child("·".repeat(count)),
-        );
-    }
-    row
-}
-
-#[must_use]
 pub(crate) fn proportional_bar(segments: &[(f32, RgbaColor)], palette: &Palette) -> Div {
     let total: f32 = segments.iter().map(|(w, _)| w.max(0.0)).sum();
     let mut track = div()
@@ -403,6 +373,47 @@ pub(crate) fn label_pills(labels: &[String], palette: &Palette) -> Div {
         row = row.child(pill(label.clone(), hsla(palette.merged)));
     }
     row
+}
+
+pub(crate) fn work_title(number: u64, title: &str, age: String, palette: &Palette) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(presentation::INLINE_SPACE))
+        .text_size(px(14.))
+        .text_color(hsla(palette.fg))
+        .child(
+            div()
+                .font_weight(FontWeight::BOLD)
+                .flex_shrink_0()
+                .child(format!("#{number}")),
+        )
+        .child(
+            div()
+                .min_w(px(0.))
+                .flex_1()
+                .truncate()
+                .child(title.to_owned()),
+        )
+        .child(
+            div()
+                .flex_shrink_0()
+                .text_color(hsla(palette.mute))
+                .text_size(px(12.))
+                .child(age),
+        )
+}
+
+pub(crate) fn work_facts(state: &str, palette: &Palette) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .min_w(px(0.))
+        .gap(px(presentation::ROW_SPACE))
+        .text_size(px(12.))
+        .text_color(hsla(palette.mute))
+        .overflow_hidden()
+        .child(pill(state.to_owned(), state_color(palette, state)).flex_shrink_0())
 }
 
 pub(crate) fn fact(icon: Icon, label: impl Into<SharedString>, color: Hsla) -> Div {

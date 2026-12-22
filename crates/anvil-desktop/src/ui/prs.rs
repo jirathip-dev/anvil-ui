@@ -1,6 +1,6 @@
 use anvil_client::{
     AppState, CheckRun, IssueComment, MdContext, PrDetailState, PrTimelineKind, PullRequest,
-    classify_check_state, group_inline_comments, is_protected_base, sort_checks, summarize_checks,
+    classify_check_state, group_inline_comments, is_protected_base, sort_checks,
 };
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Div, FontWeight, SharedString, div, px};
@@ -16,8 +16,8 @@ use super::diffview::{InlineDiffContext, render_diff_files};
 use super::input::{InputTarget, text_field_box};
 use super::markdown::{comment_composer_shell, render_comment_card, render_markdown};
 use super::style::{
-    Icon, MONO_FONT, bracket_btn, card, check_color, check_dots, empty_line, error_line, fact,
-    hsla, label_pills, list_row, load_gate, pill, section_heading, signal, state_color,
+    Icon, MONO_FONT, bracket_btn, card, check_color, empty_line, error_line, fact, hsla,
+    label_pills, list_row, load_gate, pill, section_heading, signal, state_color,
 };
 
 #[must_use]
@@ -144,6 +144,51 @@ fn render_pr_toolbar(
         )
 }
 
+fn pull_facts(
+    pr: &PullRequest,
+    checks: &[CheckRun],
+    live: bool,
+    palette: &Palette,
+    now_secs: i64,
+    cx: &mut Context<AnvilApp>,
+) -> Div {
+    let state = pr.display_state();
+    let num = pr.number;
+    let moving = pr.state == "open"
+        && checks
+            .iter()
+            .any(|run| anvil_client::presentation::check_active(run, live, now_secs));
+    super::style::work_facts(state, palette)
+        .when(moving, |el| {
+            el.child(signal(
+                &format!("running-{num}"),
+                hsla(palette.link),
+                true,
+                cx,
+            ))
+        })
+        .when(!checks.is_empty(), |el| {
+            let tone = anvil_client::presentation::check_tone(Some(checks));
+            el.child(
+                pill(
+                    anvil_client::presentation::check_caption(checks),
+                    check_color(palette, tone),
+                )
+                .flex_shrink_0(),
+            )
+        })
+        .when_some(pr.issue, |e, n| {
+            e.child(fact(Icon::Issue, format!("#{n}"), hsla(palette.link)))
+        })
+        .child(super::style::glyph(Icon::Branch, hsla(palette.mute), 14.))
+        .child(
+            div()
+                .min_w(px(0.))
+                .truncate()
+                .child(format!("{} → {}", pr.head_branch, pr.base_branch)),
+        )
+}
+
 fn render_pr_row(
     pr: &PullRequest,
     checks: &[CheckRun],
@@ -155,37 +200,20 @@ fn render_pr_row(
 ) -> gpui::Stateful<Div> {
     let repo = pr.repo.clone();
     let num = pr.number;
-    let summary = summarize_checks(checks);
-    let moving = pr.state == "open"
-        && checks
-            .iter()
-            .any(|run| anvil_client::presentation::check_active(run, live, now_secs));
-    let left = div()
+    let state = pr.display_state();
+    let body = div()
         .flex_1()
         .min_w(px(0.))
         .flex()
         .flex_col()
         .gap(px(4.))
-        .child(
-            div()
-                .text_size(px(14.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(pr.title.clone()),
-        )
-        .child(pr_metadata(pr, summary, moving, palette, now_secs, cx))
-        .when(summary.bad > 0, |el| {
-            el.child(fact(
-                Icon::Alert,
-                format!("{} failed", summary.bad),
-                hsla(palette.bad),
-            ))
-        });
-    let right = pill(
-        pr.display_state().to_owned(),
-        state_color(palette, pr.display_state()),
-    )
-    .flex_shrink_0();
-
+        .child(super::style::work_title(
+            num,
+            &pr.title,
+            ago(pr.updated_at, now_secs),
+            palette,
+        ))
+        .child(pull_facts(pr, checks, live, palette, now_secs, cx));
     list_row(format!("pr-row-{num}"), selected, palette)
         .on_click(cx.listener(move |this, _, _, cx| {
             this.navigate(
@@ -198,8 +226,13 @@ fn render_pr_row(
                 cx,
             );
         }))
-        .child(left)
-        .child(right)
+        .items_start()
+        .child(div().pt(px(1.)).child(super::style::glyph(
+            anvil_client::presentation::pull_icon(state),
+            state_color(palette, state),
+            18.,
+        )))
+        .child(body)
 }
 
 #[must_use]
@@ -278,7 +311,6 @@ fn render_pr_header(
     live: bool,
     cx: &mut Context<AnvilApp>,
 ) -> Div {
-    let summary = summarize_checks(checks);
     let protected = is_protected_base(&pr.base_branch);
     let target = if protected {
         format!("{} (protected)", pr.base_branch)
@@ -315,10 +347,7 @@ fn render_pr_header(
                     el.child(signal("active-checks", hsla(palette.link), true, cx))
                 })
                 .child(format!("opened {}", ago(pr.created_at, now_secs)))
-                .when(summary.total > 0, |el| {
-                    el.child(check_dots(summary, palette))
-                })
-                .child(label_pills(&pr.labels, palette)),
+                .child(format!("updated {}", ago(pr.updated_at, now_secs))),
         )
 }
 
@@ -397,10 +426,13 @@ fn render_pr_conversation(
         .flex()
         .flex_col()
         .gap(px(12.0));
-    if !pr.body.trim().is_empty() {
-        main_col = main_col.child(
-            card(palette, false).child(render_markdown(&pr.body, &md_ctx, palette, "pr-body", cx)),
-        );
+    main_col = main_col
+        .child(render_merge_box(pr, checks.runs(), palette, cx))
+        .child(section_heading("Description", palette));
+    if pr.body.trim().is_empty() {
+        main_col = main_col.child(empty_line("No description", palette));
+    } else {
+        main_col = main_col.child(render_markdown(&pr.body, &md_ctx, palette, "pr-body", cx));
     }
     if let Some(timeline) = render_pr_timeline(state, pr, palette, now_secs) {
         main_col = main_col.child(timeline);
@@ -420,11 +452,9 @@ fn render_pr_conversation(
             &pr.repo, pr.number, &inline, palette, now_secs, cx,
         ));
     }
-    main_col = main_col
-        .child(render_merge_box(pr, checks.runs(), palette, cx))
-        .child(render_pr_composer(app, pr, &md_ctx, palette, cx));
+    main_col = main_col.child(render_pr_composer(app, pr, &md_ctx, palette, cx));
 
-    let rail = render_pr_rail(pr, checks, palette, cx);
+    let rail = render_pr_rail(pr, palette, cx);
     div()
         .flex()
         .flex_row()
@@ -449,7 +479,7 @@ fn render_pr_timeline(
         .flex()
         .flex_col()
         .gap(px(4.0))
-        .child(section_heading("timeline", palette));
+        .child(section_heading("Activity", palette));
     for ev in matching {
         let (action, sha, tone) = match ev.kind {
             PrTimelineKind::Opened => ("opened".to_owned(), None, hsla(palette.mute)),
@@ -590,9 +620,10 @@ fn render_merge_box(
     cx: &mut Context<AnvilApp>,
 ) -> Div {
     if pr.display_state() == "draft" {
-        return div()
-            .text_color(hsla(palette.warn))
-            .child("Draft · Mark ready before merging");
+        return div().text_color(hsla(palette.warn)).child(format!(
+            "Draft · Mark ready before merging · {}",
+            anvil_client::presentation::check_note(checks)
+        ));
     }
     if pr.state != "open" {
         return render_closed_merge_box(pr, palette);
@@ -616,11 +647,10 @@ fn render_merge_box(
         .child(
             div()
                 .text_size(px(12.0))
-                .text_color(if protected {
-                    hsla(palette.warn)
-                } else {
-                    hsla(palette.fg)
-                })
+                .text_color(check_color(
+                    palette,
+                    anvil_client::presentation::check_tone(checks),
+                ))
                 .child(note),
         )
         .child(
@@ -676,23 +706,7 @@ fn render_pr_composer(
     )
 }
 
-fn render_pr_rail(
-    pr: &PullRequest,
-    checks: ChecksView<'_>,
-    palette: &Palette,
-    cx: &mut Context<AnvilApp>,
-) -> Div {
-    let check_text = match checks {
-        ChecksView::Ready(runs) => {
-            let summary = summarize_checks(runs);
-            format!(
-                "{} ok · {} fail · {} wait",
-                summary.ok, summary.bad, summary.warn
-            )
-        }
-        ChecksView::Loading => "loading…".to_owned(),
-        ChecksView::Unavailable(_) => anvil_client::presentation::check_note(None),
-    };
+fn render_pr_rail(pr: &PullRequest, palette: &Palette, cx: &mut Context<AnvilApp>) -> Div {
     let sha_route = Route::Commit {
         repo: pr.repo.clone(),
         sha: pr.head_sha.clone(),
@@ -703,9 +717,6 @@ fn render_pr_rail(
         .flex_col()
         .gap(px(8.0))
         .text_size(px(12.0))
-        .child(rail_kv("state", pr.display_state().to_owned(), palette))
-        .child(rail_kv("base", pr.base_branch.clone(), palette))
-        .child(rail_kv("head", pr.head_branch.clone(), palette))
         .child(rail_link_kv(
             "pr-rail-sha",
             "head sha",
@@ -714,8 +725,7 @@ fn render_pr_rail(
             true,
             palette,
             cx,
-        ))
-        .child(rail_kv("checks", check_text, palette));
+        ));
     if let Some(issue_num) = pr.issue {
         let route = Route::IssueDetail {
             repo: pr.repo.clone(),
@@ -760,16 +770,6 @@ fn rail_link_kv(
                 .on_click(cx.listener(move |this, _, _, cx| this.navigate(target.clone(), cx)))
                 .child(text),
         )
-}
-
-fn rail_kv(k: &str, v: String, palette: &Palette) -> Div {
-    div()
-        .flex()
-        .flex_row()
-        .justify_between()
-        .gap(px(8.0))
-        .child(div().text_color(hsla(palette.mute)).child(k.to_owned()))
-        .child(div().text_color(hsla(palette.fg)).child(v))
 }
 
 fn render_pr_files(
@@ -916,47 +916,6 @@ fn pr_filter(repo: &str, all: bool, palette: &Palette, cx: &mut Context<AnvilApp
         )
 }
 
-fn pr_metadata(
-    pr: &PullRequest,
-    summary: anvil_client::CheckSummary,
-    moving: bool,
-    palette: &Palette,
-    now_secs: i64,
-    cx: &gpui::App,
-) -> Div {
-    let num = pr.number;
-    div()
-        .flex()
-        .flex_row()
-        .flex_wrap()
-        .items_center()
-        .gap(px(10.))
-        .text_color(hsla(palette.mute))
-        .text_size(px(12.))
-        .child(fact(Icon::Pull, format!("#{num}"), hsla(palette.link)))
-        .child(fact(
-            Icon::Branch,
-            format!("{} → {}", pr.head_branch, pr.base_branch),
-            hsla(palette.info),
-        ))
-        .when_some(pr.issue, |e, n| {
-            e.child(fact(Icon::Issue, format!("#{n}"), hsla(palette.link)))
-        })
-        .child(ago(pr.updated_at, now_secs))
-        .child(label_pills(&pr.labels, palette))
-        .when(moving, |el| {
-            el.child(signal(
-                &format!("running-{num}"),
-                hsla(palette.link),
-                true,
-                cx,
-            ))
-        })
-        .when(summary.total > 0, |el| {
-            el.child(check_dots(summary, palette))
-        })
-}
-
 fn pr_title(pr: &PullRequest, palette: &Palette, cx: &mut Context<AnvilApp>) -> Div {
     let editable = pr.clone();
     div()
@@ -965,18 +924,25 @@ fn pr_title(pr: &PullRequest, palette: &Palette, cx: &mut Context<AnvilApp>) -> 
         .flex_wrap()
         .items_center()
         .gap(px(8.0))
+        .child(super::style::glyph(
+            anvil_client::presentation::pull_icon(pr.display_state()),
+            state_color(palette, pr.display_state()),
+            18.,
+        ))
         .child(
             div()
-                .text_size(px(16.0))
+                .text_size(px(16.))
                 .font_weight(FontWeight::BOLD)
-                .text_color(hsla(palette.fg))
+                .child(format!("#{}", pr.number)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.))
+                .text_size(px(16.))
+                .font_weight(FontWeight::SEMIBOLD)
                 .child(pr.title.clone()),
         )
-        .child(fact(
-            Icon::Pull,
-            format!("#{}", pr.number),
-            hsla(palette.link),
-        ))
         .child(pill(
             pr.display_state().to_owned(),
             state_color(palette, pr.display_state()),

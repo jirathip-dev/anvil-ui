@@ -21,8 +21,8 @@ use super::config::{
     parse_launch, save_prefs,
 };
 use super::controller::{
-    ActiveSheet, UiState, inline_comment_draft_key, issue_comment_draft_key, issue_edit_keys,
-    issue_new_keys, repo_settings_keys, validate_mirror_push,
+    ActiveSheet, MoreTabs, UiState, inline_comment_draft_key, issue_comment_draft_key,
+    issue_edit_keys, issue_new_keys, repo_settings_keys, validate_mirror_push,
 };
 use super::fmt::{
     ago, day, describe_event, filter_matches, format_count, format_pct, format_size,
@@ -362,10 +362,35 @@ fn syntax_highlighter_tokens_and_emphasis_overlay() {
 }
 
 #[test]
+fn dismiss_only_top_sheet_and_never_lose_an_active_confirmation() {
+    let mut ui = UiState::new(Prefs::default(), LaunchOverrides::default());
+    for sheet in [ActiveSheet::Promote, ActiveSheet::Merge] {
+        ui.open_sheet(sheet);
+        ui.typed_confirm = "main".into();
+        ui.busy = Some(super::controller::BusyAction::Merge);
+        ui.request_dismiss();
+        assert!(!ui.confirm_close);
+        assert_eq!(ui.sheet, Some(sheet));
+        ui.busy = None;
+        ui.request_dismiss();
+        assert!(ui.confirm_close);
+        ui.request_dismiss();
+        assert_eq!(ui.typed_confirm, "main");
+        assert!(!ui.confirm_close);
+        ui.request_dismiss();
+        assert!(ui.close_sheet_if(sheet));
+        assert_eq!(ui.typed_confirm, "");
+        assert!(ui.sheet.is_none());
+    }
+}
+
+#[test]
 fn ui_state_sheet_guard_and_mirror_push_validation() {
     let mut ui = UiState::new(Prefs::default(), LaunchOverrides::default());
     ui.open_sheet(ActiveSheet::Merge);
     ui.typed_confirm = "main".into();
+    ui.more_tabs.toggle();
+    assert_eq!(ui.more_tabs, MoreTabs::Open);
     assert!(!ui.close_sheet_if(ActiveSheet::Settings));
     assert_eq!(ui.sheet, Some(ActiveSheet::Merge));
     ui.open_sheet(ActiveSheet::Settings);
@@ -406,12 +431,15 @@ fn ui_state_navigation_collapse_drafts_and_go_targets() {
     let mut ui = UiState::new(Prefs::default(), LaunchOverrides::default());
     ui.open_sheet(ActiveSheet::Merge);
     ui.typed_confirm = "main".into();
+    ui.more_tabs.toggle();
+    assert_eq!(ui.more_tabs, MoreTabs::Open);
     assert!(ui.navigate(Route::Prs {
         repo: "anvil".into(),
         all: false
     }));
     assert!(ui.sheet.is_none());
     assert_eq!(ui.typed_confirm, "");
+    assert_eq!(ui.more_tabs, MoreTabs::Closed);
     assert!(ui.is_diff_file_open("a.rs", 50, false));
     assert!(!ui.is_diff_file_open("big.rs", 500, false));
     assert!(ui.is_diff_file_open("big.rs", 500, true));
@@ -1452,11 +1480,6 @@ const DESKTOP_MONO_TARGETS: &[(&str, &str, &str)] = &[
         "markdown.rs",
         include_str!("../ui/markdown.rs"),
         "fn render_code_block(",
-    ),
-    (
-        "markdown.rs",
-        include_str!("../ui/markdown.rs"),
-        "fn render_one_span(",
     ),
     (
         "commits.rs",

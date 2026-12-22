@@ -3,7 +3,7 @@ use anvil_client::{
     PrTimelineEntry, PullRequest, UpdatePrRequest,
 };
 
-use super::controller::UiState;
+use super::controller::{BusyAction, UiState};
 use super::route::Route;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,6 +86,12 @@ impl UiState {
                 self.set_draft(opened, value.to_owned());
             }
         }
+    }
+
+    pub(crate) fn branch_draft_locked(&self, key: &str) -> bool {
+        self.busy == Some(BusyAction::PullSave)
+            && PrDraftKeys::current(self)
+                .is_some_and(|keys| keys.number.is_none() && (key == keys.head || key == keys.base))
     }
 
     pub(crate) fn discard_unchanged_pr_edit(&mut self, keys: &PrDraftKeys) {

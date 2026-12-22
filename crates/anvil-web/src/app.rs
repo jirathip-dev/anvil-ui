@@ -46,10 +46,12 @@ pub fn App() -> impl IntoView {
     install_web_runtime(ctx, sse_cancel, idle_timer);
 
     view! {
-        <HeaderBar />
-        <main>
-            <MainContent />
-        </main>
+        <div inert=move || ctx.sheet.get().is_some()>
+            <HeaderBar />
+            <main>
+                <MainContent />
+            </main>
+        </div>
         <SheetHost />
     }
 }
@@ -266,12 +268,60 @@ fn HeaderBar() -> impl IntoView {
     }.into_any()
 }
 
+fn secondary_views(
+    repo: &str,
+    caps: &anvil_client::Capabilities,
+) -> [(bool, Route, &'static str, Icon); 4] {
+    [
+        (
+            caps.supports_browse(),
+            Route::Commits {
+                repo: repo.to_owned(),
+                git_ref: None,
+                skip: 0,
+            },
+            "Commits",
+            Icon::Commit,
+        ),
+        (
+            true,
+            Route::Branches {
+                repo: repo.to_owned(),
+            },
+            "Branches",
+            Icon::Branch,
+        ),
+        (
+            caps.supports_stats(),
+            Route::Stats {
+                repo: repo.to_owned(),
+                git_ref: None,
+            },
+            "Stats",
+            Icon::Stats,
+        ),
+        (
+            true,
+            Route::Settings {
+                repo: repo.to_owned(),
+            },
+            "Settings",
+            Icon::Settings,
+        ),
+    ]
+}
+
 fn render_repo_nav_tabs(
     ctx: AppCtx,
     repo: String,
     caps: &anvil_client::Capabilities,
     active: Option<Section>,
 ) -> AnyView {
+    let more = secondary_views(&repo, caps);
+    let secondary = more.iter().filter(|(show, ..)| *show);
+    let selected = secondary
+        .clone()
+        .any(|(_, route, ..)| route.section() == active);
     let cached = ctx.cached_repo(&repo);
     let pr_badge = cached
         .as_ref()
@@ -288,14 +338,17 @@ fn render_repo_nav_tabs(
         })}
         <NavTab href=Route::Prs { repo: repo.clone(), all: false }.to_href() label="PRs" glyph=Icon::Pull active=active == Some(Section::Prs) badge=pr_badge />
         <NavTab href=Route::Issues { repo: repo.clone(), all: false }.to_href() label="Issues" glyph=Icon::Issue active=active == Some(Section::Issues) badge=issue_badge />
-        {caps.supports_browse().then(|| view! {
-            <NavTab href=Route::Commits { repo: repo.clone(), git_ref: None, skip: 0 }.to_href() label="Commits" glyph=Icon::Commit active=active == Some(Section::Commits) badge=None />
-        })}
-        <NavTab href=Route::Branches { repo: repo.clone() }.to_href() label="Branches" glyph=Icon::Branch active=active == Some(Section::Branches) badge=None />
-        {caps.supports_stats().then(|| view! {
-            <NavTab href=Route::Stats { repo: repo.clone(), git_ref: None }.to_href() label="Stats" glyph=Icon::Stats active=active == Some(Section::Stats) badge=None />
-        })}
-        <NavTab href=Route::Settings { repo }.to_href() label="Settings" glyph=Icon::Settings active=active == Some(Section::Settings) badge=None />
+        <span class="more-links">
+            {secondary.clone().map(|(_,route,label,glyph)|view!{
+                <NavTab href=route.to_href() label=*label glyph=*glyph active=active==route.section() badge=None/>
+            }).collect_view()}
+        </span>
+        <select class="more-views" class:on=selected aria-label="More repository views" on:change=move |ev|ctx.navigate_href(&event_target_value(&ev))>
+            <option value="" disabled selected=!selected>"More"</option>
+            {secondary.map(|(_,route,label,_)|view!{
+                <option value=route.to_href() selected=active==route.section()>{*label}</option>
+            }).collect_view()}
+        </select>
     }
     .into_any()
 }
@@ -357,11 +410,7 @@ fn stats_strip_repo(route: &Route, supports_stats: bool) -> Option<String> {
         return None;
     }
     match route {
-        Route::Tree { repo, .. }
-        | Route::Prs { repo, .. }
-        | Route::Issues { repo, .. }
-        | Route::Commits { repo, .. }
-        | Route::Branches { repo } => Some(repo.clone()),
+        Route::Tree { repo, .. } => Some(repo.clone()),
         _ => None,
     }
 }

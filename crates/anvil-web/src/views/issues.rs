@@ -2,7 +2,7 @@ use crate::components::{Icon, icon};
 use anvil_client::{Issue, Route, ago, filter_matches};
 use leptos::prelude::*;
 
-use crate::components::{Labels, StateTag};
+use crate::components::WorkRow;
 use crate::state::AppCtx;
 
 /// Renders `/:repo/issues` with open/all toggle, `[new]` button, and live filter.
@@ -33,16 +33,16 @@ pub fn IssuesView(repo: String, all: bool) -> impl IntoView {
     let new_href = Route::IssueNew { repo }.to_href();
 
     view! {
-        <div class="bar">
+        <div class="bar work-bar">
             <a class="btn" class:on=!all href=open_href>"Open"</a>
             <a class="btn" class:on=all href=all_href>"All"</a>
             <span class="grow"></span>
-            <a class="btn" href=new_href>{icon(Icon::Plus)}"New issue"</a>
+            <a class="btn primary" href=new_href>{icon(Icon::Plus)}"New issue"</a>
         </div>
         <input
             class="filter"
             type="search"
-            placeholder="filter issues (f)..."
+            aria-label="Filter issues" placeholder="Filter issues"
             prop:value=move || ctx.filter_text.get()
             on:input=move |ev| ctx.filter_text.set(event_target_value(&ev))
         />
@@ -82,15 +82,13 @@ fn render_issues_list(repo: &str, issues: Vec<Issue>, query: &str, now: i64) -> 
             }
             .to_href();
             let age = ago(issue.updated_at, now);
+            let labels = anvil_client::presentation::label_caption(&issue.labels);
+            let glyph = if issue.state == "closed" { Icon::Check } else { Icon::Issue };
             view! {
-                <a class="row" href=href>
-                    <span class="main">
-                        <span class="title-line"><b>{issue.title}</b><StateTag state=issue.state /></span>
-                        <span class="facts"><span class="ref">{icon(Icon::Issue)}{format!("#{}",issue.number)}</span>
-                            <span>{age}</span><Labels labels=issue.labels />
-                        </span>
-                    </span>
-                </a>
+                <WorkRow href=href glyph=glyph number=issue.number title=issue.title state=issue.state age=age>
+                    <span class="clip">{labels.names}</span>
+                    {labels.more.map(|count| view! { <span class="count">{count}</span> })}
+                </WorkRow>
             }
         })
         .collect_view()

@@ -2565,3 +2565,28 @@ fn markdown_parses_tables_strikethrough_known_dirs_and_fragments() -> Result<(),
     ));
     Ok(())
 }
+
+#[test]
+fn markdown_emphasis_delimiter_runs_parse_in_linear_time() {
+    let ctx = MdContext::default();
+    for doc in [
+        "*".repeat(200_000),
+        "_".repeat(200_000),
+        "~".repeat(200_000),
+        "\\*".repeat(100_000),
+        " \\_".repeat(60_000),
+    ] {
+        assert_eq!(parse_inlines(&doc, &ctx), vec![MdSpan::Text(doc.clone())]);
+    }
+    let escaped_ticks = format!("**{}", "\\``x ".repeat(40_000));
+    assert_ne!(parse_inlines(&escaped_ticks, &ctx), Vec::new());
+    assert_eq!(
+        parse_inlines("**a**b*c*~~d~~", &ctx),
+        vec![
+            MdSpan::Bold("a".into()),
+            MdSpan::Text("b".into()),
+            MdSpan::Italic("c".into()),
+            MdSpan::Strikethrough("d".into()),
+        ]
+    );
+}

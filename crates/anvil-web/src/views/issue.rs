@@ -245,19 +245,17 @@ fn render_issue_detail(
     let editor_view = render_issue_editor(ctx, issue.repo.clone(), issue.number, edit);
 
     view! {
-        <h1 class="title">
-            {issue.title.clone()}
-            " "
-            <span class="m">{format!("#{}", issue.number)}</span>
-        </h1>
+        <div class="detail-title">
+            <h1 class="title"><span class="ref">{icon(Icon::Issue)}{format!("#{}", issue.number)}</span>" "{issue.title.clone()}</h1>
+            <button type="button" on:click=start_edit>{icon(Icon::Edit)}"Edit"</button>
+        </div>
         <div class="meta">
             <StateTag state=issue.state.clone() />
             <Labels labels=issue.labels.clone() />
             <span>{format!("opened {}", ago(issue.created_at, now))}</span>
-            <span class="grow"></span>
-            <button type="button" on:click=start_edit>{icon(Icon::Edit)}"Edit"</button>
         </div>
         {editor_view}
+        <h2 class="subhead">"Description"</h2>
         {if issue.body.trim().is_empty() {
             view! { <div class="empty">"no description"</div> }.into_any()
         } else {

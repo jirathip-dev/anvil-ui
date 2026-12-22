@@ -11,7 +11,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 
 use crate::components::{
-    CheckDots, DiffView, EditLifecycle, MarkdownView, MdComposer, StateTag, TitleBodyEditor,
+    DiffView, EditLifecycle, MarkdownView, MdComposer, StateTag, TitleBodyEditor,
     render_comment_card,
 };
 use crate::state::{ActiveSheet, AppCtx};
@@ -465,11 +465,10 @@ fn render_pr_header(ctx: AppCtx, pr: &PullRequest, now: i64, edit: PrEditSignals
         edit.editing.set(true);
     };
     view! {
-        <h1 class="title">
-            {pr.title.clone()}
-            " "
-            <span class="ref">{icon(Icon::Pull)}{format!("#{}", pr.number)}</span>
-        </h1>
+        <div class="detail-title">
+            <h1 class="title"><span class="ref">{icon(anvil_client::presentation::pull_icon(pr.display_state()))}{format!("#{}", pr.number)}</span>" "{pr.title.clone()}</h1>
+            <button type="button" on:click=start_edit>{icon(Icon::Edit)}"Edit"</button>
+        </div>
         <div class="meta">
             <StateTag state=pr.display_state().to_owned() />
             <b>{pr.head_branch.clone()}</b>
@@ -478,8 +477,7 @@ fn render_pr_header(ctx: AppCtx, pr: &PullRequest, now: i64, edit: PrEditSignals
             {compare_href.map(|h| view! { <a href=h>"compare"</a> })}
             {issue_href.map(|(n, h)| view! { <a href=h>{format!("issue #{n}")}</a> })}
             <span>{ago(pr.created_at, now)}</span>
-            <span class="grow"></span>
-            <button type="button" on:click=start_edit>{icon(Icon::Edit)}"Edit"</button>
+            <crate::components::Labels labels=pr.labels.clone()/>
         </div>
     }
     .into_any()
@@ -555,10 +553,14 @@ fn render_pr_conversation(
     view! {
         <div class="wrap">
             <div>
-                {body_view}
                 {merge_card}
                 {merge_banner}
-                {timeline_view}
+                <h2 class="subhead">"Description"</h2>
+                {body_view}
+                {timeline_view.map(|timeline|view!{
+                    <h2 class="subhead">"Activity"</h2>
+                    {timeline}
+                })}
                 {comments_section}
             </div>
             {rail}
@@ -704,8 +706,13 @@ fn render_pr_merge_card(
 ) -> AnyView {
     let protected = is_protected_base(&pr.base_branch);
     let (warn, note) = pr_merge_card_banner(&pr.base_branch, checks);
+    let activity = checks
+        .as_ref()
+        .ok()
+        .map(|runs| view! {<crate::components::Working runs=runs.clone()/>});
+    let tone = crate::components::check_class(checks.as_deref().ok());
     if pr.draft {
-        return view! {<div class="draft-note">"Draft · Mark ready before merging"</div>}
+        return view! {<div class="draft-note">"Draft · Mark ready before merging"<div class="check-fact">{activity}<span class=tone>{pr_checks_evidence(checks).1}</span></div></div>}
             .into_any();
     }
     let warn_cls = if warn { "card warn" } else { "card" };
@@ -715,7 +722,7 @@ fn render_pr_merge_card(
     view! {
         <div class=warn_cls>
             <div class="line">
-                <span class="grow">{note}</span>
+                <span class="grow check-fact">{activity}<span class=tone>{note}</span></span>
                 <button type="button" class=btn_cls on:click=move |_| open_merge_sheet(ctx, &pr_m, &checks_m)>
                     {icon(Icon::Merge)}"Merge"
                 </button>
@@ -788,35 +795,11 @@ fn render_pr_rail(bundle: &PrBundle, cached_diff: Option<&[DiffFile]>, now: i64)
             </div>
         }
     });
-    let checks_row = match &bundle.checks {
-        Ok(runs) if !runs.is_empty() => {
-            Some(view! { <div><b>"Checks"</b>{(bundle.pr.state=="open").then(||view!{<crate::components::Working runs=runs.clone()/>})}<CheckDots checks=runs.clone() /></div> }.into_any())
-        }
-        Ok(_) => None,
-        Err(_) => Some(
-            view! { <div><b>"checks"</b><span class="wa">"unavailable"</span></div> }.into_any(),
-        ),
-    };
-    let issue_href = pr.issue.map(|n| {
-        (
-            n,
-            Route::IssueDetail {
-                repo: pr.repo.clone(),
-                number: n,
-            }
-            .to_href(),
-        )
-    });
     view! {
         <aside class="rail">
-            <div><b>"branches"</b>{format!("{} → {}", pr.head_branch, pr.base_branch)}</div>
-            <div><b>"head sha"</b><span class="sha">{short_sha(&pr.head_sha)}</span></div>
+            <div><b>"Head commit"</b><span class="sha">{short_sha(&pr.head_sha)}</span></div>
             {diff_row}
-            {checks_row}
-            {issue_href.map(|(n, href)| view! {
-                <div><b>"issue"</b><a href=href>{format!("#{n}")}</a></div>
-            })}
-            <div><b>"updated"</b>{ago(pr.updated_at, now)}</div>
+            <div><b>"Updated"</b>{ago(pr.updated_at, now)}</div>
         </aside>
     }
     .into_any()

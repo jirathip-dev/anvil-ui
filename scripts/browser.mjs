@@ -27,6 +27,7 @@ await page.route("**/*",async route=>{
     if(state.fail.has(p))return route.fulfill({status:503,json:{error:"Temporarily unavailable"}});
     if(req.method()!=="GET"){
       state.writes.push({method:req.method(),path:p,data:req.postDataJSON()});
+      if(state.pending)await state.pending;
       if(state.acceptCreation && req.method()==="POST" && p==="/api/v1/repos/atlas/prs"){
         return route.fulfill({status:201,json:{...fixture.prs[0],...req.postDataJSON(),number:14}});
       }
@@ -83,6 +84,17 @@ const pressEscape=async()=>{
   await page.keyboard.press("Escape");
   await sheet.waitFor({state:"hidden"});
 };
+async function withConfirmation(action,accept){
+  let seen=false;
+  page.once("dialog",async dialog=>{
+    seen=dialog.type()==="confirm";
+    await (accept?dialog.accept():dialog.dismiss());
+  });
+  await action();
+  await settle();
+  assert.ok(seen,"Expected a discard confirmation");
+}
+const outside=()=>page.locator(".scrim").click({position:{x:3,y:4}});
 async function checkSheets(){
   await visit("repos");
   await button("Preferences").click();
@@ -97,10 +109,17 @@ async function checkSheets(){
   await button("Keyboard shortcuts").click();
   await sheet.waitFor();
   await snapshot("help");
-  await pressEscape();
+  await sheet.locator("h3").click();
+  assert.equal(await sheet.count(),1);
+  await outside();
+  await sheet.waitFor({state:"hidden"});
   await visit("pr");
   assert.match(await main(),/1 check pending/);
   assert.ok(await page.locator(".syn-keyword").count(),"PR Markdown syntax");
+  assert.equal(await page.locator(".md strong code").first().textContent(),"snapshot");
+  assert(await page.locator("main").evaluate(root =>
+    root.querySelector(".card").getBoundingClientRect().top < root.querySelector(".md").getBoundingClientRect().top));
+  assert.equal(await page.locator(".working").count(),1,"one signal for current check");
   await button("Quick search").click();
   await page.locator(".sheet.find input").first().fill("cache");
   await page.locator(".sheet.find").getByText("src/cache.rs",{exact:false}).first().waitFor();
@@ -114,7 +133,10 @@ async function checkSheets(){
   await button("save").waitFor();
   await snapshot("editPR");
   await button("cancel").click();
+  await visit("issues");
+  assert.match(await page.locator(".work").first().innerText(),/bug · cache\s+\+2/);
   await visit("issue");
+  assert.match(await main(),/reliability/);
   await button("Edit").click();
   await button("save").waitFor();
   await snapshot("editIssue");
@@ -140,7 +162,10 @@ async function checkSheets(){
   assert(await confirm.isDisabled());
   await sheet.locator("input").fill("main");
   assert(await confirm.isEnabled());
-  await pressEscape();
+  await withConfirmation(outside,false);
+  assert.equal(await sheet.locator("input").inputValue(),"main");
+  await withConfirmation(()=>page.keyboard.press("Escape"),true);
+  await sheet.waitFor({state:"hidden"});
   await visit("draft");
   assert.match(await main(),/Draft/);
   assert.equal(await button("Merge").count(),0);
@@ -178,8 +203,84 @@ async function checkMotion(){
   assert.equal(await bars.count(),0);
   state.fail.clear();
 }
+async function checkBackGuard(){
+  await visit("issues");
+  await page.locator(".repo-tabs a").getByText("Issues",{exact:true}).click();
+  await settle();
+  await page.evaluate(()=>history.back());
+  await settle();
+  assert.equal(page.url(),domain+pages.issues);
+  await page.locator(".repo-tabs a").getByText("PRs",{exact:true}).click();
+  await page.waitForURL(domain+pages.prs);
+  await button("New PR").click();
+  const source=page.getByLabel("Source",{exact:true});
+  await source.waitFor();
+  await source.selectOption("feature/cache");
+  await withConfirmation(()=>page.evaluate(()=>history.back()),false);
+  await page.waitForURL(domain+pages.prs);
+  await settle();
+  assert.equal(page.url(),domain+pages.prs);
+  assert.equal(await source.inputValue(),"feature/cache");
+  await withConfirmation(()=>page.evaluate(()=>history.back()),true);
+  await page.waitForURL(domain+pages.issues);
+  await sheet.waitFor({state:"hidden"});
+  await page.evaluate(()=>history.forward());
+  await page.waitForURL(domain+pages.prs);
+  await page.waitForFunction(()=>[...document.querySelectorAll("main .work")].some(row=>/failed/.test(row.innerText)));
+  await page.evaluate(()=>history.back());
+  await page.waitForURL(domain+pages.issues);
+  await page.waitForLoadState("networkidle");
+}
+async function checkLabelCount(){
+  state.issueLabels=["needs-design-review-before-release","performance-regression-investigation","ui","docs"];
+  await visit("issues","labels");
+  delete state.issueLabels;
+  const count=page.locator("main .work .facts .count").first();
+  assert.equal(await count.innerText(),"+2");
+  const fits=await count.evaluate(el=>{
+    const box=el.getBoundingClientRect(),facts=el.parentElement.getBoundingClientRect();
+    return el.scrollWidth<=el.clientWidth&&box.right<=facts.right+0.5&&box.width>0;
+  });
+  assert.ok(fits,"The hidden-label count must stay fully visible");
+}
+async function checkFragmentBackGuard(){
+  await visit("prs");
+  for(const hash of ["one","two"]){
+    await page.evaluate(next=>{location.hash=next;},hash);
+    await page.waitForURL(domain+pages.prs+"#"+hash);
+    await settle();
+  }
+  await button("New PR").click();
+  const source=page.getByLabel("Source",{exact:true});
+  await source.waitFor();
+  await source.selectOption("feature/cache");
+  let prompts=0;
+  const dismiss=dialog=>{prompts+=1;setTimeout(()=>void dialog.dismiss(),250);};
+  page.on("dialog",dismiss);
+  await page.evaluate(()=>history.back());
+  await page.waitForTimeout(1200);
+  await settle();
+  page.off("dialog",dismiss);
+  assert.equal(prompts,1,"Rejecting Back between fragments must prompt once");
+  assert.equal(page.url(),domain+pages.prs+"#two");
+  assert.equal(await source.inputValue(),"feature/cache");
+  await withConfirmation(()=>page.evaluate(()=>history.back()),true);
+  await page.waitForURL(domain+pages.prs+"#one");
+  await sheet.waitFor({state:"hidden"});
+  await page.waitForFunction(()=>[...document.querySelectorAll("main .work")].some(row=>/failed/.test(row.innerText)));
+  await page.waitForLoadState("networkidle");
+}
 async function checkNewPR(){
   await visit("prs");
+  assert.equal(await page.locator("main svg.sb").count(),0);
+  assert.match(await page.locator("main .work").nth(1).innerText(),/1 failed/);
+  assert.equal(await page.locator(".work .age").count(),await page.locator(".work").count());
+  if(mobile){
+    await page.getByLabel("More repository views").selectOption("/atlas/branches");
+    await page.waitForURL(domain+pages.branches);
+    await page.locator(".repo-tabs a").getByText("PRs",{exact:true}).click();
+    await page.waitForURL(domain+pages.prs);
+  }
   await button("New PR").click();
   const source=page.getByLabel("Source",{exact:true});
   const title=page.getByPlaceholder("Title",{exact:true});
@@ -201,13 +302,25 @@ async function checkNewPR(){
   await button("preview").click();
   await sheet.locator("strong,b").getByText("latest").first().waitFor();
   await snapshot("preview");
-  await button("Cancel").click();
+  await withConfirmation(()=>page.keyboard.press("Escape"),false);
+  assert.equal(await source.inputValue(),"feature/cache");
+  await withConfirmation(()=>button("Cancel").click(),true);
   await button("New PR").click();
   assert.equal(await source.inputValue(),"");
   assert.equal(await title.inputValue(),"Check the latest snapshot");
   await source.selectOption("feature/cache");
   assert(await create.isEnabled());
+  let release;
+  state.pending=new Promise(resolve=>{release=resolve;});
   await create.click();
+  await button("Creating…").waitFor();
+  assert(await source.isDisabled(),"Source stays locked while the request is pending");
+  assert(await page.getByLabel("Target",{exact:true}).isDisabled(),"Target stays locked while the request is pending");
+  await outside();
+  await page.keyboard.press("Escape");
+  assert.equal(await sheet.count(),1,"submission is still pending");
+  release();
+  delete state.pending;
   await page.locator(".sheet .err").waitFor();
   assert.equal(await linked.inputValue(),"#7");
   assert.equal(await sheet.locator("textarea").inputValue(),"Keep the **latest**.");
@@ -242,6 +355,9 @@ try{
   if(!process.env.VIEWS || process.env.TEST_SHEETS) {
     await checkSheets();
     await checkMotion();
+    await checkBackGuard();
+    await checkFragmentBackGuard();
+    await checkLabelCount();
     await checkNewPR();
   }
   assert.deepEqual(state.errors,[]);

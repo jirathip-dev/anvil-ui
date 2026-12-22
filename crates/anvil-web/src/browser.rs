@@ -12,6 +12,10 @@ use wasm_bindgen::closure::Closure;
 /// Loopback origin used when `window.location` has no usable origin.
 pub const FALLBACK_ORIGIN: &str = "http://127.0.0.1:7781";
 
+pub(crate) fn confirm_exit(message: &str) -> bool {
+    web_sys::window().is_some_and(|w| w.confirm_with_message(message).unwrap_or(false))
+}
+
 /// Current browser origin (e.g. `http://127.0.0.1:7781`).
 #[must_use]
 pub fn origin() -> String {
@@ -44,12 +48,86 @@ pub fn current_location() -> (String, String, String) {
     ("/".to_owned(), String::new(), String::new())
 }
 
+#[cfg(target_arch = "wasm32")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Restore {
+    Idle,
+    Traversing { index: i32, hashchanges: u8 },
+    Settling { hashchanges: u8 },
+}
+
+#[cfg(target_arch = "wasm32")]
+thread_local! {
+    static HISTORY_CURSOR: std::cell::Cell<i32> = const { std::cell::Cell::new(0) };
+    static RESTORE: std::cell::Cell<Restore> = const { std::cell::Cell::new(Restore::Idle) };
+    static RESTORE_FROM_HASH: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
+
+#[cfg(target_arch = "wasm32")]
+fn history() -> Option<web_sys::History> {
+    web_sys::window().and_then(|w| w.history().ok())
+}
+
+#[cfg(target_arch = "wasm32")]
+fn entry_index() -> Option<i32> {
+    history()?.state().ok()?.as_string()?.parse().ok()
+}
+
+#[cfg(target_arch = "wasm32")]
+fn history_state(index: i32) -> wasm_bindgen::JsValue {
+    wasm_bindgen::JsValue::from_str(&index.to_string())
+}
+
+#[cfg(target_arch = "wasm32")]
+fn stamp_entry(index: i32) {
+    if let Some(history) = history() {
+        drop(history.replace_state_with_url(&history_state(index), "", None));
+    }
+    HISTORY_CURSOR.set(index);
+    RESTORE.set(Restore::Idle);
+}
+
+#[cfg(target_arch = "wasm32")]
+fn restoring_history(hashchange: bool) -> bool {
+    let next = match RESTORE.get() {
+        Restore::Idle => return false,
+        Restore::Traversing { index, hashchanges } if hashchange => Restore::Traversing {
+            index,
+            hashchanges: hashchanges.saturating_add(1),
+        },
+        Restore::Traversing { index, hashchanges } if entry_index() == Some(index) => {
+            let moved_hash = RESTORE_FROM_HASH.with_borrow(|from| *from != current_location().2);
+            Restore::Settling {
+                hashchanges: u8::from(moved_hash)
+                    .saturating_mul(2)
+                    .saturating_sub(hashchanges),
+            }
+        }
+        traversing @ Restore::Traversing { .. } => traversing,
+        Restore::Settling { hashchanges } if hashchange && hashchanges > 0 => Restore::Settling {
+            hashchanges: hashchanges - 1,
+        },
+        Restore::Settling { .. } => {
+            RESTORE.set(Restore::Idle);
+            return false;
+        }
+    };
+    RESTORE.set(match next {
+        Restore::Settling { hashchanges: 0 } => Restore::Idle,
+        other => other,
+    });
+    true
+}
+
 /// Updates browser URL via History API (`pushState` or `replaceState`).
 pub fn set_url(href: &str, replace: bool) {
     #[cfg(target_arch = "wasm32")]
     {
-        if let Some(history) = web_sys::window().and_then(|w| w.history().ok()) {
-            let state = wasm_bindgen::JsValue::NULL;
+        if let Some(history) = history() {
+            let index = HISTORY_CURSOR.get();
+            let next = if replace { index } else { index + 1 };
+            HISTORY_CURSOR.set(next);
+            let state = history_state(next);
             if replace {
                 drop(history.replace_state_with_url(&state, "", Some(href)));
             } else {
@@ -60,6 +138,34 @@ pub fn set_url(href: &str, replace: bool) {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let _ = (href, replace);
+    }
+}
+
+/// Settles a browser history move, keeping the new entry or returning to the entry an open sheet protects.
+pub fn settle_history_move(accepted: bool) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let index = HISTORY_CURSOR.get();
+        let at = entry_index();
+        if accepted {
+            stamp_entry(at.unwrap_or(index + 1));
+            return;
+        }
+        let delta = at.map_or(-1, |at| index - at);
+        if delta != 0
+            && let Some(history) = history()
+        {
+            RESTORE_FROM_HASH.set(current_location().2);
+            RESTORE.set(Restore::Traversing {
+                index,
+                hashchanges: 0,
+            });
+            drop(history.go_with_delta(delta));
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = accepted;
     }
 }
 
@@ -509,9 +615,13 @@ fn install_location_and_media_listeners(
     on_visibility_change: impl Fn(bool) + 'static,
 ) {
     let url_cb = std::rc::Rc::new(on_url_change);
+    stamp_entry(entry_index().unwrap_or(0));
     for event_name in ["popstate", "hashchange"] {
         let cb = std::rc::Rc::clone(&url_cb);
         let closure = Closure::<dyn FnMut()>::new(move || {
+            if restoring_history(event_name == "hashchange") {
+                return;
+            }
             let (p, s, h) = current_location();
             cb(p, s, h);
         });

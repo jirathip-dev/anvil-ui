@@ -1,4 +1,7 @@
-use anvil_client::{MdBlock, MdContext, MdLinkTarget, MdSpan, Route, parse_markdown};
+use anvil_client::{
+    MdContext, MdLinkTarget, Route,
+    markdown::display::{MdBlock, Run, parse_markdown},
+};
 
 #[derive(Clone, Debug, uniffi::Enum)]
 pub enum FfiMdDestination {
@@ -40,42 +43,30 @@ fn destination(target: MdLinkTarget) -> Option<FfiMdDestination> {
     }
 }
 
-#[derive(Clone, Debug, uniffi::Enum)]
-pub enum FfiMdSpan {
-    Text {
-        value: String,
-    },
-    Bold {
-        value: String,
-    },
-    Italic {
-        value: String,
-    },
-    Strike {
-        value: String,
-    },
-    Code {
-        value: String,
-    },
-    Link {
-        label: String,
-        target: Option<FfiMdDestination>,
-    },
+#[derive(Clone, Debug, uniffi::Record)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "Independent inline styles compose in a single attributed Swift text run"
+)]
+pub struct FfiMdSpan {
+    pub text: String,
+    pub bold: bool,
+    pub italic: bool,
+    pub strike: bool,
+    pub code: bool,
+    pub target: Option<FfiMdDestination>,
 }
 
-fn spans(parts: Vec<MdSpan>) -> Vec<FfiMdSpan> {
+fn spans(parts: Vec<Run>) -> Vec<FfiMdSpan> {
     parts
         .into_iter()
-        .map(|span| match span {
-            MdSpan::Text(value) => FfiMdSpan::Text { value },
-            MdSpan::Bold(value) => FfiMdSpan::Bold { value },
-            MdSpan::Italic(value) => FfiMdSpan::Italic { value },
-            MdSpan::Strikethrough(value) => FfiMdSpan::Strike { value },
-            MdSpan::Code(value) => FfiMdSpan::Code { value },
-            MdSpan::Link { label, target } => FfiMdSpan::Link {
-                label,
-                target: destination(target),
-            },
+        .map(|part| FfiMdSpan {
+            text: part.text,
+            bold: part.emphasis.bold,
+            italic: part.emphasis.italic,
+            strike: part.emphasis.strike,
+            code: part.code,
+            target: part.target.and_then(destination),
         })
         .collect()
 }
@@ -202,10 +193,7 @@ mod tests {
                 _ => None,
             })
             .flatten()
-            .filter_map(|span| match span {
-                FfiMdSpan::Link { target, .. } => target.as_ref(),
-                _ => None,
-            })
+            .filter_map(|span| span.target.as_ref())
             .collect();
         assert!(matches!(links.as_slice(), [
             FfiMdDestination::Issue{number:7,..},

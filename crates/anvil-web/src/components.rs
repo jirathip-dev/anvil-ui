@@ -1,10 +1,10 @@
 use std::collections::{BTreeMap, HashSet};
 
+use anvil_client::markdown::display::{MdBlock, MdListItem, Run, parse_markdown};
 use anvil_client::{
     BarSegment, Branch, CheckClass, CheckRun, DiffFile, DiffFileStatus, DiffLine, DiffLineKind,
-    DiffMode, EmphasisSpan, IssueComment, LineAnchor, MdBlock, MdContext, MdLinkTarget, MdSpan,
-    Route, ago, anchor_of, diff_totals, file_line_count, group_inline_comments, parse_markdown,
-    sort_checks, split_rows, summarize_checks,
+    DiffMode, EmphasisSpan, IssueComment, LineAnchor, MdContext, MdLinkTarget, Route, ago,
+    anchor_of, diff_totals, file_line_count, group_inline_comments, split_rows,
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -45,6 +45,37 @@ pub fn Working(runs: Vec<CheckRun>) -> impl IntoView {
     })}}.into_any()
 }
 
+#[component]
+pub fn WorkRow(
+    href: String,
+    glyph: Icon,
+    number: u64,
+    title: String,
+    age: String,
+    state: String,
+    children: Children,
+) -> impl IntoView {
+    view! {
+        <a class="row work" href=href title=title.clone()>
+            <span class=format!("mark {state}")>{icon(glyph)}</span>
+            <span class="main">
+                <span class="work-title"><b>{format!("#{number}")}</b><span class="clip">{title.clone()}</span></span>
+                <span class="facts"><StateTag state=state/>{children()}</span>
+            </span>
+            <span class="age">{age}</span>
+        </a>
+    }
+}
+
+pub fn check_class(runs: Option<&[CheckRun]>) -> &'static str {
+    match anvil_client::presentation::check_tone(runs) {
+        CheckClass::Ok => "ok",
+        CheckClass::Bad => "ba",
+        CheckClass::Warn => "wa",
+        CheckClass::Other => "m",
+    }
+}
+
 /// Renders a state badge (`open`, `merged`, `closed`, `pass`, `fail`, `pending`, etc.).
 #[component]
 pub fn StateTag(#[prop(into)] state: String) -> impl IntoView {
@@ -67,34 +98,6 @@ pub fn Labels(labels: Vec<String>) -> impl IntoView {
             .into_iter()
             .map(|l| view! { <span class="lbl">{l}</span> })
             .collect_view()}
-    }
-}
-
-/// Renders compact colored check dots (`●` / `○`) for a PR or commit.
-#[component]
-pub fn CheckDots(checks: Vec<CheckRun>) -> impl IntoView {
-    let sorted = sort_checks(&checks);
-    let summary = summarize_checks(&sorted);
-    let title = format!(
-        "{} pass, {} fail, {} pending",
-        summary.ok, summary.bad, summary.warn
-    );
-    view! {
-        <span class="dots" title=title>
-            {sorted
-                .into_iter()
-                .map(|c| {
-                    let (cls, glyph) = match anvil_client::classify_check_state(&c.state) {
-                        CheckClass::Ok => ("ok", "●"),
-                        CheckClass::Bad => ("ba", "●"),
-                        CheckClass::Warn => ("wa", "●"),
-                        CheckClass::Other => ("m", "○"),
-                    };
-                    let tip = format!("{}: {}", c.name, c.state);
-                    view! { <span class=cls title=tip>{glyph}</span> }
-                })
-                .collect_view()}
-        </span>
     }
 }
 
@@ -127,7 +130,7 @@ pub fn StatsBar(segments: Vec<BarSegment>, #[prop(into)] aria_label: String) -> 
     }
 }
 
-/// Safe pure-DOM Markdown renderer using `anvil_client::markdown::parse_markdown` (zero `inner_html`).
+/// Safe pure-DOM Markdown renderer using `anvil_client::markdown::display::parse_markdown` (zero `inner_html`).
 #[component]
 pub fn MarkdownView(#[prop(into)] text: String, ctx: MdContext) -> impl IntoView {
     let blocks = parse_markdown(&text, &ctx);
@@ -158,7 +161,7 @@ fn render_md_block(block: MdBlock) -> AnyView {
     }
 }
 
-fn render_md_heading(level: u8, spans: Vec<MdSpan>) -> AnyView {
+fn render_md_heading(level: u8, spans: Vec<Run>) -> AnyView {
     let children = render_md_spans(spans);
     match level {
         1 => view! { <h1>{children}</h1> }.into_any(),
@@ -170,7 +173,7 @@ fn render_md_heading(level: u8, spans: Vec<MdSpan>) -> AnyView {
     }
 }
 
-fn render_md_list(ordered: bool, items: Vec<anvil_client::MdListItem>) -> AnyView {
+fn render_md_list(ordered: bool, items: Vec<MdListItem>) -> AnyView {
     let list_items = items
         .into_iter()
         .map(|item| {
@@ -195,7 +198,7 @@ fn render_md_list(ordered: bool, items: Vec<anvil_client::MdListItem>) -> AnyVie
     }
 }
 
-fn render_md_table(headers: Vec<Vec<MdSpan>>, rows: Vec<Vec<Vec<MdSpan>>>) -> AnyView {
+fn render_md_table(headers: Vec<Vec<Run>>, rows: Vec<Vec<Vec<Run>>>) -> AnyView {
     view! {
         <div class="tw">
             <table>
@@ -227,16 +230,27 @@ fn render_md_table(headers: Vec<Vec<MdSpan>>, rows: Vec<Vec<Vec<MdSpan>>>) -> An
     .into_any()
 }
 
-fn render_md_spans(spans: Vec<MdSpan>) -> Vec<AnyView> {
+fn render_md_spans(spans: Vec<Run>) -> Vec<AnyView> {
     spans
         .into_iter()
-        .map(|span| match span {
-            MdSpan::Text(t) => t.into_any(),
-            MdSpan::Bold(t) => view! { <strong>{t}</strong> }.into_any(),
-            MdSpan::Italic(t) => view! { <em>{t}</em> }.into_any(),
-            MdSpan::Strikethrough(t) => view! { <del>{t}</del> }.into_any(),
-            MdSpan::Code(t) => view! { <code>{t}</code> }.into_any(),
-            MdSpan::Link { label, target } => match target {
+        .map(|span| {
+            let mut label = span.text.into_any();
+            if span.code {
+                label = view! {<code>{label}</code>}.into_any();
+            }
+            if span.emphasis.italic {
+                label = view! {<em>{label}</em>}.into_any();
+            }
+            if span.emphasis.bold {
+                label = view! {<strong>{label}</strong>}.into_any();
+            }
+            if span.emphasis.strike {
+                label = view! {<del>{label}</del>}.into_any();
+            }
+            let Some(target) = span.target else {
+                return label;
+            };
+            match target {
                 MdLinkTarget::External(url) => view! {
                     <a href=url target="_blank" rel="noopener noreferrer">{label}</a>
                 }
@@ -250,10 +264,10 @@ fn render_md_spans(spans: Vec<MdSpan>) -> Vec<AnyView> {
                         let href = route.to_href();
                         view! { <a href=href>{label}</a> }.into_any()
                     } else {
-                        label.into_any()
+                        label
                     }
                 }
-            },
+            }
         })
         .collect()
 }

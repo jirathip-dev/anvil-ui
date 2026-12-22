@@ -2,7 +2,7 @@ use anvil_client::{AppState, ConnectionState, StatsReport};
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Div, FontWeight, SharedString, div, px};
 
-use crate::model::controller::ActiveSheet;
+use crate::model::controller::{ActiveSheet, MoreTabs};
 use crate::model::fmt::format_pct;
 use crate::model::route::{Route, Section};
 use crate::model::theme::Palette;
@@ -158,33 +158,76 @@ fn render_header_controls(
         )
 }
 
+pub(crate) const COMPACT_TABS_WIDTH: f32 = 760.0;
+
+type TabSpec = (&'static str, &'static str, Option<u64>, Section, Route);
+
 #[must_use]
 pub(crate) fn render_tabs(
     app: &AnvilApp,
     state: &AppState,
     palette: &Palette,
+    compact: bool,
     cx: &mut Context<AnvilApp>,
 ) -> Div {
+    let Some(repo) = app.ui.route().repo().map(str::to_owned) else {
+        return div();
+    };
     let active = app.ui.route().section();
-    let mut bar = div()
-        .w_full()
+    let (primary, more) = partition_tabs(repo_tab_specs(&repo, state), compact);
+    let mut bar = tab_row(palette)
         .px(px(16.0))
         .py(px(6.0))
-        .bg(hsla(palette.bg))
         .border_b_1()
         .border_color(hsla(palette.line))
+        .when(compact, Div::justify_between);
+    bar = add_tabs(bar, primary, active, palette, cx);
+    if more.is_empty() {
+        return bar;
+    }
+    let current = more
+        .iter()
+        .find(|spec| active == Some(spec.3))
+        .map(|spec| spec.1);
+    let open = app.ui.more_tabs == MoreTabs::Open;
+    bar = bar.child(more_toggle(current, open, palette, cx));
+    if !open {
+        return bar;
+    }
+    let drawer = tab_row(palette)
+        .id("tab-more-list")
+        .px(px(16.0))
+        .py(px(6.0))
+        .border_b_1()
+        .border_color(hsla(palette.line));
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .child(bar)
+        .child(add_tabs(drawer, more, active, palette, cx))
+}
+
+fn tab_row(palette: &Palette) -> Div {
+    div()
+        .w_full()
+        .bg(hsla(palette.bg))
         .flex()
         .flex_row()
         .flex_wrap()
         .items_center()
-        .gap(px(6.0));
+        .gap(px(6.0))
+}
 
-    let Some(repo) = app.ui.route().repo().map(str::to_owned) else {
-        return div();
-    };
-
-    for (id, label, badge, section, target) in repo_tab_specs(&repo, state) {
-        bar = bar.child(tab_item(
+fn add_tabs<E: ParentElement>(
+    mut row: E,
+    specs: Vec<TabSpec>,
+    active: Option<Section>,
+    palette: &Palette,
+    cx: &mut Context<AnvilApp>,
+) -> E {
+    for (id, label, badge, section, target) in specs {
+        row = row.child(tab_item(
             id,
             label,
             badge,
@@ -194,7 +237,32 @@ pub(crate) fn render_tabs(
             cx,
         ));
     }
-    bar
+    row
+}
+
+pub(crate) fn partition_tabs(specs: Vec<TabSpec>, compact: bool) -> (Vec<TabSpec>, Vec<TabSpec>) {
+    if !compact {
+        return (specs, Vec::new());
+    }
+    specs
+        .into_iter()
+        .partition(|spec| matches!(spec.3, Section::Code | Section::Prs | Section::Issues))
+}
+
+fn more_toggle(
+    current: Option<&'static str>,
+    open: bool,
+    palette: &Palette,
+    cx: &mut Context<AnvilApp>,
+) -> gpui::Stateful<Div> {
+    let caret = if open { "\u{25B4}" } else { "\u{25BE}" };
+    tab_base("tab-more", current.is_some(), palette)
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.ui.more_tabs.toggle();
+            cx.notify();
+        }))
+        .child(current.unwrap_or("More"))
+        .child(caret)
 }
 
 fn repo_tab_specs(
@@ -264,7 +332,7 @@ pub(crate) fn render_stats_strip(
     palette: &Palette,
     cx: &mut Context<AnvilApp>,
 ) -> AnyElement {
-    if !state.capabilities.supports_stats() || matches!(app.ui.route(), Route::Stats { .. }) {
+    if !state.capabilities.supports_stats() || !matches!(app.ui.route(), Route::Tree { .. }) {
         return div().into_any_element();
     }
     let Some(repo) = app.ui.route().repo() else {
@@ -379,6 +447,17 @@ fn tab_item(
         None => Icon::Search,
     };
     let fg = hsla(if active { palette.link } else { palette.mute });
+    tab_base(id, active, palette)
+        .on_click(cx.listener(move |this, _, _, cx| this.navigate(target.clone(), cx)))
+        .child(glyph(icon, fg, 16.))
+        .child(label)
+        .when_some(badge, |el, n| {
+            el.child(div().text_size(px(12.)).child(n.to_string()))
+        })
+}
+
+fn tab_base(id: &'static str, active: bool, palette: &Palette) -> gpui::Stateful<Div> {
+    let fg = hsla(if active { palette.link } else { palette.mute });
     let hover = hsla(palette.card);
     div()
         .id(SharedString::from(id))
@@ -395,12 +474,6 @@ fn tab_item(
         .text_color(fg)
         .text_size(px(14.))
         .font_weight(FontWeight::MEDIUM)
-        .on_click(cx.listener(move |this, _, _, cx| this.navigate(target.clone(), cx)))
-        .child(glyph(icon, fg, 16.))
-        .child(label)
-        .when_some(badge, |el, n| {
-            el.child(div().text_size(px(12.)).child(n.to_string()))
-        })
 }
 
 const fn connection_indicator(
@@ -455,4 +528,42 @@ fn history_buttons(app: &AnvilApp, palette: &Palette, cx: &mut Context<AnvilApp>
                 })
                 .on_click(cx.listener(|this, _, _, cx| this.go_forward(cx))),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use anvil_client::{AppState, Capabilities};
+
+    use super::{COMPACT_TABS_WIDTH, Section, partition_tabs, repo_tab_specs};
+
+    fn sections(specs: &[super::TabSpec]) -> Vec<Section> {
+        specs.iter().map(|spec| spec.3).collect()
+    }
+
+    #[test]
+    fn compact_repo_tabs_move_secondary_views_into_more() {
+        let state = AppState {
+            capabilities: Capabilities::new(["repos", "issues", "prs", "browse", "stats"], true),
+            ..AppState::default()
+        };
+        let specs = repo_tab_specs("anvil", &state);
+        let (wide, none) = partition_tabs(specs.clone(), false);
+        assert_eq!(wide.len(), 7);
+        assert_eq!(none.len(), 0);
+        let (primary, more) = partition_tabs(specs, true);
+        assert_eq!(
+            sections(&primary),
+            [Section::Code, Section::Prs, Section::Issues]
+        );
+        assert_eq!(
+            sections(&more),
+            [
+                Section::Commits,
+                Section::Branches,
+                Section::Stats,
+                Section::Settings
+            ]
+        );
+        assert!((COMPACT_TABS_WIDTH - 760.0).abs() < f32::EPSILON);
+    }
 }

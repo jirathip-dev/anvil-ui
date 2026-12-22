@@ -1,5 +1,13 @@
 # Public API contracts
 
+## Work summaries and formatted text
+
+- The check caption reports the first nonzero count in failure, pending, unknown, passed order.
+  No checks produces an empty caption. Check availability and freshness are separate signals.
+- Markdown display runs combine bold, italic, strikethrough, code and one optional destination.
+  Rebuild the Swift bindings with the Rust library when the run representation changes.
+  Code spans stay literal. Relative links require a repository and revision.
+
 ## Client state and reconnects
 
 - Keep merge eligibility, check classification and settings parsing in the
