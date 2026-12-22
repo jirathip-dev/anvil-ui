@@ -1,6 +1,6 @@
-//! Shared GPUI styling primitives matching Anvil Web UI's terminal-minimal visual language.
-
-use anvil_client::{CheckClass, CheckSummary, Loadable};
+pub(crate) use anvil_client::icons::Icon;
+use anvil_client::{CheckClass, Loadable};
+use anvil_client::{icons, presentation};
 use gpui::prelude::*;
 use gpui::{
     AnyElement, Div, FontWeight, HighlightStyle, Hsla, SharedString, StyledText, div, px, rgba,
@@ -9,16 +9,15 @@ use gpui::{
 use crate::model::highlight::{HighlightSpan, TokenKind};
 use crate::model::theme::{Palette, RgbaColor};
 
-/// Monospace font family matching Web UI (`SF Mono`, `Menlo`, `Consolas`).
+pub(crate) const UI_FONT: &str = ".SystemUIFont";
+
 pub(crate) const MONO_FONT: &str = "SF Mono";
 
-/// Converts a platform-independent [`RgbaColor`] into GPUI [`Hsla`].
 #[must_use]
 pub(crate) fn hsla(color: RgbaColor) -> Hsla {
     rgba(color.packed_rgba()).into()
 }
 
-/// Maps a [`TokenKind`] to its foreground color in `palette`.
 #[must_use]
 pub(crate) fn token_color(palette: &Palette, kind: TokenKind) -> Option<Hsla> {
     match kind {
@@ -32,7 +31,6 @@ pub(crate) fn token_color(palette: &Palette, kind: TokenKind) -> Option<Hsla> {
     }
 }
 
-/// Builds a GPUI [`StyledText`] from a source/diff line and precomputed syntax/emphasis spans.
 #[must_use]
 pub(crate) fn styled_code_line(
     text: &str,
@@ -72,7 +70,6 @@ pub(crate) fn styled_code_line(
     StyledText::new(SharedString::from(display.to_owned())).with_highlights(highlights)
 }
 
-/// Maps a [`CheckClass`] to its semantic foreground color.
 #[must_use]
 pub(crate) fn check_color(palette: &Palette, class: CheckClass) -> Hsla {
     match class {
@@ -83,31 +80,102 @@ pub(crate) fn check_color(palette: &Palette, class: CheckClass) -> Hsla {
     }
 }
 
-/// Maps a PR/issue state string (`open`, `merged`, `closed`) to its pill color.
 #[must_use]
 pub(crate) fn state_color(palette: &Palette, state: &str) -> Hsla {
     match state {
         "open" => hsla(palette.ok),
         "merged" => hsla(palette.merged),
+        "closed" => hsla(palette.bad),
         _ => hsla(palette.mute),
     }
 }
 
-/// Small 1px-bordered status/label pill matching Web UI `.tag`.
 #[must_use]
 pub(crate) fn pill(label: impl Into<SharedString>, color: Hsla) -> Div {
     div()
-        .px(px(6.0))
-        .py(px(1.0))
-        .rounded(px(4.0))
-        .border_1()
-        .border_color(color)
         .text_color(color)
-        .text_size(px(11.0))
+        .text_size(px(12.))
+        .font_weight(FontWeight::MEDIUM)
         .child(label.into())
 }
 
-/// Bracket-style minimal button `[label]` matching Anvil Web UI chrome.
+pub(crate) fn glyph(icon: Icon, color: Hsla, size: f32) -> gpui::Svg {
+    gpui::svg()
+        .data(icons::svg(icon).as_bytes())
+        .size(px(size))
+        .flex_shrink_0()
+        .text_color(color)
+}
+
+pub(crate) fn signal(id: &str, color: Hsla, moving: bool, cx: &gpui::App) -> Div {
+    use gpui::{Animation, AnimationExt};
+    let area = div()
+        .flex()
+        .flex_row()
+        .gap(px(2.0))
+        .items_center()
+        .w(px(12.0))
+        .h(px(16.0))
+        .justify_center()
+        .flex_shrink_0();
+    if !moving || cx.reduce_motion() {
+        return area.child(div().rounded_full().size(px(6.0)).bg(color));
+    }
+    let period = std::time::Duration::from_millis(presentation::BAR_CYCLE_MS);
+    [0.0_f32, 0.333, 0.667]
+        .into_iter()
+        .enumerate()
+        .fold(area, |r, (idx, delay)| {
+            let bar = div().w(px(2.0)).rounded_full().bg(color);
+            r.child(bar.with_animation(
+                SharedString::from(format!("{id}-bar-{idx}")),
+                Animation::new(period).repeat_synced().with_max_fps(24.0),
+                move |bar, time| {
+                    bar.h(px(
+                        8.0 + 4.0 * ((time - delay) * std::f32::consts::TAU).sin()
+                    ))
+                },
+            ))
+        })
+}
+
+pub(crate) fn tool(
+    id: &'static str,
+    icon: Icon,
+    name: &'static str,
+    palette: &Palette,
+) -> gpui::Stateful<Div> {
+    let hover = hsla(palette.card);
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .id(id)
+        .size(px(32.0))
+        .rounded(px(8.0))
+        .justify_center()
+        .cursor_pointer()
+        .child(glyph(icon, hsla(palette.fg), 17.0))
+        .hover(move |v| v.bg(hover))
+        .aria_label(name)
+        .tooltip(move |_, cx| cx.new(|_| Tip(name)).into())
+}
+
+struct Tip(&'static str);
+
+impl gpui::Render for Tip {
+    fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        div()
+            .rounded(px(7.))
+            .px(px(9.))
+            .py(px(5.))
+            .bg(gpui::black())
+            .text_color(gpui::white())
+            .text_size(px(12.))
+            .child(self.0)
+    }
+}
+
 #[must_use]
 pub(crate) fn bracket_btn(
     id: impl Into<SharedString>,
@@ -120,19 +188,35 @@ pub(crate) fn bracket_btn(
     let fg = if disabled {
         hsla(palette.mute)
     } else if active {
-        hsla(palette.bg)
+        hsla(palette.link)
     } else if warn {
         hsla(palette.warn)
     } else {
         hsla(palette.accent)
     };
     let bg = if active {
-        hsla(palette.accent)
+        hsla(palette.link.with_alpha(0x20))
     } else {
         hsla(RgbaColor::rgba(0, 0))
     };
-    let text = format!("[{}]", label.into());
+    let text = label.into();
+    let hover = hsla(palette.card);
+    let icon = match text.to_ascii_lowercase().as_str() {
+        "new" | "new issue" | "new pr" => Some(Icon::Plus),
+        "edit" => Some(Icon::Edit),
+        "copy" | "copy sha" | "copy link" => Some(Icon::Copy),
+        "compare" => Some(Icon::Compare),
+        "merge" | "merge (m)" | "promote" => Some(Icon::Merge),
+        "search" => Some(Icon::Search),
+        "comment" => Some(Icon::Comment),
+        "log" | "commits" => Some(Icon::Commit),
+        _ => None,
+    };
     div()
+        .flex()
+        .flex_row()
+        .gap(px(5.))
+        .items_center()
         .id(id.into())
         .px(px(6.0))
         .py(px(3.0))
@@ -140,11 +224,13 @@ pub(crate) fn bracket_btn(
         .bg(bg)
         .text_color(fg)
         .text_size(px(12.0))
-        .when(!disabled, Styled::cursor_pointer)
+        .when(!disabled, |el| {
+            el.cursor_pointer().hover(move |v| v.bg(hover))
+        })
+        .when_some(icon, |el, icon| el.child(glyph(icon, fg, 14.0)))
         .child(text)
 }
 
-/// Converts a finite percentage/ratio `f64` into an `f32` without `as` casts.
 #[must_use]
 pub(crate) fn f32_from_pct(pct: f64) -> f32 {
     let clamped = pct.clamp(0.0, 100.0);
@@ -157,7 +243,6 @@ pub(crate) fn f32_from_pct(pct: f64) -> f32 {
     f32::from(fixed) / 100.0
 }
 
-/// Computes `part / total` as a `[0.0, 1.0]` `f32` without `as` casts.
 #[must_use]
 pub(crate) fn ratio_f32(part: u64, total: u64) -> f32 {
     if total == 0 || part == 0 {
@@ -168,7 +253,6 @@ pub(crate) fn ratio_f32(part: u64, total: u64) -> f32 {
     f32::from(clamped) / 10_000.0
 }
 
-/// Section subheader divider (`YYYY-MM-DD` or `languages`, `quality`, etc.).
 #[must_use]
 pub(crate) fn section_heading(title: impl Into<SharedString>, palette: &Palette) -> Div {
     div()
@@ -177,13 +261,12 @@ pub(crate) fn section_heading(title: impl Into<SharedString>, palette: &Palette)
         .pb(px(4.0))
         .border_b_1()
         .border_color(hsla(palette.line))
-        .text_size(px(11.0))
+        .text_size(px(12.0))
         .font_weight(FontWeight::BOLD)
         .text_color(hsla(palette.mute))
         .child(title.into())
 }
 
-/// Surface card container (`radius 8px`, 1px border).
 #[must_use]
 pub(crate) fn card(palette: &Palette, warn: bool) -> Div {
     let border = if warn { palette.warn } else { palette.edge };
@@ -195,7 +278,6 @@ pub(crate) fn card(palette: &Palette, warn: bool) -> Div {
         .border_color(hsla(border))
 }
 
-/// One-line muted empty-state message matching Web UI `empty()`.
 #[must_use]
 pub(crate) fn empty_line(msg: impl Into<SharedString>, palette: &Palette) -> AnyElement {
     div()
@@ -206,7 +288,6 @@ pub(crate) fn empty_line(msg: impl Into<SharedString>, palette: &Palette) -> Any
         .into_any_element()
 }
 
-/// Inline error line rendered in `--r`.
 #[must_use]
 pub(crate) fn error_line(msg: impl Into<SharedString>, palette: &Palette) -> Div {
     div()
@@ -216,7 +297,6 @@ pub(crate) fn error_line(msg: impl Into<SharedString>, palette: &Palette) -> Div
         .child(msg.into())
 }
 
-/// Standard loading/error/empty gate matching `dist/@/views/parts.js` `gate()`.
 #[must_use]
 pub(crate) fn load_gate<T>(entry: Option<&Loadable<T>>, palette: &Palette) -> Option<AnyElement> {
     let Some(slot) = entry else {
@@ -231,38 +311,6 @@ pub(crate) fn load_gate<T>(entry: Option<&Loadable<T>>, palette: &Palette) -> Op
     Some(empty_line("loading…", palette))
 }
 
-/// Renders compact check dots (`●●○✕`) matching `dist/@/views/prs.js` `checkDots`.
-#[must_use]
-pub(crate) fn check_dots(summary: CheckSummary, palette: &Palette) -> Div {
-    let mut row = div().flex().flex_row().items_center().gap(px(2.0));
-    if summary.ok > 0 {
-        let count = usize::try_from(summary.ok.min(12)).unwrap_or(12);
-        row = row.child(div().text_color(hsla(palette.ok)).child("●".repeat(count)));
-    }
-    if summary.warn > 0 {
-        let count = usize::try_from(summary.warn.min(12)).unwrap_or(12);
-        row = row.child(
-            div()
-                .text_color(hsla(palette.warn))
-                .child("○".repeat(count)),
-        );
-    }
-    if summary.bad > 0 {
-        let count = usize::try_from(summary.bad.min(12)).unwrap_or(12);
-        row = row.child(div().text_color(hsla(palette.bad)).child("✕".repeat(count)));
-    }
-    if summary.other > 0 {
-        let count = usize::try_from(summary.other.min(12)).unwrap_or(12);
-        row = row.child(
-            div()
-                .text_color(hsla(palette.mute))
-                .child("·".repeat(count)),
-        );
-    }
-    row
-}
-
-/// Renders a horizontal proportional segmented bar for language/LOC stats.
 #[must_use]
 pub(crate) fn proportional_bar(segments: &[(f32, RgbaColor)], palette: &Palette) -> Div {
     let total: f32 = segments.iter().map(|(w, _)| w.max(0.0)).sum();
@@ -290,7 +338,6 @@ pub(crate) fn proportional_bar(segments: &[(f32, RgbaColor)], palette: &Palette)
     track
 }
 
-/// Renders a standard clickable list row with 1px bottom line and hover highlight.
 #[must_use]
 pub(crate) fn list_row(
     id: impl Into<SharedString>,
@@ -298,7 +345,7 @@ pub(crate) fn list_row(
     palette: &Palette,
 ) -> gpui::Stateful<Div> {
     let bg = if selected {
-        hsla(palette.card)
+        hsla(palette.link.with_alpha(0x18))
     } else {
         hsla(RgbaColor::rgba(0, 0))
     };
@@ -306,8 +353,8 @@ pub(crate) fn list_row(
         .id(id.into())
         .w_full()
         .min_h(px(44.0))
-        .px(px(10.0))
-        .py(px(8.0))
+        .px(px(presentation::INLINE_SPACE))
+        .py(px(presentation::ROW_SPACE))
         .bg(bg)
         .border_b_1()
         .border_color(hsla(palette.line))
@@ -319,41 +366,65 @@ pub(crate) fn list_row(
         .cursor_pointer()
 }
 
-/// Renders a horizontal row of issue/PR labels.
 #[must_use]
 pub(crate) fn label_pills(labels: &[String], palette: &Palette) -> Div {
     let mut row = div().flex().flex_row().flex_wrap().gap(px(4.0));
     for label in labels {
-        row = row.child(pill(label.clone(), hsla(palette.info)));
+        row = row.child(pill(label.clone(), hsla(palette.merged)));
     }
     row
 }
 
-/// Renders the shared `#{number} {title} [labels...]` row for issue and PR lists.
-#[must_use]
-pub(crate) fn item_title_row(
-    number: u64,
-    title: &str,
-    labels: &[String],
-    palette: &Palette,
-) -> Div {
+pub(crate) fn work_title(number: u64, title: &str, age: String, palette: &Palette) -> Div {
     div()
         .flex()
-        .flex_row()
         .items_center()
-        .gap(px(8.0))
+        .gap(px(presentation::INLINE_SPACE))
+        .text_size(px(14.))
+        .text_color(hsla(palette.fg))
         .child(
             div()
-                .text_size(px(12.0))
-                .text_color(hsla(palette.mute))
+                .font_weight(FontWeight::BOLD)
+                .flex_shrink_0()
                 .child(format!("#{number}")),
         )
         .child(
             div()
-                .text_size(px(13.0))
-                .font_weight(FontWeight::BOLD)
-                .text_color(hsla(palette.fg))
+                .min_w(px(0.))
+                .flex_1()
+                .truncate()
                 .child(title.to_owned()),
         )
-        .child(label_pills(labels, palette))
+        .child(
+            div()
+                .flex_shrink_0()
+                .text_color(hsla(palette.mute))
+                .text_size(px(12.))
+                .child(age),
+        )
+}
+
+pub(crate) fn work_facts(state: &str, palette: &Palette) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .min_w(px(0.))
+        .gap(px(presentation::ROW_SPACE))
+        .text_size(px(12.))
+        .text_color(hsla(palette.mute))
+        .overflow_hidden()
+        .child(pill(state.to_owned(), state_color(palette, state)).flex_shrink_0())
+}
+
+pub(crate) fn fact(icon: Icon, label: impl Into<SharedString>, color: Hsla) -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .min_w(px(0.))
+        .items_center()
+        .gap(px(4.))
+        .text_size(px(12.))
+        .text_color(color)
+        .child(glyph(icon, color, 14.))
+        .child(label.into())
 }

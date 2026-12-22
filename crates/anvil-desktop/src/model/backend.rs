@@ -1,13 +1,12 @@
-//! Async Tokio backend wiring [`anvil_client::AnvilStore`], live SSE stream, and route fetches.
-
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use anvil_client::{
     Action, AnvilClient, AnvilStore, AppState, BranchProtection, ClientConfig, ClientError,
-    CommitLogKey, CommitSummary, CreateIssueRequest, EventsKey, Issue, IssueComment, LineAnchor,
-    Loadable, MergeConfirmation, MirrorPushRequest, MirrorPushResult, PromotionPair, PromotionStep,
-    PullRequest, SearchKey, StreamUpdate, UpdateIssueRequest, UpdateProtectionRequest,
+    CommitLogKey, CommitSummary, CreateIssueRequest, CreatePrRequest, EventsKey, Issue,
+    IssueComment, LineAnchor, Loadable, MergeConfirmation, MirrorPushRequest, MirrorPushResult,
+    PromotionPair, PromotionStep, PullRequest, SearchKey, StreamUpdate, UpdateIssueRequest,
+    UpdatePrRequest, UpdateProtectionRequest,
 };
 use tokio::runtime::{Builder, Runtime};
 use tokio::sync::{mpsc, watch};
@@ -36,6 +35,26 @@ pub enum BackendEvent {
     UpdateReadyToRelaunch,
 }
 
+#[must_use = "dropping the handle detaches the request without reporting its result"]
+pub(crate) struct OnRuntime<T>(tokio::task::JoinHandle<Result<T, ClientError>>);
+
+impl<T> std::future::Future for OnRuntime<T> {
+    type Output = Result<T, ClientError>;
+
+    fn poll(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Self::Output> {
+        std::pin::Pin::new(&mut self.0).poll(cx).map(|joined| {
+            joined.unwrap_or_else(|e| {
+                Err(ClientError::Local {
+                    message: format!("background request stopped: {e}"),
+                })
+            })
+        })
+    }
+}
+
 /// Manages the dedicated multi-threaded Tokio runtime, [`AnvilStore`], and live SSE loop.
 pub struct DesktopBackend {
     runtime: Arc<Runtime>,
@@ -47,7 +66,6 @@ pub struct DesktopBackend {
 }
 
 impl DesktopBackend {
-    /// Connects a new backend to `config` and starts the live SSE stream loop.
     pub(crate) fn connect(config: ClientConfig) -> Result<Self, ClientError> {
         let client = AnvilClient::new(config)?;
         let runtime = Arc::new(
@@ -73,7 +91,6 @@ impl DesktopBackend {
         })
     }
 
-    /// Takes the UI event receiver (called once by the GPUI app watcher).
     #[must_use]
     pub(crate) fn take_event_receiver(&self) -> Option<mpsc::UnboundedReceiver<BackendEvent>> {
         self.event_rx
@@ -82,7 +99,6 @@ impl DesktopBackend {
             .take()
     }
 
-    /// Clones the current [`AnvilStore`] handle.
     #[must_use]
     pub(crate) fn store(&self) -> AnvilStore {
         self.store
@@ -91,12 +107,10 @@ impl DesktopBackend {
             .clone()
     }
 
-    /// Projects from the latest [`AppState`] without cloning the full state tree.
     pub(crate) fn read_state<R>(&self, f: impl FnOnce(&AppState) -> R) -> R {
         self.store().read_state(f)
     }
 
-    /// Spawns a future on the backend Tokio runtime.
     pub(crate) fn spawn<F>(&self, fut: F)
     where
         F: std::future::Future<Output = ()> + Send + 'static,
@@ -104,7 +118,6 @@ impl DesktopBackend {
         self.runtime.spawn(fut);
     }
 
-    /// Updates actor name on the active client without reconnecting.
     pub(crate) fn set_actor(&self, actor: &str) {
         self.store().client().set_actor(actor);
     }
@@ -120,7 +133,6 @@ impl DesktopBackend {
         }
     }
 
-    /// Reconnects to a new server configuration, canceling the old stream and starting fresh.
     pub(crate) fn reconnect(&self, config: ClientConfig) -> Result<(), ClientError> {
         let client = AnvilClient::new(config)?;
         let next_store = AnvilStore::new(client);
@@ -139,7 +151,6 @@ impl DesktopBackend {
         Ok(())
     }
 
-    /// Loads server capabilities and repos, fetches `route`, and emits [`BackendEvent::CapabilitiesReady`].
     pub(crate) fn bootstrap(&self, route: &Route) {
         let store = self.store();
         let route = route.clone();
@@ -157,7 +168,6 @@ impl DesktopBackend {
         });
     }
 
-    /// Ensures every cache slice needed by `route` is loaded (or refreshed if stale).
     pub(crate) fn ensure_route_data(&self, route: &Route) {
         let store = self.store();
         let route = route.clone();
@@ -166,7 +176,6 @@ impl DesktopBackend {
         });
     }
 
-    /// Runs a code search query immediately (canceling any pending debounced search).
     pub(crate) fn run_search(&self, repo: Option<String>, query: &str) {
         self.cancel_pending_search();
         let trimmed = query.trim().to_owned();
@@ -179,7 +188,6 @@ impl DesktopBackend {
         });
     }
 
-    /// Schedules a debounced code search query, canceling any earlier un-fired search.
     pub(crate) fn schedule_search(&self, repo: Option<String>, query: &str) {
         self.schedule_search_after(repo, query, SEARCH_DEBOUNCE);
     }
@@ -201,7 +209,29 @@ impl DesktopBackend {
             .unwrap_or_else(PoisonError::into_inner) = Some(handle);
     }
 
-    /// Executes a typed issue creation.
+    pub(crate) fn on_runtime<T, F>(&self, fut: F) -> OnRuntime<T>
+    where
+        T: Send + 'static,
+        F: std::future::Future<Output = Result<T, ClientError>> + Send + 'static,
+    {
+        OnRuntime(self.runtime.spawn(fut))
+    }
+
+    pub(crate) fn create_pr(&self, repo: &str, req: CreatePrRequest) -> OnRuntime<PullRequest> {
+        let (store, repo) = (self.store(), repo.to_owned());
+        self.on_runtime(async move { store.create_pr(&repo, &req).await })
+    }
+
+    pub(crate) fn update_pr(
+        &self,
+        repo: &str,
+        number: u64,
+        patch: UpdatePrRequest,
+    ) -> OnRuntime<PullRequest> {
+        let (store, repo) = (self.store(), repo.to_owned());
+        self.on_runtime(async move { store.update_pr(&repo, number, &patch).await })
+    }
+
     pub(crate) async fn create_issue(
         &self,
         repo: &str,
@@ -210,7 +240,6 @@ impl DesktopBackend {
         self.store().create_issue(repo, req).await
     }
 
-    /// Executes a typed issue update.
     pub(crate) async fn update_issue(
         &self,
         repo: &str,
@@ -220,7 +249,6 @@ impl DesktopBackend {
         self.store().update_issue(repo, number, patch).await
     }
 
-    /// Posts an issue comment.
     pub(crate) async fn create_issue_comment(
         &self,
         repo: &str,
@@ -230,7 +258,6 @@ impl DesktopBackend {
         self.store().create_issue_comment(repo, number, body).await
     }
 
-    /// Posts a general or inline PR comment.
     pub(crate) async fn create_pr_comment(
         &self,
         repo: &str,
@@ -243,7 +270,6 @@ impl DesktopBackend {
             .await
     }
 
-    /// Merges a pull request using a validated [`MergeConfirmation`].
     pub(crate) async fn merge_pr(
         &self,
         repo: &str,
@@ -253,7 +279,6 @@ impl DesktopBackend {
         self.store().merge_pr(repo, number, confirmation).await
     }
 
-    /// Executes one-click promotion and streams [`PromotionStep`] updates to `event_tx`.
     pub(crate) async fn promote(
         &self,
         repo: &str,
@@ -269,7 +294,6 @@ impl DesktopBackend {
             .await
     }
 
-    /// Updates branch protection settings.
     pub(crate) async fn update_protection(
         &self,
         repo: &str,
@@ -278,7 +302,6 @@ impl DesktopBackend {
         self.store().update_protection(repo, patch).await
     }
 
-    /// Executes a leak-checked mirror push.
     pub(crate) async fn mirror_push(
         &self,
         repo: &str,
@@ -287,11 +310,6 @@ impl DesktopBackend {
         self.store().mirror_push(repo, req).await
     }
 
-    /// Checks GitHub Releases in the background for a newer `Anvil.app` build.
-    ///
-    /// When `silent` is `true` (startup check), up-to-date and network-error outcomes emit
-    /// nothing so offline sessions stay quiet and a late startup check cannot clobber a
-    /// manual check result.
     pub(crate) fn check_for_updates(&self, silent: bool) {
         self.check_for_updates_with(UpdaterConfig::production(), silent);
     }
@@ -309,7 +327,6 @@ impl DesktopBackend {
         });
     }
 
-    /// Downloads, verifies against `SHA256SUMS`, atomically swaps the `.app` bundle, and relaunches.
     pub(crate) fn install_update(&self, update: AvailableUpdate) {
         let tx = self.event_tx.clone();
         self.spawn(async move {
@@ -363,20 +380,17 @@ impl DesktopBackend {
         });
     }
 
-    /// Synchronously runs a future on the backend runtime (primarily for tests).
     #[cfg(test)]
     pub(crate) fn block_on<F: std::future::Future>(&self, fut: F) -> F::Output {
         self.runtime.block_on(fut)
     }
 
-    /// Runs capability detection, repo load, and route fetch sequentially (for tests).
     #[cfg(test)]
     pub(crate) async fn bootstrap_route(&self, route: &Route) {
         let store = self.store();
         bootstrap_and_fetch(&store, route).await;
     }
 
-    /// Runs [`fetch_route`] directly on the active store (for tests).
     #[cfg(test)]
     pub(crate) async fn fetch_route_now(&self, route: &Route) {
         let store = self.store();
@@ -553,12 +567,7 @@ async fn ensure_repos_loaded(store: &AnvilStore) {
 
 async fn ensure_repo_stats_strip(store: &AnvilStore, repo: &str) {
     let (has_stats, default_ref) = store.read_state(|s| {
-        let def = s
-            .repos
-            .data
-            .as_deref()
-            .and_then(|list| list.iter().find(|r| r.name == repo))
-            .map(|r| r.default_branch.clone());
+        let def = super::controller::stats_ref(s, repo, None).map(str::to_owned);
         (s.capabilities.supports_stats(), def)
     });
     if !has_stats {
@@ -753,7 +762,7 @@ async fn fetch_pr_detail(store: &AnvilStore, repo: &str, number: u64, tab: PrTab
             store.load_pr_diff(repo, number).await.ok();
         }
     } else if tab == PrTab::Conversation {
-        ensure_events(store, Some(repo), EVENTS_DASHBOARD_LIMIT).await;
+        ensure_events(store, Some(repo), anvil_client::PR_TIMELINE_EVENT_LIMIT).await;
         if let Some(issue_num) = linked_issue {
             ensure_issue_comments(store, repo, issue_num).await;
         }
@@ -835,9 +844,8 @@ async fn fetch_search(store: &AnvilStore, repo: Option<&str>, query: &str) {
 }
 
 async fn fetch_stats(store: &AnvilStore, repo: &str, git_ref: Option<&str>) {
-    let resolved = git_ref
-        .map(str::to_owned)
-        .or_else(|| resolve_default_branch(store, repo));
+    let resolved =
+        store.read_state(|s| super::controller::stats_ref(s, repo, git_ref).map(str::to_owned));
     let key = resolved.as_deref().unwrap_or("");
     let needs = store.read_state(|s| {
         s.capabilities.supports_stats()

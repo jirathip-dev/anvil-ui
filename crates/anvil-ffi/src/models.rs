@@ -1,5 +1,3 @@
-//! UniFFI-exported records and enums representing Anvil's `/api/v1` models and client state snapshots.
-
 mod browse;
 
 pub use browse::{
@@ -217,6 +215,7 @@ impl From<FfiIssueComment> for IssueComment {
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiPullRequest {
+    pub draft: bool,
     pub repo: String,
     pub number: u64,
     pub issue: Option<u64>,
@@ -236,6 +235,7 @@ pub struct FfiPullRequest {
 impl From<PullRequest> for FfiPullRequest {
     fn from(v: PullRequest) -> Self {
         Self {
+            draft: v.draft,
             repo: v.repo,
             number: v.number,
             issue: v.issue,

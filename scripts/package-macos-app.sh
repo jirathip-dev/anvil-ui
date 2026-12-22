@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Bundles a compiled anvil-desktop binary into Anvil.app (with Info.plist and G1 Anvil.icns),
+# Bundles a compiled anvil-desktop binary into Anvil.app (with Info.plist, Anvil.icns and a
+# light/dark AppIcon in Assets.car from scripts/macos-app-icon.sh),
 # optionally signs with Developer ID (MACOS_CERT_P12 / MACOS_CERT_PASSWORD) and notarizes +
 # staples with App Store Connect API credentials (ASC_KEY_ID / ASC_ISSUER_ID / ASC_KEY_P8),
 # and emits:
@@ -97,15 +98,8 @@ cp "$binary" "$app/Contents/MacOS/anvil-desktop"
 chmod 755 "$app/Contents/MacOS/anvil-desktop"
 printf 'APPL????' > "$app/Contents/PkgInfo"
 
-echo "==> Generating G1 Anvil.icns"
-iconset="$tmp/Anvil.iconset"
-mkdir -p "$iconset"
-for size in 16 32 128 256 512; do
-    double=$((size * 2))
-    sips -z "$size" "$size" "$icon_png" --out "$iconset/icon_${size}x${size}.png" >/dev/null
-    sips -z "$double" "$double" "$icon_png" --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
-done
-iconutil -c icns "$iconset" -o "$app/Contents/Resources/Anvil.icns"
+echo "==> Generating app icon (Anvil.icns + light/dark AppIcon in Assets.car)"
+bash "$root/scripts/macos-app-icon.sh" "$app/Contents/Resources"
 
 cat > "$app/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -120,6 +114,8 @@ cat > "$app/Contents/Info.plist" <<EOF
 	<string>anvil-desktop</string>
 	<key>CFBundleIconFile</key>
 	<string>Anvil</string>
+	<key>CFBundleIconName</key>
+	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
 	<string>${bundle_id}</string>
 	<key>CFBundleInfoDictionaryVersion</key>

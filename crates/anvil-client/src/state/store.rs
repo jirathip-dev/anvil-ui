@@ -1,6 +1,3 @@
-//! Async stateful [`AnvilStore`] coordinator wiring [`AnvilClient`], [`AppState`], drop-safe
-//! fetch cancellation guards, and live state notifications.
-
 use std::sync::{Arc, PoisonError, RwLock};
 
 use tokio::sync::watch;
@@ -21,8 +18,6 @@ use crate::models::{
 };
 use crate::sse::{ConnectionState, StreamUpdate};
 
-/// RAII guard that dispatches [`Action::FetchCancelled`] if an async fetch is dropped before
-/// [`FetchGuard::finish`] delivers its result.
 struct FetchGuard<'a> {
     store: &'a AnvilStore,
     target: Option<FetchTarget>,
@@ -61,12 +56,6 @@ impl Drop for FetchGuard<'_> {
 }
 
 /// Async stateful controller wiring [`AnvilClient`], [`AppState`], and live state notifications.
-///
-/// Refresh contract: [`Self::dispatch`] returns the advisory [`Effect`]s produced by [`reduce`],
-/// while high-level async mutation methods and [`Self::run_stream`] intentionally do **not**
-/// auto-spawn follow-up HTTP refetches. Instead, they mark affected cached entries stale, bump
-/// `AppState.revision`, and notify [`Self::subscribe`] / stream callbacks so the host UI shell
-/// refetches only what is currently visible.
 #[derive(Clone)]
 pub struct AnvilStore {
     client: AnvilClient,
@@ -107,8 +96,7 @@ impl AnvilStore {
         f(&guard)
     }
 
-    /// Cloned snapshot of the full [`AppState`]. Prefer [`Self::read_state`] when only a subset
-    /// of fields is needed.
+    /// Cloned snapshot of the full [`AppState`]. Prefer [`Self::read_state`] when only a subset of fields is needed.
     #[must_use]
     pub fn snapshot(&self) -> AppState {
         self.read_state(Clone::clone)
@@ -692,8 +680,7 @@ impl AnvilStore {
         res
     }
 
-    /// Loads code stats for `git_ref` (or the default branch when `None` / empty, stored under the
-    /// `""` key so it stays distinct from an explicit `"HEAD"` ref request).
+    /// Loads code stats for `git_ref` (or the default branch when `None` / empty, stored under the `""` key so it stays distinct from an explicit `"HEAD"` ref request).
     pub async fn load_stats(
         &self,
         repo: &str,
@@ -772,11 +759,7 @@ impl AnvilStore {
         res
     }
 
-    /// Runs the live `/api/v1/stream` SSE loop, feeding every state transition and update through
-    /// the reducer while forwarding them to optional callbacks.
-    ///
-    /// Updates mark mutable cached entries stale and invoke `on_update`; follow-up HTTP refetches
-    /// are left to the caller/host UI shell rather than spawned automatically.
+    /// Runs the live `/api/v1/stream` SSE loop, feeding every state transition and update through the reducer while forwarding them to optional callbacks.
     pub async fn run_stream(
         &self,
         cancel: watch::Receiver<bool>,

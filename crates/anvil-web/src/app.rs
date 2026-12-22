@@ -1,6 +1,3 @@
-//! Top-level `<App/>` shell: sticky header, section nav, SSE live indicator, capability boot,
-//! and route dispatch.
-
 use std::sync::{Arc, Mutex, PoisonError};
 
 use anvil_client::{
@@ -12,6 +9,7 @@ use leptos::task::spawn_local;
 use tokio::sync::watch;
 
 use crate::browser;
+use crate::components::{Icon, icon};
 use crate::state::{ActiveSheet, AppCtx};
 use crate::views::branches::BranchesView;
 use crate::views::code::{BlobView, TreeView};
@@ -48,11 +46,12 @@ pub fn App() -> impl IntoView {
     install_web_runtime(ctx, sse_cancel, idle_timer);
 
     view! {
-        <HeaderBar />
-        <NavBar />
-        <main>
-            <MainContent />
-        </main>
+        <div inert=move || ctx.sheet.get().is_some()>
+            <HeaderBar />
+            <main>
+                <MainContent />
+            </main>
+        </div>
         <SheetHost />
     }
 }
@@ -152,7 +151,6 @@ fn apply_visibility_change(
     idle_timer: StoredValue<Option<browser::TimeoutHandle>, LocalStorage>,
     hidden: bool,
 ) {
-    // Always cancel any pending pause timer first.
     idle_timer.set_value(None);
     let paused = sse_cancel.get_value().is_none();
     let idle_mins = ctx.prefs.get_untracked().idle_pause_mins;
@@ -206,89 +204,111 @@ fn HeaderBar() -> impl IntoView {
 
     view! {
         <header>
-            <div class="crumb">
-                <a class="b" href="/">"anvil"</a>
+            <nav class="global" aria-label="Main">
                 {move || {
-                    let repo = ctx.web_route.get().repo().map(str::to_owned)?;
-                    let home = Route::repo_home(&repo, ctx.caps.get().supports_browse()).to_href();
-                    Some(view! {
-                        <span class="sep">" / "</span>
-                        <a href=home>{repo}</a>
-                    })
+                    let caps=ctx.caps.get();
+                    let route=ctx.web_route.get().resolve(caps.supports_browse());
+                    let search=matches!(route,Some(Route::Search{..}));
+                    let activity=matches!(route,Some(Route::Events));
+                    view! {
+                        <NavTab href=Route::Repos.to_href() label="Repos" glyph=Icon::Repo active=!activity && !search badge=None />
+                        <NavTab href=Route::Events.to_href() label="Activity" glyph=Icon::Activity active=activity badge=None />
+                        {caps.supports_browse().then(|| view! {
+                            <NavTab href=Route::Search{repo:None,query:String::new()}.to_href() label="Search" glyph=Icon::Search active=search badge=None />
+                        })}
+                    }
+                }}
+            </nav>
+            <div class="crumb">
+                {move || {
+                    let wr=ctx.web_route.get();
+                    if let Some(repo)=wr.repo() {
+                        let home = Route::repo_home(repo, ctx.caps.get().supports_browse()).to_href();
+                        view! { <a href=home title=repo.to_owned()>{repo.to_owned()}</a> }.into_any()
+                    } else {
+                        let title = match wr {
+                            WebRoute::Known(Route::Events) => "Activity",
+                            WebRoute::Known(Route::Search{..}) => "Search",
+                            WebRoute::NotFound{..} => "Not found",
+                            _ => "Repositories",
+                        };
+                        view! { <span class="phone-title">{title}</span> }.into_any()
+                    }
                 }}
             </div>
             {move || {
                 let (cls, title) = match ctx.conn.get() {
-                    ConnectionState::Live => ("live", "live stream connected"),
-                    ConnectionState::Reconnecting => ("retry", "reconnecting to live stream"),
-                    ConnectionState::Offline => ("down", "offline"),
-                    ConnectionState::Off => ("", "live stream paused"),
+                    ConnectionState::Live => ("live", "Live"),
+                    ConnectionState::Reconnecting => ("retry", "Reconnecting"),
+                    ConnectionState::Offline => ("down", "Offline"),
+                    ConnectionState::Off => ("", "Paused"),
                 };
-                view! { <span id="dot" class=cls title=title></span> }
+                view! { <span class="connection" role="status" title=title><span id="dot" class=cls></span><span>{title}</span></span> }
             }}
             {move || {
-                ctx.caps.get().supports_browse().then(|| {
-                    view! {
-                        <button
-                            type="button"
-                            title="search code (/ or ⌘k)"
-                            on:click=move |_| ctx.sheet.set(Some(ActiveSheet::Search))
-                        >
-                            "/"
-                        </button>
-                    }
+                (ctx.caps.get().supports_browse() && ctx.web_route.get().repo().is_some()).then(|| view! {
+                    <button class="tool" type="button" title="Quick search (/ or ⌘K)" aria-label="Quick search" on:click=move |_|ctx.trigger_search()>{icon(Icon::Search)}</button>
                 })
             }}
-            <button
-                type="button"
-                title="keyboard shortcuts (?)"
-                on:click=move |_| ctx.sheet.set(Some(ActiveSheet::Help))
-            >
-                "?"
-            </button>
-            <button
-                type="button"
-                title="preferences"
-                on:click=move |_| ctx.sheet.set(Some(ActiveSheet::Settings))
-            >
-                "⚙"
-            </button>
+            <button class="tool" type="button" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts" on:click=move |_| ctx.sheet.set(Some(ActiveSheet::Help))>{icon(Icon::Help)}</button>
+            <button class="tool" type="button" title="Preferences" aria-label="Preferences" on:click=move |_| ctx.sheet.set(Some(ActiveSheet::Settings))>{icon(Icon::Preferences)}</button>
         </header>
-    }
-    .into_any()
+        {move || {
+            let wr = ctx.web_route.get();
+            let repo = wr.repo()?.to_owned();
+            let caps = ctx.caps.get();
+            let active = wr.resolve(caps.supports_browse()).and_then(|r| r.section());
+            browser::schedule_next_frame(browser::reveal_tab);
+            Some(view! {
+                <nav class="repo-tabs" aria-label="Repository">
+                    {render_repo_nav_tabs(ctx, repo, &caps, active)}
+                </nav>
+            })
+        }}
+    }.into_any()
 }
 
-#[component]
-fn NavBar() -> impl IntoView {
-    let Some(ctx) = use_context::<AppCtx>() else {
-        return view! { <nav aria-label="sections"></nav> }.into_any();
-    };
-
-    view! {
-        <nav aria-label="sections">
-            {move || {
-                let wr = ctx.web_route.get();
-                let caps = ctx.caps.get();
-                let active = wr
-                    .clone()
-                    .resolve(caps.supports_browse())
-                    .and_then(|r| r.section());
-                match wr.repo() {
-                    Some(repo) => render_repo_nav_tabs(ctx, repo.to_owned(), &caps, active),
-                    None => render_root_nav_tabs(active),
-                }
-            }}
-        </nav>
-    }
-    .into_any()
-}
-
-fn render_root_nav_tabs(active: Option<Section>) -> AnyView {
-    view! {
-        <NavTab href=Route::Repos.to_href() label="repos" active=active == Some(Section::Repos) badge=None />
-        <NavTab href=Route::Events.to_href() label="events" active=active == Some(Section::Events) badge=None />
-    }
-    .into_any()
+fn secondary_views(
+    repo: &str,
+    caps: &anvil_client::Capabilities,
+) -> [(bool, Route, &'static str, Icon); 4] {
+    [
+        (
+            caps.supports_browse(),
+            Route::Commits {
+                repo: repo.to_owned(),
+                git_ref: None,
+                skip: 0,
+            },
+            "Commits",
+            Icon::Commit,
+        ),
+        (
+            true,
+            Route::Branches {
+                repo: repo.to_owned(),
+            },
+            "Branches",
+            Icon::Branch,
+        ),
+        (
+            caps.supports_stats(),
+            Route::Stats {
+                repo: repo.to_owned(),
+                git_ref: None,
+            },
+            "Stats",
+            Icon::Stats,
+        ),
+        (
+            true,
+            Route::Settings {
+                repo: repo.to_owned(),
+            },
+            "Settings",
+            Icon::Settings,
+        ),
+    ]
 }
 
 fn render_repo_nav_tabs(
@@ -297,6 +317,11 @@ fn render_repo_nav_tabs(
     caps: &anvil_client::Capabilities,
     active: Option<Section>,
 ) -> AnyView {
+    let more = secondary_views(&repo, caps);
+    let secondary = more.iter().filter(|(show, ..)| *show);
+    let selected = secondary
+        .clone()
+        .any(|(_, route, ..)| route.section() == active);
     let cached = ctx.cached_repo(&repo);
     let pr_badge = cached
         .as_ref()
@@ -309,26 +334,36 @@ fn render_repo_nav_tabs(
 
     view! {
         {caps.supports_browse().then(|| view! {
-            <NavTab href=Route::Tree { repo: repo.clone(), rest: None }.to_href() label="code" active=active == Some(Section::Code) badge=None />
+            <NavTab href=Route::Tree { repo: repo.clone(), rest: None }.to_href() label="Code" glyph=Icon::Code active=active == Some(Section::Code) badge=None />
         })}
-        <NavTab href=Route::Prs { repo: repo.clone(), all: false }.to_href() label="prs" active=active == Some(Section::Prs) badge=pr_badge />
-        <NavTab href=Route::Issues { repo: repo.clone(), all: false }.to_href() label="issues" active=active == Some(Section::Issues) badge=issue_badge />
-        {caps.supports_browse().then(|| view! {
-            <NavTab href=Route::Commits { repo: repo.clone(), git_ref: None, skip: 0 }.to_href() label="commits" active=active == Some(Section::Commits) badge=None />
-        })}
-        <NavTab href=Route::Branches { repo: repo.clone() }.to_href() label="branches" active=active == Some(Section::Branches) badge=None />
-        {caps.supports_stats().then(|| view! {
-            <NavTab href=Route::Stats { repo: repo.clone(), git_ref: None }.to_href() label="stats" active=active == Some(Section::Stats) badge=None />
-        })}
-        <NavTab href=Route::Settings { repo }.to_href() label="settings" active=active == Some(Section::Settings) badge=None />
+        <NavTab href=Route::Prs { repo: repo.clone(), all: false }.to_href() label="PRs" glyph=Icon::Pull active=active == Some(Section::Prs) badge=pr_badge />
+        <NavTab href=Route::Issues { repo: repo.clone(), all: false }.to_href() label="Issues" glyph=Icon::Issue active=active == Some(Section::Issues) badge=issue_badge />
+        <span class="more-links">
+            {secondary.clone().map(|(_,route,label,glyph)|view!{
+                <NavTab href=route.to_href() label=*label glyph=*glyph active=active==route.section() badge=None/>
+            }).collect_view()}
+        </span>
+        <select class="more-views" class:on=selected aria-label="More repository views" on:change=move |ev|ctx.navigate_href(&event_target_value(&ev))>
+            <option value="" disabled selected=!selected>"More"</option>
+            {secondary.map(|(_,route,label,_)|view!{
+                <option value=route.to_href() selected=active==route.section()>{*label}</option>
+            }).collect_view()}
+        </select>
     }
     .into_any()
 }
 
 #[component]
-fn NavTab(href: String, label: &'static str, active: bool, badge: Option<u64>) -> impl IntoView {
+fn NavTab(
+    href: String,
+    glyph: Icon,
+    label: &'static str,
+    active: bool,
+    badge: Option<u64>,
+) -> impl IntoView {
     view! {
-        <a href=href class:on=active>
+        <a href=href class:on=active aria-current=active.then_some("page")>
+            {icon(glyph)}
             <span class="t">{label}</span>
             {badge.map(|n| view! { <span class="n">{format!(" {n}")}</span> })}
         </a>
@@ -375,11 +410,7 @@ fn stats_strip_repo(route: &Route, supports_stats: bool) -> Option<String> {
         return None;
     }
     match route {
-        Route::Tree { repo, .. }
-        | Route::Prs { repo, .. }
-        | Route::Issues { repo, .. }
-        | Route::Commits { repo, .. }
-        | Route::Branches { repo } => Some(repo.clone()),
+        Route::Tree { repo, .. } => Some(repo.clone()),
         _ => None,
     }
 }

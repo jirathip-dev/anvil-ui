@@ -1,7 +1,31 @@
 import AnvilFFI
 import SwiftUI
 
-/// Header live connection indicator matching `dist/@/views/shell.js`.
+extension FfiPullRequest {
+    var displayState: String { pullDisplayState(state: state, draft: draft) }
+}
+
+/// System buttons otherwise place white labels on pastel fills in the dark scheme.
+private struct ProminentAction: ViewModifier {
+    @Environment(\.anvilPalette) private var palette
+    @Environment(\.isEnabled) private var enabled
+    let fill: Color?
+
+    func body(content: Content) -> some View {
+        content
+            .foregroundStyle(enabled ? palette.bg : palette.mute)
+            .buttonStyle(.borderedProminent)
+            .tint(fill ?? palette.link)
+    }
+}
+
+extension View {
+    func anvilPrimary(_ fill: Color? = nil) -> some View {
+        modifier(ProminentAction(fill: fill))
+    }
+}
+
+/// Header live connection indicator.
 public struct LiveStatusDot: View {
     @Environment(\.anvilPalette) private var palette
     public let state: FfiConnectionState
@@ -34,17 +58,17 @@ public struct LiveStatusDot: View {
                 .fill(color)
                 .frame(width: 8, height: 8)
             Text(label)
-                .anvilMono(11, weight: .semibold)
+                .font(.caption.weight(.medium))
                 .foregroundStyle(color)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .anvilGlassSurface(cornerRadius: 999)
+        .fixedSize(horizontal: true, vertical: false)
+        .padding(.horizontal, 5)
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel("Connection \(label)")
     }
 }
 
-/// Bordered state/check pill matching `.tag` in `app.css`.
+/// A quiet, text-only state marker.
 public struct StatePill: View {
     @Environment(\.anvilPalette) private var palette
     public let text: String
@@ -84,25 +108,129 @@ public struct StatePill: View {
         case .warn: palette.amber
         case .bad: palette.red
         case .cyan: palette.cyan
-        case .closed, .neutral: palette.mute
+        case .closed: palette.red
+        case .neutral: palette.mute
         }
     }
 
     public var body: some View {
-        Text(text)
-            .anvilMono(11, weight: .semibold)
+        Text(text.prefix(1).uppercased() + text.dropFirst())
+            .font(.caption.weight(.semibold))
             .foregroundStyle(tint)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(tint.opacity(0.10), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .strokeBorder(tint.opacity(0.65), lineWidth: 1)
-            )
+            .fixedSize(horizontal: true, vertical: false)
     }
 }
 
-/// Compact check status dots matching `dist/@/views/prs.js` `checkDots()`.
+struct WorkRow<Facts: View>: View {
+    @Environment(\.anvilPalette) private var palette
+    @Environment(\.dynamicTypeSize) private var type
+    let symbol: String
+    let number: UInt64
+    let title: String
+    let state: String
+    let age: String
+    @ViewBuilder let facts: () -> Facts
+
+    private var tint: Color {
+        switch state {
+        case "open": palette.green
+        case "closed": palette.red
+        case "merged": palette.purple
+        default: palette.mute
+        }
+    }
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: Metrics.inline) {
+            Image(systemName: symbol).foregroundStyle(tint).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: Metrics.inline) {
+                    Text("#\(number)").bold().fixedSize()
+                    Text(title).lineLimit(type.isAccessibilitySize ? nil : 1)
+                    Spacer(minLength: 0)
+                    Text(age).font(.caption).monospacedDigit().foregroundStyle(palette.mute).fixedSize()
+                }
+                .foregroundStyle(palette.fg)
+                let layout = type.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                    : AnyLayout(HStackLayout(spacing: Metrics.inline))
+                layout {
+                    StatePill.forState(state)
+                    facts()
+                }
+                .font(.caption).foregroundStyle(palette.mute).lineLimit(type.isAccessibilitySize ? nil : 1)
+            }
+        }
+        .multilineTextAlignment(.leading)
+        .padding(.vertical, Metrics.row)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+}
+
+enum Metrics {
+    static let inline: CGFloat = 8
+    static let row: CGFloat = 12
+    static let sheet: CGFloat = 16
+    static let cycleMilliseconds = 900.0
+}
+
+/// Restrict the animation timeline to a live, actively executing check. Sleeping,
+/// cached and expired checks continue to show their textual state.
+struct CheckActivity: View {
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.anvilPalette) private var palette
+    let runs: [FfiCheckRun]
+    let live: Bool
+
+    var body: some View {
+        if live && phase == .active && active(at: .now) {
+            TimelineView(.periodic(from: .now, by: 1)) { tick in
+                if active(at: tick.date) {
+                    TimelineView(.animation(minimumInterval: 1 / 20, paused: reduce)) { clock in
+                        let t = clock.date.timeIntervalSinceReferenceDate * 1000 / Metrics.cycleMilliseconds
+                        HStack(spacing: 2) {
+                            ForEach(0..<3, id: \.self) { i in
+                                let wave = sin((t - Double(i) / 3) * 2 * Double.pi)
+                                Capsule().frame(width: 2.5, height: reduce ? (i == 1 ? 13 : 7) : 9 + 4 * wave)
+                            }
+                        }
+                        .foregroundStyle(palette.link)
+                        .frame(width: 14, height: 14)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("Checks running")
+                    }
+                }
+            }
+        }
+    }
+
+    private func active(at date: Date) -> Bool {
+        runs.contains { checkIsActive(run: $0, live: live, now: Int64(date.timeIntervalSince1970)) }
+    }
+}
+
+struct InlineFact: View {
+    let symbol: String
+    let text: String
+
+    init(_ symbol: String, _ text: String) {
+        self.symbol = symbol
+        self.text = text
+    }
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: symbol).imageScale(.small).accessibilityHidden(true)
+            Text(text)
+        }
+        .font(.caption)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Compact check status dots.
 public struct CheckDotsView: View {
     @Environment(\.anvilPalette) private var palette
     public let summary: FfiCheckSummary
@@ -156,13 +284,13 @@ public struct ChecksSummaryLine: View {
                 Text("no checks").foregroundStyle(palette.mute)
             } else {
                 if summary.ok > 0 {
-                    Text("\(summary.ok) pass").foregroundStyle(palette.green)
+                    Text("\(summary.ok) passed").foregroundStyle(palette.green)
                 }
                 if summary.warn > 0 {
                     Text("\(summary.warn) pending").foregroundStyle(palette.amber)
                 }
                 if summary.bad > 0 {
-                    Text("\(summary.bad) fail").foregroundStyle(palette.red)
+                    Text("\(summary.bad) failed").foregroundStyle(palette.red)
                 }
                 if summary.other > 0 {
                     Text("\(summary.other) other").foregroundStyle(palette.mute)
@@ -173,35 +301,38 @@ public struct ChecksSummaryLine: View {
     }
 }
 
-/// Failing/pending checks listed by name first, then passing count — reused in Merge & Promote sheets.
-public struct ChecksMetaBanner: View {
-    @Environment(\.anvilPalette) private var palette
-    public let runs: [FfiCheckRun]
-
-    public init(runs: [FfiCheckRun]) {
-        self.runs = runs
+extension AnvilPalette {
+    func checkTone(_ runs: [FfiCheckRun]?) -> Color {
+        switch checkStatusTone(runs: runs) {
+        case .ok: green
+        case .bad: red
+        case .warn: amber
+        case .other: mute
+        }
     }
 
+    func mergeTint(_ runs: [FfiCheckRun]?) -> Color {
+        checkStatusTone(runs: runs) == .ok ? green : link
+    }
+}
+
+/// Preserve unavailable and unclassified results when confirming a write.
+public struct ChecksMetaBanner: View {
+    @Environment(\.anvilPalette) private var palette
+    public let runs: [FfiCheckRun]?
+
+    public init(runs: [FfiCheckRun]?) { self.runs = runs }
+
     public var body: some View {
-        let sorted = sortCheckRuns(runs: runs)
-        let nonOk = sorted.filter { classifyCheck(state: $0.state) != .ok }
-        let okCount = runs.count - nonOk.count
-        VStack(alignment: .leading, spacing: 4) {
-            if runs.isEmpty {
-                Text("no checks")
-                    .anvilMono(12)
-                    .foregroundStyle(palette.mute)
-            } else {
-                ForEach(nonOk, id: \.name) { run in
-                    let isBad = classifyCheck(state: run.state) == .bad
-                    Text("\(isBad ? "✕" : "○") \(run.name)")
-                        .anvilMono(12, weight: .semibold)
-                        .foregroundStyle(isBad ? palette.red : palette.amber)
-                }
-                if okCount > 0 {
-                    Text("✓ \(AnvilFormatter.plural(okCount, "check")) pass")
-                        .anvilMono(12)
-                        .foregroundStyle(palette.green)
+        VStack(alignment: .leading, spacing: 6) {
+            Text(checkStatusNote(runs: runs))
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(palette.checkTone(runs))
+            ForEach(sortCheckRuns(runs: runs ?? []).filter { classifyCheck(state: $0.state) != .ok }, id: \.name) { run in
+                HStack {
+                    Text(run.name).anvilMono(12)
+                    Spacer()
+                    Text(run.state).font(.caption).foregroundStyle(palette.checkTone([run]))
                 }
             }
         }
@@ -275,7 +406,7 @@ public struct AnvilErrorBanner: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             if let retry {
                 Button("Retry", action: retry)
-                    .anvilMono(12, weight: .semibold)
+                    .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(palette.link)
             }
         }
@@ -301,126 +432,6 @@ public struct AnvilLoadingView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 12)
-    }
-}
-
-/// Safe monospace markdown view (no HTML execution; fenced code blocks render in scrollable cards).
-public struct MarkdownBlockView: View {
-    @Environment(\.anvilPalette) private var palette
-    public let text: String
-
-    public init(_ text: String) {
-        self.text = text
-    }
-
-    private enum Block: Identifiable {
-        case prose(id: Int, content: String)
-        case code(id: Int, language: String, content: String)
-
-        var id: Int {
-            switch self {
-            case let .prose(id, _), let .code(id, _, _): id
-            }
-        }
-    }
-
-    private var blocks: [Block] {
-        var result: [Block] = []
-        let lines = text.replacingOccurrences(of: "\r\n", with: "\n").split(separator: "\n", omittingEmptySubsequences: false)
-        var proseBuffer: [Substring] = []
-        var codeBuffer: [Substring] = []
-        var inCode = false
-        var codeLang = ""
-        var nextID = 0
-
-        func flushProse() {
-            let joined = proseBuffer.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-            if !joined.isEmpty {
-                result.append(.prose(id: nextID, content: joined))
-                nextID += 1
-            }
-            proseBuffer.removeAll(keepingCapacity: true)
-        }
-
-        for line in lines {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed.hasPrefix("```") {
-                if inCode {
-                    result.append(.code(id: nextID, language: codeLang, content: codeBuffer.joined(separator: "\n")))
-                    nextID += 1
-                    codeBuffer.removeAll(keepingCapacity: true)
-                    inCode = false
-                    codeLang = ""
-                } else {
-                    flushProse()
-                    inCode = true
-                    codeLang = String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces)
-                }
-            } else if inCode {
-                codeBuffer.append(line)
-            } else {
-                proseBuffer.append(line)
-            }
-        }
-
-        if inCode {
-            result.append(.code(id: nextID, language: codeLang, content: codeBuffer.joined(separator: "\n")))
-        } else {
-            flushProse()
-        }
-        return result
-    }
-
-    public var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ForEach(blocks) { block in
-                switch block {
-                case let .prose(_, content):
-                    if let attributed = try? AttributedString(
-                        markdown: content,
-                        options: AttributedString.MarkdownParsingOptions(
-                            interpretedSyntax: .inlineOnlyPreservingWhitespace
-                        )
-                    ) {
-                        Text(attributed)
-                            .anvilMono(13)
-                            .foregroundStyle(palette.fg)
-                            .tint(palette.link)
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
-                    } else {
-                        Text(content)
-                            .anvilMono(13)
-                            .foregroundStyle(palette.fg)
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                case let .code(_, language, content):
-                    VStack(alignment: .leading, spacing: 4) {
-                        if !language.isEmpty {
-                            Text(language)
-                                .anvilMono(10, weight: .semibold)
-                                .foregroundStyle(palette.mute)
-                        }
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            Text(content)
-                                .anvilMono(12)
-                                .foregroundStyle(palette.fg)
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    }
-                    .padding(10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(palette.bg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(palette.line, lineWidth: 1)
-                    )
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -471,7 +482,7 @@ public struct MarkdownComposerView<Actions: View>: View {
                 Group {
                     if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         Text("nothing to preview")
-                            .anvilMono(12)
+                            .font(.system(size: 12))
                             .foregroundStyle(palette.mute)
                     } else {
                         MarkdownBlockView(text)
@@ -526,18 +537,29 @@ public struct BranchPickerMenu: View {
     @Environment(\.anvilPalette) private var palette
     public let currentRef: String
     public let branches: [String]
+    /// Shown while `currentRef` is empty. Never offered as a selectable branch.
+    public let placeholder: String
     public let onSelect: (String) -> Void
 
-    public init(currentRef: String, branches: [String], onSelect: @escaping (String) -> Void) {
+    public init(
+        currentRef: String,
+        branches: [String],
+        placeholder: String = "Choose branch",
+        onSelect: @escaping (String) -> Void
+    ) {
         self.currentRef = currentRef
         self.branches = branches
+        self.placeholder = placeholder
         self.onSelect = onSelect
     }
 
-    private var options: [String] {
-        let base = branches.isEmpty ? [currentRef] : branches
-        return base.contains(currentRef) ? base : [currentRef] + base
+    /// Selectable branch values: the known branches plus a current ref the list lacks.
+    nonisolated public static func options(currentRef: String, branches: [String]) -> [String] {
+        guard !currentRef.isEmpty, !branches.contains(currentRef) else { return branches }
+        return [currentRef] + branches
     }
+
+    private var options: [String] { Self.options(currentRef: currentRef, branches: branches) }
 
     public var body: some View {
         Menu {
@@ -556,7 +578,7 @@ public struct BranchPickerMenu: View {
             HStack(spacing: 6) {
                 Image(systemName: "arrow.triangle.branch")
                     .font(.system(size: 11, weight: .semibold))
-                Text(currentRef)
+                Text(currentRef.isEmpty ? placeholder : currentRef)
                     .anvilMono(12, weight: .semibold)
                     .lineLimit(1)
                 Image(systemName: "chevron.up.chevron.down")
@@ -669,7 +691,7 @@ public struct ProtectedConfirmField: View {
             .anvilMono(12)
 
             TextField("Type \(baseBranch)", text: $typed)
-                .anvilMono(14)
+                .font(.system(size: 14))
                 .foregroundStyle(palette.fg)
                 .autocorrectionDisabled()
                 #if os(iOS)

@@ -1,6 +1,4 @@
-//! Branches view (`/:repo/branches`) with promotion shortcut, ahead/behind compare links, and
-//! legacy `RepoInfo.branches` fallback when the server does not advertise `browse`.
-
+use crate::components::{Icon, icon};
 use anvil_client::{
     Branch, DEFAULT_PROMOTE_FROM, RepoInfo, Route, ago, is_protected_base, promotion_pair,
     short_sha,
@@ -183,9 +181,9 @@ fn render_branch_row(repo: &str, default_branch: &str, b: Branch, now: i64) -> A
         .to_href();
         (format!("+{} -{}", b.ahead, b.behind), href)
     });
+    let sha = short_sha(&b.sha);
     let sub = format!(
-        "{} · {} · {} · {}",
-        short_sha(&b.sha),
+        " · {} · {} · {}",
         b.summary,
         b.author,
         ago(b.timestamp, now)
@@ -196,16 +194,16 @@ fn render_branch_row(repo: &str, default_branch: &str, b: Branch, now: i64) -> A
         <div class="row">
             <a class="main" href=code_href>
                 <span class="rt">
-                    <b>{b.name}</b>
+                    <b class="branch">{icon(Icon::Branch)}{b.name}</b>
                     " "
                     {b.default.then(|| view! { <span class="tag ok">"default"</span> })}
                     " "
                     {protected.then(|| view! { <span class="tag warn">"protected"</span> })}
                 </span>
-                <span class="rs">{sub}</span>
+                <span class="rs"><span class="sha">{sha}</span>{sub}</span>
             </a>
-            {cmp_pair.map(|(ab, href)| view! { <a class="rv ab" href=href>{ab}</a> })}
-            <a class="btn" href=log_href>"log"</a>
+            {cmp_pair.map(|(ab, href)| view! { <a class="rv ab" href=href>{icon(Icon::Compare)}{ab}</a> })}
+            <a class="btn" href=log_href>{icon(Icon::Commit)}"Log"</a>
         </div>
     }
     .into_any()

@@ -1,5 +1,3 @@
-//! Typed async HTTP and SSE client for Anvil's `/api/v1` API.
-
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -34,7 +32,6 @@ const DEFAULT_TIMEOUT_MS: u64 = 30_000;
 const DEFAULT_RETRY_BASE_MS: u64 = 1_000;
 const DEFAULT_RETRY_MAX_MS: u64 = 30_000;
 const MIN_RETRY_MS: u64 = 50;
-/// 16 MiB body cap: accommodates large diffs and source blobs while preventing unbounded OOM reads.
 const DEFAULT_MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
 const CAP_PROBE_LIMIT: usize = 3;
 pub(crate) const REFUSAL_BODY_CAP: usize = 64 * 1024;
@@ -244,17 +241,12 @@ impl AnvilClient {
             token.filter(|t| !t.is_empty());
     }
 
-    // -------------------------------------------------------------------------
-    // Health & Capabilities
-    // -------------------------------------------------------------------------
-
     /// `GET /api/v1/health`.
     pub async fn health(&self) -> Result<Health, ClientError> {
         self.get_json("/health").await
     }
 
-    /// Detects server capabilities from `/api/v1/health` `features`, falling back to route probing
-    /// (`browse` and `protection`) against up to three repositories, matching `dist/@/api/caps.js`.
+    /// Detects server capabilities from `/api/v1/health` `features`, falling back to route probing (`browse` and `protection`) against up to three repositories, matching `dist/@/api/caps.js`.
     pub async fn detect_capabilities(&self, repos: &[RepoInfo]) -> Capabilities {
         if let Some(caps) = self.health_capabilities().await {
             return caps;
@@ -263,9 +255,7 @@ impl AnvilClient {
         caps_from_flags(browse, protection)
     }
 
-    /// Detects server capabilities from `/api/v1/health` `features`, probing `prefer_repo` first
-    /// (avoiding `/api/v1/repos` on single-repo deep links) and falling back to `cached_repos` or
-    /// `list_repos()` only when `/health` omits `features` and the preferred repo is inconclusive.
+    /// Detects server capabilities from `/api/v1/health` `features`, probing `prefer_repo` first (avoiding `/api/v1/repos` on single-repo deep links) and falling back to `cached_repos` or `list_repos()` only when `/health` omits `features` and the preferred repo is inconclusive.
     pub async fn detect_capabilities_for(
         &self,
         prefer_repo: Option<&str>,
@@ -340,8 +330,7 @@ impl AnvilClient {
         tokio::join!(browse_fut, prot_fut)
     }
 
-    /// Probes whether `/stats` is available on the server (tries up to three repos, skipping 404s
-    /// because empty repos also return 404).
+    /// Probes whether `/stats` is available on the server (tries up to three repos, skipping 404s because empty repos also return 404).
     pub async fn detect_stats(&self, repos: &[RepoInfo], caps: &Capabilities) -> bool {
         if caps.is_listed() || caps.supports_stats() {
             return caps.supports_stats();
@@ -418,10 +407,6 @@ impl AnvilClient {
         false
     }
 
-    // -------------------------------------------------------------------------
-    // Repositories & Events
-    // -------------------------------------------------------------------------
-
     /// `GET /api/v1/repos`.
     pub async fn list_repos(&self) -> Result<Vec<RepoInfo>, ClientError> {
         self.get_json("/repos").await
@@ -440,10 +425,6 @@ impl AnvilClient {
         }
         self.get_json(&path).await
     }
-
-    // -------------------------------------------------------------------------
-    // Issues & Issue Comments
-    // -------------------------------------------------------------------------
 
     /// `GET /api/v1/repos/{repo}/issues?open={open_only}`.
     pub async fn list_issues(
@@ -549,10 +530,6 @@ impl AnvilClient {
         .await
     }
 
-    // -------------------------------------------------------------------------
-    // Pull Requests, Diffs, Comments, Merge & Promote
-    // -------------------------------------------------------------------------
-
     /// `GET /api/v1/repos/{repo}/prs?open={open_only}`.
     pub async fn list_prs(
         &self,
@@ -575,11 +552,7 @@ impl AnvilClient {
         repo: &str,
         req: &CreatePrRequest,
     ) -> Result<PullRequest, ClientError> {
-        if req.title.trim().is_empty() {
-            return Err(ClientError::InvalidInput {
-                message: "PR title must not be empty".into(),
-            });
-        }
+        req.validate()?;
         let endpoint = format!("{}/prs", repo_prefix(repo)?);
         self.send_json(
             HttpMethod::Post,
@@ -603,6 +576,7 @@ impl AnvilClient {
         number: u64,
         patch: &UpdatePrRequest,
     ) -> Result<PullRequest, ClientError> {
+        let patch = patch.validated()?;
         let mut body = Map::new();
         body.insert("actor".into(), Value::String(self.actor()));
         if let Some(title) = &patch.title {
@@ -680,9 +654,6 @@ impl AnvilClient {
     }
 
     /// `POST /api/v1/repos/{repo}/prs/{number}/merge`.
-    ///
-    /// Fetches the PR to verify `confirmation.base_branch()` matches the PR's actual base branch
-    /// so `MergeConfirmation` stays bound to the target branch on direct merges as well as promotes.
     pub async fn merge_pr(
         &self,
         repo: &str,
@@ -699,6 +670,7 @@ impl AnvilClient {
                 ),
             });
         }
+        pr.require_ready_for_merge()?;
         self.post_merge_pr(repo, number, confirmation).await
     }
 
@@ -721,8 +693,7 @@ impl AnvilClient {
             .await
     }
 
-    /// One-click promotion (e.g. `staging` -> `main`): reuses the oldest open promotion PR or
-    /// opens one from `commits`, validates its base/head branches, and merges it.
+    /// One-click promotion (e.g. `staging` -> `main`): reuses the oldest open promotion PR or opens one from `commits`, validates its base/head branches, and merges it.
     pub async fn promote(
         &self,
         repo: &str,
@@ -757,6 +728,7 @@ impl AnvilClient {
                 ),
             });
         }
+        pr.require_ready_for_merge()?;
         on_step(PromotionStep::Merge {
             pr_number: pr.number,
         });
@@ -767,10 +739,6 @@ impl AnvilClient {
         });
         Ok(merged)
     }
-
-    // -------------------------------------------------------------------------
-    // Checks, Branch Protection & Mirror Push
-    // -------------------------------------------------------------------------
 
     /// `GET /api/v1/repos/{repo}/checks/{sha}`.
     pub async fn list_checks(&self, repo: &str, sha: &str) -> Result<Vec<CheckRun>, ClientError> {
@@ -816,9 +784,7 @@ impl AnvilClient {
             .await
     }
 
-    /// `POST /api/v1/repos/{repo}/mirror`.
-    ///
-    /// Always sends `leak_check: true`; the client never disables Anvil's secret leak check.
+    /// `POST /api/v1/repos/{repo}/mirror`.  Always sends `leak_check: true`; the client never disables Anvil's secret leak check.
     pub async fn mirror_push(
         &self,
         repo: &str,
@@ -842,10 +808,6 @@ impl AnvilClient {
         )
         .await
     }
-
-    // -------------------------------------------------------------------------
-    // Git Browse, Search & Code Stats
-    // -------------------------------------------------------------------------
 
     /// `GET /api/v1/repos/{repo}/branches`.
     pub async fn list_branches(&self, repo: &str) -> Result<Vec<Branch>, ClientError> {
@@ -957,13 +919,7 @@ impl AnvilClient {
         self.get_json(&path).await
     }
 
-    // -------------------------------------------------------------------------
-    // Live SSE Stream (/api/v1/stream)
-    // -------------------------------------------------------------------------
-
-    /// Runs a reconnecting SSE loop against `GET /api/v1/stream` until `cancel` becomes `true`,
-    /// its sender is dropped, or the server returns a terminal non-retryable error (`401`, `404`,
-    /// or `Local`).
+    /// Runs a reconnecting SSE loop against `GET /api/v1/stream` until `cancel` becomes `true`, its sender is dropped, or the server returns a terminal non-retryable error (`401`, `404`, or `Local`).
     #[cfg(not(target_arch = "wasm32"))]
     pub async fn run_stream(
         &self,
@@ -1074,10 +1030,6 @@ impl AnvilClient {
             }
         }
     }
-
-    // -------------------------------------------------------------------------
-    // Internal HTTP Transport
-    // -------------------------------------------------------------------------
 
     #[cfg(not(target_arch = "wasm32"))]
     fn build_request(&self, method: Method, path: &str) -> reqwest::RequestBuilder {
@@ -1242,7 +1194,6 @@ pub(crate) async fn wait_for_cancel(cancel: &mut watch::Receiver<bool>) {
     }
 }
 
-/// Builds the non-offline network timeout error returned when a REST request exceeds its deadline.
 #[cfg_attr(
     not(target_arch = "wasm32"),
     allow(
@@ -1257,10 +1208,6 @@ pub(crate) fn timeout_error(timeout_ms: u64) -> ClientError {
     }
 }
 
-/// Races `fut` against a shared `deadline` watch channel (`true` when expired).
-///
-/// Returns `Ok(output)` if `fut` finishes before the deadline fires, or `Err(timeout_error)` if
-/// the deadline has already expired or fires while awaiting `fut`.
 #[cfg_attr(
     not(target_arch = "wasm32"),
     allow(
@@ -1301,10 +1248,6 @@ const fn stream_gives_up(err: &ClientError) -> bool {
     )
 }
 
-/// Incremental size-checked accumulator for 2xx HTTP response bodies.
-///
-/// Enforces `max_bytes` before accepting each chunk so chunked or compressed streams can be
-/// cancelled immediately without buffering the full payload in memory.
 pub(crate) struct BoundedBodyBuf {
     max_bytes: usize,
     buf: Vec<u8>,
@@ -1334,8 +1277,6 @@ impl BoundedBodyBuf {
         Ok(())
     }
 
-    /// Reserves `extra_len` zeroed bytes after verifying the cap and returns the mutable tail
-    /// slice so JS `Uint8Array::copy_to` can write directly without an intermediate allocation.
     #[cfg_attr(
         not(target_arch = "wasm32"),
         allow(
@@ -1359,7 +1300,6 @@ impl BoundedBodyBuf {
     }
 }
 
-/// Incremental capped accumulator for non-2xx error bodies (stops reading once `max_bytes` is hit).
 pub(crate) struct CappedErrorBuf {
     max_bytes: usize,
     buf: Vec<u8>,
@@ -1390,7 +1330,6 @@ impl CappedErrorBuf {
         self.is_full()
     }
 
-    /// Reserves up to `chunk_len.min(remaining)` bytes for direct copy from a JS `Uint8Array`.
     #[cfg_attr(
         not(target_arch = "wasm32"),
         allow(
@@ -1547,10 +1486,6 @@ pub fn encode_segment(raw: &str) -> String {
 }
 
 /// Percent-encodes each slash-delimited segment of a git ref/path tail while preserving `/`.
-///
-/// Drops empty segments (matching `dist/@/lib/route.js`'s `encPath`), rejects `.` / `..` segments
-/// so URL normalization can never traverse out of the target API route, and rejects paths with no
-/// non-empty segments.
 pub fn encode_path(raw: &str) -> Result<String, ClientError> {
     let mut encoded = Vec::new();
     for segment in raw.split('/').filter(|s| !s.is_empty()) {
@@ -1717,7 +1652,6 @@ mod tests {
         }
         assert!(!err_buf.is_full());
 
-        // Oversized chunk only reserves the remaining 3 bytes.
         let second = err_buf.alloc_capped_tail(100);
         assert_eq!(second.as_deref().map(<[u8]>::len), Some(3));
         if let Some(buf) = second {
@@ -1735,7 +1669,6 @@ mod tests {
         let client = AnvilClient::new(cfg).ok();
         assert_eq!(client.map(|c| c.timeout_ms()), Some(100));
 
-        // Phase 1 (headers) completes before deadline, then Phase 2 (body read) times out.
         let (tx, mut rx) = watch::channel(false);
         let headers_res = await_before_deadline(&mut rx, 250, async { "headers-ok" }).await;
         assert_eq!(headers_res, Ok("headers-ok"));
@@ -1759,7 +1692,6 @@ mod tests {
             })
         );
 
-        // Once expired, subsequent awaits fail immediately without hanging.
         let already_expired = await_before_deadline(&mut rx, 250, async { 42_u8 }).await;
         assert!(matches!(
             already_expired,

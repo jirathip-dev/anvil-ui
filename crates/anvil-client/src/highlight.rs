@@ -1,7 +1,3 @@
-//! Zero-dependency multi-language syntax highlighter with diff emphasis overlay.
-//!
-//! Produces sorted, non-overlapping UTF-8 byte ranges shared across Web, Desktop, and iOS.
-
 use crate::diff::EmphasisSpan;
 
 /// Supported syntax highlighting languages.
@@ -86,6 +82,49 @@ pub struct HighlightSpan {
     pub end: usize,
     pub kind: TokenKind,
     pub emphasized: bool,
+}
+
+/// Lossless runs for text renderers, sliced once on Rust UTF-8 boundaries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CodeRun<'a> {
+    pub text: &'a str,
+    pub kind: TokenKind,
+    pub emphasized: bool,
+}
+
+#[must_use]
+pub fn code_runs(lang: SyntaxLang, text: &str, emphasis: Option<EmphasisSpan>) -> Vec<CodeRun<'_>> {
+    let mut out = Vec::new();
+    for line in text.split_inclusive('\n') {
+        let mut offset = 0;
+        let spans = highlight_diff_line(lang, line, emphasis);
+        for span in spans {
+            let Some(piece) = line.get(span.start..span.end) else {
+                continue;
+            };
+            if let Some(gap) = line.get(offset..span.start).filter(|s| !s.is_empty()) {
+                out.push(CodeRun {
+                    text: gap,
+                    kind: TokenKind::Plain,
+                    emphasized: false,
+                });
+            }
+            out.push(CodeRun {
+                text: piece,
+                kind: span.kind,
+                emphasized: span.emphasized,
+            });
+            offset = span.end;
+        }
+        if let Some(tail) = line.get(offset..).filter(|s| !s.is_empty()) {
+            out.push(CodeRun {
+                text: tail,
+                kind: TokenKind::Plain,
+                emphasized: false,
+            });
+        }
+    }
+    out
 }
 
 /// Highlights a single line of code into sorted, non-overlapping byte spans.
@@ -216,15 +255,19 @@ fn overlay_emphasis(
     cuts.dedup();
 
     let mut out = Vec::new();
+    let mut cursor = base.iter().peekable();
     for pair in cuts.windows(2) {
         let Some(&a) = pair.first() else { continue };
         let Some(&b) = pair.get(1) else { continue };
         if a >= b {
             continue;
         }
-        let kind = base
-            .iter()
-            .find(|s| s.start <= a && b <= s.end)
+        while cursor.peek().is_some_and(|s| s.end <= a) {
+            cursor.next();
+        }
+        let kind = cursor
+            .peek()
+            .filter(|s| s.start <= a && b <= s.end)
             .map_or(TokenKind::Plain, |s| s.kind);
         let emphasized = a >= em_start && b <= em_end;
         if kind != TokenKind::Plain || emphasized {
@@ -609,5 +652,48 @@ fn is_keyword(lang: SyntaxLang, word: &str) -> bool {
         }
         SyntaxLang::Sql => SQL_KW.contains(&word.to_ascii_uppercase().as_str()),
         SyntaxLang::Html | SyntaxLang::Css | SyntaxLang::Plain => false,
+    }
+}
+
+#[cfg(test)]
+mod rendering_tests {
+    use super::*;
+    #[test]
+    fn clients_receive_lossless_bytes_and_scalar_emphasis() {
+        let source = "let e\u{301} = \"🐎\"; // ไทย\nlet n = 42;\n";
+        let runs = code_runs(SyntaxLang::Rust, source, None);
+        assert_eq!(runs.iter().map(|s| s.text).collect::<String>(), source);
+        assert!(
+            runs.iter()
+                .any(|s| s.kind == TokenKind::Keyword && s.text == "let")
+        );
+        assert!(
+            runs.iter()
+                .any(|s| s.kind == TokenKind::Number && s.text == "42")
+        );
+        let diff = "e\u{301}🐎 + 42";
+        let marked = code_runs(
+            SyntaxLang::Rust,
+            diff,
+            Some(EmphasisSpan { start: 2, end: 3 }),
+        );
+        assert_eq!(
+            marked
+                .iter()
+                .filter(|s| s.emphasized)
+                .map(|s| s.text)
+                .collect::<String>(),
+            "🐎"
+        );
+        assert_eq!(marked.iter().map(|s| s.text).collect::<String>(), diff);
+        for sample in ["", " ", "a\n\n", "🪴", "a\r\nb", "<b>text</b>"] {
+            assert_eq!(
+                code_runs(SyntaxLang::Plain, sample, None)
+                    .iter()
+                    .map(|s| s.text)
+                    .collect::<String>(),
+                sample
+            );
+        }
     }
 }

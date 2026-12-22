@@ -1,5 +1,3 @@
-//! Interactive focusable single-line and multiline text field helpers for GPUI views.
-
 use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px};
 
@@ -22,7 +20,6 @@ pub enum InputTarget {
 }
 
 impl InputTarget {
-    /// True if Enter inserts a newline instead of submitting.
     #[must_use]
     pub(crate) const fn is_multiline(&self) -> bool {
         matches!(
@@ -35,7 +32,6 @@ impl InputTarget {
     }
 }
 
-/// Renders a styled text input box with active ring, cursor glyph, and placeholder.
 #[must_use]
 pub(crate) fn text_field_box(
     id: impl Into<SharedString>,
@@ -85,7 +81,6 @@ pub(crate) fn text_field_box(
         .child(display)
 }
 
-/// Applies one keystroke edit (`text` append, backspace, clear, newline) to a string buffer.
 pub(crate) fn apply_text_key(
     buf: &mut String,
     key: &str,

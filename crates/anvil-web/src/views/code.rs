@@ -1,5 +1,4 @@
-//! Code tree (`/:repo/tree[/*rest]`) and file blob (`/:repo/blob/*rest`) views.
-
+use crate::components::{Icon, icon};
 use std::collections::BTreeSet;
 
 use anvil_client::{Branch, Route, TreeEntry, format_count, format_size, plural};
@@ -140,7 +139,7 @@ fn render_tree_body(
         </div>
         <Crumbs repo=repo.to_owned() git_ref=current_ref.clone() path=current_path />
         {parent_href.map(|href| view! {
-            <a class="row" href=href><span class="main"><span class="rt">".."</span></span></a>
+            <a class="row" href=href><span class="main"><span class="rt">{icon(Icon::Back)}"Parent directory"</span></span></a>
         })}
         {if entries.is_empty() {
             view! { <div class="empty">"empty directory"</div> }.into_any()
@@ -190,7 +189,7 @@ fn render_tree_entry(repo: &str, current_ref: &str, entry: TreeEntry) -> AnyView
         return view! {
             <div class="row">
                 <span class="main">
-                    <span class="rt">{display}</span>
+                    <span class="rt">{icon(Icon::Commit)}{display}</span>
                     <span class="rs">"submodule"</span>
                 </span>
                 <span class="rv sha">{anvil_client::short_sha(&entry.sha)}</span>
@@ -208,6 +207,7 @@ fn render_tree_entry(repo: &str, current_ref: &str, entry: TreeEntry) -> AnyView
         <a class="row" href=href>
             <span class="main">
                 <span class="rt">
+                    <span class=if is_dir {"ref"} else {"m"}>{icon(if is_dir{Icon::Folder}else{Icon::File})}</span>
                     {if is_dir {
                         view! { <b>{display}</b> }.into_any()
                     } else {
@@ -221,8 +221,7 @@ fn render_tree_entry(repo: &str, current_ref: &str, entry: TreeEntry) -> AnyView
     .into_any()
 }
 
-/// Renders `/:repo/blob/*rest` with line anchors, `#L{n}` highlight, and Markdown source/rendered
-/// toggle.
+/// Renders `/:repo/blob/*rest` with line anchors, `#L{n}` highlight, and Markdown source/rendered toggle.
 #[component]
 pub fn BlobView(repo: String, rest: String, line: Option<u64>) -> impl IntoView {
     let ctx = match require_browse_ctx() {
@@ -335,6 +334,7 @@ fn render_blob_content(
     let ref_md = current_ref.to_owned();
     let dir_md = path.rsplit_once('/').map_or("", |(dir, _)| dir).to_owned();
     let text_stored = StoredValue::new(text);
+    let lang = anvil_client::SyntaxLang::from_path_or_tag(path);
 
     (move || {
         let body = text_stored.get_value();
@@ -342,13 +342,17 @@ fn render_blob_content(
             let mc = ctx.md_ctx(Some(&r_md), Some(&ref_md), &dir_md, BTreeSet::new());
             view! { <div class="card"><MarkdownView text=body ctx=mc /></div> }.into_any()
         } else {
-            render_code_table(&body, target_line)
+            render_code_table(&body, lang, target_line)
         }
     })
     .into_any()
 }
 
-fn render_code_table(body: &str, target_line: Option<u64>) -> AnyView {
+fn render_code_table(
+    body: &str,
+    lang: anvil_client::SyntaxLang,
+    target_line: Option<u64>,
+) -> AnyView {
     let rows: Vec<AnyView> = body
         .lines()
         .enumerate()
@@ -357,11 +361,11 @@ fn render_code_table(body: &str, target_line: Option<u64>) -> AnyView {
             let id = format!("L{num}");
             let href = format!("#L{num}");
             let is_hl = target_line == Some(num);
-            let text_owned = ln_text.to_owned();
+            let source = crate::components::render_source(lang, ln_text, None);
             view! {
                 <tr id=id class:hl=is_hl>
                     <td class="ln"><a href=href>{num}</a></td>
-                    <td>{text_owned}</td>
+                    <td>{source}</td>
                 </tr>
             }
             .into_any()

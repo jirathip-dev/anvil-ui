@@ -1,5 +1,3 @@
-//! Code browser views: directory Tree (with README) and syntax-highlighted line-numbered Blob.
-
 use anvil_client::{AppState, MdContext, RepoInfo};
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Div, FontWeight, SharedString, div, px};
@@ -11,9 +9,10 @@ use crate::model::theme::Palette;
 
 use super::AnvilApp;
 use super::markdown::render_markdown;
-use super::style::{bracket_btn, card, empty_line, hsla, list_row, load_gate, styled_code_line};
+use super::style::{
+    MONO_FONT, bracket_btn, card, empty_line, hsla, list_row, load_gate, styled_code_line,
+};
 
-/// Renders the directory tree view (`/{repo}/tree/{ref}/{path}`) and README card.
 #[must_use]
 pub(crate) fn render_tree(
     app: &AnvilApp,
@@ -93,6 +92,7 @@ fn render_tree_header(
                 ))
                 .child(
                     div()
+                        .font_family(MONO_FONT)
                         .text_size(px(11.0))
                         .text_color(hsla(palette.info))
                         .child(short_sha(&tree.commit)),
@@ -154,6 +154,7 @@ fn render_tree_entries(
                 div()
                     .text_size(px(11.0))
                     .text_color(hsla(color))
+                    .when(item.kind == "commit", |el| el.font_family(MONO_FONT))
                     .child(right),
             );
         if item.kind == "commit" {
@@ -211,7 +212,6 @@ fn render_tree_readme(
         ))
 }
 
-/// Renders a single file blob with syntax highlighting, line numbers, and Markdown preview toggle.
 #[must_use]
 pub(crate) fn render_blob(
     app: &AnvilApp,
@@ -363,6 +363,7 @@ fn render_blob_code_lines(
         .border_color(hsla(palette.edge))
         .bg(hsla(palette.bg))
         .py(px(6.0))
+        .font_family(MONO_FONT)
         .flex()
         .flex_col();
     for (idx, raw) in trimmed.split('\n').enumerate() {
@@ -403,7 +404,6 @@ fn render_blob_code_lines(
     table.into_any_element()
 }
 
-/// Renders clickable branch switcher pills for `code`, `commits`, and `stats`.
 #[must_use]
 pub(crate) fn ref_switcher(
     current_ref: &str,

@@ -1,5 +1,3 @@
-//! Bounded Server-Sent Events (SSE) parser and live connection state types for `/api/v1/stream`.
-
 /// Default maximum buffered bytes per line or frame (256 KiB).
 pub const DEFAULT_MAX_FRAME_BYTES: usize = 256 * 1024;
 
@@ -15,11 +13,8 @@ pub enum ConnectionState {
 /// Typed update emitted by Anvil's `/api/v1/stream`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StreamUpdate {
-    /// Initial frame sent right after connecting (`event: update`, `data: init`).
     Init,
-    /// Server-side mutation occurred (`event: update`, `data: tick`).
     Tick,
-    /// Unrecognized SSE event kept for forward-compatibility.
     Unknown { event: String, data: String },
 }
 
@@ -166,7 +161,6 @@ impl SseParser {
         }
         let (field, raw_value) = line.split_once(':').unwrap_or((line, ""));
         let value = raw_value.strip_prefix(' ').unwrap_or(raw_value);
-        // Count at least 1 byte per line (value + delimiter) so empty `data:` floods stay bounded.
         self.frame_bytes = self
             .frame_bytes
             .saturating_add(value.len().saturating_add(1));
@@ -220,15 +214,7 @@ impl ReconnectBackoff {
     }
 }
 
-/// Tracks SSE lifecycle transitions to decide when an incoming [`StreamUpdate`] should trigger a
-/// UI data refresh.
-///
-/// - The initial `StreamUpdate::Init` on a healthy first connection does not need a redundant
-///   refresh because views have just fetched fresh data.
-/// - Every `StreamUpdate::Tick` refreshes data.
-/// - Any `StreamUpdate::Init` after a disconnect (`Offline`, `Reconnecting` after being live, or
-///   a subsequent `Init` after already connecting) refreshes data so mutations missed during the
-///   outage are never left stale.
+/// Tracks SSE lifecycle transitions to decide when an incoming [`StreamUpdate`] should trigger a UI data refresh.  - The initial `StreamUpdate::Init` on a healthy first connection does not need a redundant refresh because views have just fetched fresh data. - Every `StreamUpdate::Tick` refreshes data. - Any `StreamUpdate::Init` after a disconnect (`Offline`, `Reconnecting` after being live, or a subsequent `Init` after already connecting) refreshes data so mutations missed during the outage are never left stale.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct StreamRefreshTracker {
     connected_once: bool,
@@ -276,8 +262,7 @@ pub fn clamp_idle_pause_mins(mins: u64) -> u64 {
     mins.min(MAX_IDLE_PAUSE_MINS)
 }
 
-/// Converts a hidden-tab idle pause preference in minutes into a timer delay in milliseconds,
-/// or `None` when set to `0` (stay connected while hidden).
+/// Converts a hidden-tab idle pause preference in minutes into a timer delay in milliseconds, or `None` when set to `0` (stay connected while hidden).
 #[must_use]
 pub fn idle_pause_delay_ms(mins: u64) -> Option<u64> {
     let clamped = clamp_idle_pause_mins(mins);
@@ -287,16 +272,12 @@ pub fn idle_pause_delay_ms(mins: u64) -> Option<u64> {
 /// Action to take on the live SSE connection when tab visibility changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VisibilityStreamAction {
-    /// Cancel any pending idle pause timer and leave the live stream as-is.
     KeepAlive,
-    /// Schedule pausing the live stream after `delay_ms` milliseconds.
     SchedulePause { delay_ms: u64 },
-    /// Cancel any pending idle pause timer and reconnect the paused stream.
     Resume,
 }
 
-/// Computes the SSE lifecycle action for a visibility transition given whether the tab is
-/// `hidden`, whether the stream is currently `paused`, and the user's `idle_pause_mins` setting.
+/// Computes the SSE lifecycle action for a visibility transition given whether the tab is `hidden`, whether the stream is currently `paused`, and the user's `idle_pause_mins` setting.
 #[must_use]
 pub fn visibility_stream_action(
     hidden: bool,
@@ -380,14 +361,12 @@ mod tests {
         assert_eq!(parser.feed(b"id: 42\n\n"), Vec::new());
         assert_eq!(parser.last_id(), "42");
 
-        // Oversized broken frame must not clobber last_id.
         assert_eq!(
             parser.feed(b"id: 99\ndata: 0123456789abcdef0123\n\n"),
             Vec::new()
         );
         assert_eq!(parser.last_id(), "42");
 
-        // Empty `id:` resets last_id per WHATWG SSE spec.
         let frames = parser.feed(b"id:\ndata: ok\n\n");
         assert_eq!(parser.last_id(), "");
         assert_eq!(frames.first().map(|f| f.id.as_str()), Some(""));
@@ -437,24 +416,20 @@ mod tests {
     #[test]
     fn stream_refresh_tracker_refreshes_after_reconnect_and_outage() {
         let mut tracker = StreamRefreshTracker::default();
-        // Healthy initial connection: first Init does not trigger redundant refresh.
         tracker.on_state(ConnectionState::Reconnecting);
         tracker.on_state(ConnectionState::Live);
         assert!(!tracker.should_refresh(&StreamUpdate::Init));
         assert!(tracker.should_refresh(&StreamUpdate::Tick));
 
-        // Server restart / transient disconnect followed by reconnect Init MUST refresh.
         tracker.on_state(ConnectionState::Reconnecting);
         tracker.on_state(ConnectionState::Live);
         assert!(tracker.should_refresh(&StreamUpdate::Init));
 
-        // Closed EventSource -> Offline -> Reconnecting -> Live -> Init MUST refresh.
         tracker.on_state(ConnectionState::Offline);
         tracker.on_state(ConnectionState::Reconnecting);
         tracker.on_state(ConnectionState::Live);
         assert!(tracker.should_refresh(&StreamUpdate::Init));
 
-        // Initial page load while server was temporarily offline MUST refresh once connected.
         let mut cold_outage = StreamRefreshTracker::default();
         cold_outage.on_state(ConnectionState::Reconnecting);
         cold_outage.on_state(ConnectionState::Offline);
@@ -471,22 +446,18 @@ mod tests {
             Some(MAX_IDLE_PAUSE_MINS * 60_000)
         );
 
-        // Zero means never pause while hidden.
         assert_eq!(
             visibility_stream_action(true, false, 0),
             VisibilityStreamAction::KeepAlive
         );
-        // Non-zero schedules a pause timer instead of immediately killing SSE.
         assert_eq!(
             visibility_stream_action(true, false, 5),
             VisibilityStreamAction::SchedulePause { delay_ms: 300_000 }
         );
-        // Returning visible before the timer fired keeps the live connection running.
         assert_eq!(
             visibility_stream_action(false, false, 5),
             VisibilityStreamAction::KeepAlive
         );
-        // Returning visible after the timer actually paused SSE resumes it.
         assert_eq!(
             visibility_stream_action(false, true, 5),
             VisibilityStreamAction::Resume

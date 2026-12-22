@@ -1,18 +1,15 @@
-//! Top chrome: sticky header, breadcrumb, live SSE status dot, section tab bar, and stats strip.
-
 use anvil_client::{AppState, ConnectionState, StatsReport};
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Div, FontWeight, SharedString, div, px};
 
-use crate::model::controller::ActiveSheet;
+use crate::model::controller::{ActiveSheet, MoreTabs};
 use crate::model::fmt::format_pct;
 use crate::model::route::{Route, Section};
 use crate::model::theme::Palette;
 
 use super::AnvilApp;
-use super::style::{bracket_btn, hsla, pill, proportional_bar};
+use super::style::{Icon, bracket_btn, glyph, hsla, pill, proportional_bar, tool};
 
-/// Renders the sticky top bar (`anvil / {repo}`, back/forward, live dot, search, help, settings).
 #[must_use]
 pub(crate) fn render_header(
     app: &AnvilApp,
@@ -24,7 +21,7 @@ pub(crate) fn render_header(
     div()
         .w_full()
         .px(px(16.0))
-        .py(px(10.0))
+        .py(px(8.0))
         .bg(hsla(palette.bg))
         .border_b_1()
         .border_color(hsla(palette.line))
@@ -43,49 +40,46 @@ fn render_header_crumb(
     cx: &mut Context<AnvilApp>,
 ) -> Div {
     let repo = app.ui.route().repo().map(str::to_owned);
-    let mut crumb = div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(6.0))
-        .text_size(px(13.0))
-        .child(
-            bracket_btn(
-                "nav-back",
-                "←",
-                palette,
-                false,
-                false,
-                !app.ui.history.can_go_back(),
-            )
-            .on_click(cx.listener(|this, _, _, cx| this.go_back(cx))),
-        )
-        .child(
-            bracket_btn(
-                "nav-fwd",
-                "→",
-                palette,
-                false,
-                false,
-                !app.ui.history.can_go_forward(),
-            )
-            .on_click(cx.listener(|this, _, _, cx| this.go_forward(cx))),
-        )
-        .child(
-            div()
-                .id("crumb-root")
-                .ml(px(4.0))
-                .text_color(hsla(palette.accent))
-                .font_weight(FontWeight::BOLD)
-                .cursor_pointer()
-                .on_click(cx.listener(|this, _, _, cx| this.navigate(Route::Repos, cx)))
-                .child("anvil"),
-        );
+    let search = matches!(app.ui.route(), Route::Search { .. });
+    let activity = matches!(app.ui.route(), Route::Events);
+    let mut crumb = history_buttons(app, palette, cx)
+        .child(tab_item(
+            "tab-repos",
+            "Repos",
+            None,
+            !activity && !search,
+            Route::Repos,
+            palette,
+            cx,
+        ))
+        .child(tab_item(
+            "tab-events",
+            "Activity",
+            None,
+            activity,
+            Route::Events,
+            palette,
+            cx,
+        ));
+    if has_browse {
+        crumb = crumb.child(tab_item(
+            "tab-search",
+            "Search",
+            None,
+            search,
+            Route::Search {
+                repo: None,
+                query: String::new(),
+            },
+            palette,
+            cx,
+        ));
+    }
 
     if let Some(repo_name) = repo {
         let target = Route::repo_home(repo_name.clone(), has_browse);
         crumb = crumb
-            .child(div().text_color(hsla(palette.mute)).child("/"))
+            .child(div().mx(px(8.)).w(px(1.)).h(px(18.)).bg(hsla(palette.edge)))
             .child(
                 div()
                     .id("crumb-repo")
@@ -93,6 +87,7 @@ fn render_header_crumb(
                     .text_color(hsla(palette.fg))
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, cx| this.navigate(target.clone(), cx)))
+                    .truncate()
                     .child(repo_name),
             );
     }
@@ -136,98 +131,103 @@ fn render_header_controls(
             .child(div().size(px(8.0)).rounded(px(4.0)).bg(hsla(dot_color)))
             .child(
                 div()
-                    .text_size(px(11.0))
-                    .text_color(hsla(palette.mute))
+                    .text_size(px(12.0))
+                    .text_color(hsla(dot_color))
                     .child(dot_label),
             ),
     );
     if let Some(update_pill) = render_header_update_pill(app, palette, cx) {
         controls = controls.child(update_pill);
     }
-    if has_browse {
+    if has_browse && app.ui.route().repo().is_some() {
         controls = controls.child(
-            bracket_btn(
-                "hdr-search",
-                "/",
-                palette,
-                app.ui.sheet == Some(ActiveSheet::Search),
-                false,
-                false,
-            )
-            .on_click(cx.listener(|this, _, _, cx| this.open_search_sheet(cx))),
+            tool("hdr-search", Icon::Search, "Quick search (/)", palette)
+                .on_click(cx.listener(|this, _, _, cx| this.trigger_search(cx))),
         );
     }
     controls
+        .flex_shrink_0()
         .child(
-            bracket_btn(
-                "hdr-help",
-                "?",
-                palette,
-                app.ui.sheet == Some(ActiveSheet::Help),
-                false,
-                false,
-            )
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_sheet(ActiveSheet::Help, cx))),
+            tool("hdr-help", Icon::Help, "Keyboard shortcuts (?)", palette)
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_sheet(ActiveSheet::Help, cx))),
         )
         .child(
-            bracket_btn(
-                "hdr-settings",
-                "⚙",
-                palette,
-                app.ui.sheet == Some(ActiveSheet::Settings),
-                false,
-                false,
-            )
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_sheet(ActiveSheet::Settings, cx))),
+            tool("hdr-settings", Icon::Preferences, "Preferences", palette).on_click(
+                cx.listener(|this, _, _, cx| this.toggle_sheet(ActiveSheet::Settings, cx)),
+            ),
         )
 }
 
-/// Renders the section tab row (global `[repos] [events]` or repo tabs).
+pub(crate) const COMPACT_TABS_WIDTH: f32 = 760.0;
+
+type TabSpec = (&'static str, &'static str, Option<u64>, Section, Route);
+
 #[must_use]
 pub(crate) fn render_tabs(
     app: &AnvilApp,
     state: &AppState,
     palette: &Palette,
+    compact: bool,
     cx: &mut Context<AnvilApp>,
 ) -> Div {
+    let Some(repo) = app.ui.route().repo().map(str::to_owned) else {
+        return div();
+    };
     let active = app.ui.route().section();
-    let mut bar = div()
-        .w_full()
+    let (primary, more) = partition_tabs(repo_tab_specs(&repo, state), compact);
+    let mut bar = tab_row(palette)
         .px(px(16.0))
         .py(px(6.0))
-        .bg(hsla(palette.bg))
         .border_b_1()
         .border_color(hsla(palette.line))
+        .when(compact, Div::justify_between);
+    bar = add_tabs(bar, primary, active, palette, cx);
+    if more.is_empty() {
+        return bar;
+    }
+    let current = more
+        .iter()
+        .find(|spec| active == Some(spec.3))
+        .map(|spec| spec.1);
+    let open = app.ui.more_tabs == MoreTabs::Open;
+    bar = bar.child(more_toggle(current, open, palette, cx));
+    if !open {
+        return bar;
+    }
+    let drawer = tab_row(palette)
+        .id("tab-more-list")
+        .px(px(16.0))
+        .py(px(6.0))
+        .border_b_1()
+        .border_color(hsla(palette.line));
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .child(bar)
+        .child(add_tabs(drawer, more, active, palette, cx))
+}
+
+fn tab_row(palette: &Palette) -> Div {
+    div()
+        .w_full()
+        .bg(hsla(palette.bg))
         .flex()
         .flex_row()
         .flex_wrap()
         .items_center()
-        .gap(px(6.0));
+        .gap(px(6.0))
+}
 
-    let Some(repo) = app.ui.route().repo().map(str::to_owned) else {
-        return bar
-            .child(tab_item(
-                "tab-repos",
-                "repos",
-                None,
-                active == Some(Section::Repos),
-                Route::Repos,
-                palette,
-                cx,
-            ))
-            .child(tab_item(
-                "tab-events",
-                "events",
-                None,
-                active == Some(Section::Events),
-                Route::Events,
-                palette,
-                cx,
-            ));
-    };
-
-    for (id, label, badge, section, target) in repo_tab_specs(&repo, state) {
-        bar = bar.child(tab_item(
+fn add_tabs<E: ParentElement>(
+    mut row: E,
+    specs: Vec<TabSpec>,
+    active: Option<Section>,
+    palette: &Palette,
+    cx: &mut Context<AnvilApp>,
+) -> E {
+    for (id, label, badge, section, target) in specs {
+        row = row.child(tab_item(
             id,
             label,
             badge,
@@ -237,7 +237,32 @@ pub(crate) fn render_tabs(
             cx,
         ));
     }
-    bar
+    row
+}
+
+pub(crate) fn partition_tabs(specs: Vec<TabSpec>, compact: bool) -> (Vec<TabSpec>, Vec<TabSpec>) {
+    if !compact {
+        return (specs, Vec::new());
+    }
+    specs
+        .into_iter()
+        .partition(|spec| matches!(spec.3, Section::Code | Section::Prs | Section::Issues))
+}
+
+fn more_toggle(
+    current: Option<&'static str>,
+    open: bool,
+    palette: &Palette,
+    cx: &mut Context<AnvilApp>,
+) -> gpui::Stateful<Div> {
+    let caret = if open { "\u{25B4}" } else { "\u{25BE}" };
+    tab_base("tab-more", current.is_some(), palette)
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.ui.more_tabs.toggle();
+            cx.notify();
+        }))
+        .child(current.unwrap_or("More"))
+        .child(caret)
 }
 
 fn repo_tab_specs(
@@ -254,13 +279,13 @@ fn repo_tab_specs(
     let browse = state.capabilities.supports_browse();
     let has_stats = state.capabilities.supports_stats();
     let items: [(&str, &str, Option<u64>, Section, bool); 7] = [
-        ("tab-code", "code", None, Section::Code, browse),
-        ("tab-prs", "prs", open_prs, Section::Prs, true),
-        ("tab-issues", "issues", open_issues, Section::Issues, true),
-        ("tab-commits", "commits", None, Section::Commits, browse),
-        ("tab-branches", "branches", None, Section::Branches, true),
-        ("tab-stats", "stats", None, Section::Stats, has_stats),
-        ("tab-settings", "settings", None, Section::Settings, true),
+        ("tab-code", "Code", None, Section::Code, browse),
+        ("tab-prs", "PRs", open_prs, Section::Prs, true),
+        ("tab-issues", "Issues", open_issues, Section::Issues, true),
+        ("tab-commits", "Commits", None, Section::Commits, browse),
+        ("tab-branches", "Branches", None, Section::Branches, true),
+        ("tab-stats", "Stats", None, Section::Stats, has_stats),
+        ("tab-settings", "Settings", None, Section::Settings, true),
     ];
     items
         .into_iter()
@@ -300,7 +325,6 @@ fn repo_tab_route(repo: &str, section: Section) -> Route {
     }
 }
 
-/// Renders the thin language stats strip under the tab bar on repo pages (except Stats itself).
 #[must_use]
 pub(crate) fn render_stats_strip(
     app: &AnvilApp,
@@ -308,7 +332,7 @@ pub(crate) fn render_stats_strip(
     palette: &Palette,
     cx: &mut Context<AnvilApp>,
 ) -> AnyElement {
-    if !state.capabilities.supports_stats() || matches!(app.ui.route(), Route::Stats { .. }) {
+    if !state.capabilities.supports_stats() || !matches!(app.ui.route(), Route::Tree { .. }) {
         return div().into_any_element();
     }
     let Some(repo) = app.ui.route().repo() else {
@@ -354,15 +378,9 @@ pub(crate) fn render_stats_strip(
 }
 
 fn repo_default_stats<'a>(state: &'a AppState, repo: &str) -> Option<&'a StatsReport> {
-    let def = state
-        .repos
+    crate::model::controller::stats_slot(state, repo, None)?
         .data
-        .as_deref()?
-        .iter()
-        .find(|r| r.name == repo)?
-        .default_branch
-        .as_str();
-    state.repo(repo)?.stats.get(def)?.data.as_ref()
+        .as_ref()
 }
 
 fn render_stats_strip_legend(report: &StatsReport, palette: &Palette) -> Div {
@@ -416,45 +434,46 @@ fn tab_item(
     palette: &Palette,
     cx: &mut Context<AnvilApp>,
 ) -> gpui::Stateful<Div> {
-    let fg = if active {
-        hsla(palette.bg)
-    } else {
-        hsla(palette.accent)
+    let icon = match target.section() {
+        Some(Section::Repos) => Icon::Repo,
+        Some(Section::Events) => Icon::Activity,
+        Some(Section::Code) => Icon::Code,
+        Some(Section::Prs) => Icon::Pull,
+        Some(Section::Issues) => Icon::Issue,
+        Some(Section::Commits) => Icon::Commit,
+        Some(Section::Branches) => Icon::Branch,
+        Some(Section::Stats) => Icon::Stats,
+        Some(Section::Settings) => Icon::Settings,
+        None => Icon::Search,
     };
-    let bg = if active {
-        hsla(palette.accent)
-    } else {
-        hsla(crate::model::theme::RgbaColor::rgba(0, 0))
-    };
-    let mut el = div()
+    let fg = hsla(if active { palette.link } else { palette.mute });
+    tab_base(id, active, palette)
+        .on_click(cx.listener(move |this, _, _, cx| this.navigate(target.clone(), cx)))
+        .child(glyph(icon, fg, 16.))
+        .child(label)
+        .when_some(badge, |el, n| {
+            el.child(div().text_size(px(12.)).child(n.to_string()))
+        })
+}
+
+fn tab_base(id: &'static str, active: bool, palette: &Palette) -> gpui::Stateful<Div> {
+    let fg = hsla(if active { palette.link } else { palette.mute });
+    let hover = hsla(palette.card);
+    div()
         .id(SharedString::from(id))
-        .px(px(8.0))
-        .py(px(3.0))
-        .rounded(px(4.0))
-        .bg(bg)
-        .text_color(fg)
-        .text_size(px(12.0))
+        .px(px(10.))
+        .h(px(32.))
+        .rounded(px(8.))
+        .when(active, |el| el.bg(hsla(palette.link.with_alpha(0x20))))
+        .hover(move |el| el.bg(hover))
         .cursor_pointer()
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(4.0))
-        .on_click(cx.listener(move |this, _, _, cx| this.navigate(target.clone(), cx)))
-        .child(format!("[{label}]"));
-    if let Some(count) = badge {
-        let badge_color = if active {
-            hsla(palette.bg)
-        } else {
-            hsla(palette.bad)
-        };
-        el = el.child(
-            div()
-                .font_weight(FontWeight::BOLD)
-                .text_color(badge_color)
-                .child(count.to_string()),
-        );
-    }
-    el
+        .gap(px(6.))
+        .text_color(fg)
+        .text_size(px(14.))
+        .font_weight(FontWeight::MEDIUM)
 }
 
 const fn connection_indicator(
@@ -462,10 +481,10 @@ const fn connection_indicator(
     palette: &Palette,
 ) -> (crate::model::theme::RgbaColor, &'static str) {
     match state {
-        ConnectionState::Live => (palette.ok, "live"),
-        ConnectionState::Reconnecting => (palette.warn, "reconnecting"),
-        ConnectionState::Offline => (palette.bad, "offline"),
-        ConnectionState::Off => (palette.mute, "paused"),
+        ConnectionState::Live => (palette.ok, "Live"),
+        ConnectionState::Reconnecting => (palette.warn, "Reconnecting"),
+        ConnectionState::Offline => (palette.bad, "Offline"),
+        ConnectionState::Off => (palette.mute, "Paused"),
     }
 }
 
@@ -474,7 +493,6 @@ fn f32_pct(v: f64) -> f32 {
         return 0.0;
     }
     let clamped = v.min(100.0);
-    // Avoid `as` casts by formatting with fixed precision and parsing as f32.
     format!("{clamped:.2}").parse::<f32>().unwrap_or(0.0)
 }
 
@@ -485,4 +503,67 @@ fn ratio_pct(part: u64, total: u64) -> f64 {
     let p = f64::from(u32::try_from(part.min(u64::from(u32::MAX))).unwrap_or(u32::MAX));
     let t = f64::from(u32::try_from(total.min(u64::from(u32::MAX))).unwrap_or(u32::MAX));
     (p / t) * 100.0
+}
+
+fn history_buttons(app: &AnvilApp, palette: &Palette, cx: &mut Context<AnvilApp>) -> Div {
+    div()
+        .min_w_0()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap(px(4.))
+        .text_size(px(14.))
+        .child(
+            tool("nav-back", Icon::Back, "Back", palette)
+                .when(!app.ui.history.can_go_back(), |el| {
+                    el.opacity(0.4).cursor_default()
+                })
+                .on_click(cx.listener(|this, _, _, cx| this.go_back(cx))),
+        )
+        .child(
+            tool("nav-fwd", Icon::Forward, "Forward", palette)
+                .when(!app.ui.history.can_go_forward(), |el| {
+                    el.opacity(0.4).cursor_default()
+                })
+                .on_click(cx.listener(|this, _, _, cx| this.go_forward(cx))),
+        )
+}
+
+#[cfg(test)]
+mod tests {
+    use anvil_client::{AppState, Capabilities};
+
+    use super::{COMPACT_TABS_WIDTH, Section, partition_tabs, repo_tab_specs};
+
+    fn sections(specs: &[super::TabSpec]) -> Vec<Section> {
+        specs.iter().map(|spec| spec.3).collect()
+    }
+
+    #[test]
+    fn compact_repo_tabs_move_secondary_views_into_more() {
+        let state = AppState {
+            capabilities: Capabilities::new(["repos", "issues", "prs", "browse", "stats"], true),
+            ..AppState::default()
+        };
+        let specs = repo_tab_specs("anvil", &state);
+        let (wide, none) = partition_tabs(specs.clone(), false);
+        assert_eq!(wide.len(), 7);
+        assert_eq!(none.len(), 0);
+        let (primary, more) = partition_tabs(specs, true);
+        assert_eq!(
+            sections(&primary),
+            [Section::Code, Section::Prs, Section::Issues]
+        );
+        assert_eq!(
+            sections(&more),
+            [
+                Section::Commits,
+                Section::Branches,
+                Section::Stats,
+                Section::Settings
+            ]
+        );
+        assert!((COMPACT_TABS_WIDTH - 760.0).abs() < f32::EPSILON);
+    }
 }

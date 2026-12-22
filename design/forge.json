@@ -1,0 +1,320 @@
+{
+  "repos": [
+    {
+      "name": "atlas",
+      "path": "/fixture/atlas",
+      "default_branch": "staging",
+      "branches": [
+        "main",
+        "staging"
+      ],
+      "open_issues": 3,
+      "open_prs": 4
+    },
+    {
+      "name": "lighthouse",
+      "path": "/fixture/lighthouse",
+      "default_branch": "main",
+      "branches": [
+        "main",
+        "staging"
+      ],
+      "open_issues": 7,
+      "open_prs": 2
+    },
+    {
+      "name": "orbit",
+      "path": "/fixture/orbit",
+      "default_branch": "main",
+      "branches": [
+        "main",
+        "staging"
+      ],
+      "open_issues": 0,
+      "open_prs": 0
+    },
+    {
+      "name": "cache-tools",
+      "path": "/fixture/cache-tools",
+      "default_branch": "main",
+      "branches": [
+        "main",
+        "staging"
+      ],
+      "open_issues": 10,
+      "open_prs": 1
+    },
+    {
+      "name": "workbench",
+      "path": "/fixture/workbench",
+      "default_branch": "main",
+      "branches": [
+        "main",
+        "staging"
+      ],
+      "open_issues": 19,
+      "open_prs": 0
+    },
+    {
+      "name": "shared-runtime-and-documentation",
+      "path": "/fixture/shared-runtime-and-documentation",
+      "default_branch": "main",
+      "branches": [
+        "main",
+        "staging"
+      ],
+      "open_issues": 0,
+      "open_prs": 0
+    },
+    {
+      "name": "playground",
+      "path": "/fixture/playground",
+      "default_branch": "main",
+      "branches": [
+        "main",
+        "staging"
+      ],
+      "open_issues": 0,
+      "open_prs": 0
+    }
+  ],
+  "prs": [
+    {
+      "repo": "atlas",
+      "title": "Serialize writes to the offline cache",
+      "number": 14,
+      "issue": 7,
+      "state": "open",
+      "draft": false,
+      "head_branch": "feature/cache",
+      "base_branch": "staging",
+      "head_sha": "72da5e6000000000000000000000000000000000",
+      "labels": [
+        "bug",
+        "cache"
+      ],
+      "body": "## Changes\n\nKeep the **most recent `snapshot`**. Closes #7.\n\n- Serialize writers\n- Keep the previous file on failure\n\n```rust\nlet limit = cache_size();\n```",
+      "created_at": 30,
+      "updated_at": 85
+    },
+    {
+      "repo": "atlas",
+      "title": "Keep the selected branch when navigating back",
+      "number": 13,
+      "issue": null,
+      "state": "open",
+      "draft": false,
+      "head_branch": "fix/ordering",
+      "base_branch": "staging",
+      "head_sha": "684653f000000000000000000000000000000000",
+      "labels": [],
+      "body": "## Changes\n\nKeep the most recent snapshot. Closes #7.\n\n- Serialize writers\n- Keep the previous file on failure\n\n```rust\nlet limit = cache_size();\n```",
+      "created_at": 30,
+      "updated_at": 85
+    },
+    {
+      "repo": "atlas",
+      "title": "Show dependency holds in the queue",
+      "number": 12,
+      "issue": null,
+      "state": "open",
+      "draft": true,
+      "head_branch": "ui/queue",
+      "base_branch": "staging",
+      "head_sha": "ae8f137000000000000000000000000000000000",
+      "labels": [],
+      "body": "## Changes\n\nKeep the most recent snapshot. Closes #7.\n\n- Serialize writers\n- Keep the previous file on failure\n\n```rust\nlet limit = cache_size();\n```",
+      "created_at": 30,
+      "updated_at": 85
+    },
+    {
+      "repo": "atlas",
+      "title": "Preserve long file names on narrow screens without hiding failed checks",
+      "number": 11,
+      "issue": null,
+      "state": "open",
+      "draft": false,
+      "head_branch": "fix/long-branch-names-in-narrow-views",
+      "base_branch": "staging",
+      "head_sha": "8f951eb000000000000000000000000000000000",
+      "labels": [],
+      "body": "## Changes\n\nKeep the most recent snapshot. Closes #7.\n\n- Serialize writers\n- Keep the previous file on failure\n\n```rust\nlet limit = cache_size();\n```",
+      "created_at": 30,
+      "updated_at": 85
+    },
+    {
+      "repo": "atlas",
+      "title": "Add import diagnostics",
+      "number": 10,
+      "issue": null,
+      "state": "merged",
+      "draft": false,
+      "head_branch": "imports",
+      "base_branch": "staging",
+      "head_sha": "aeb8930000000000000000000000000000000000",
+      "labels": [],
+      "body": "## Changes\n\nKeep the most recent snapshot. Closes #7.\n\n- Serialize writers\n- Keep the previous file on failure\n\n```rust\nlet limit = cache_size();\n```",
+      "created_at": 30,
+      "updated_at": 85
+    },
+    {
+      "repo": "atlas",
+      "title": "Retire the legacy cache",
+      "number": 9,
+      "issue": null,
+      "state": "closed",
+      "draft": false,
+      "head_branch": "retire-cache",
+      "base_branch": "staging",
+      "head_sha": "551300b000000000000000000000000000000000",
+      "labels": [],
+      "body": "## Changes\n\nKeep the most recent snapshot. Closes #7.\n\n- Serialize writers\n- Keep the previous file on failure\n\n```rust\nlet limit = cache_size();\n```",
+      "created_at": 30,
+      "updated_at": 85
+    }
+  ],
+  "issues": [
+    {
+      "repo": "atlas",
+      "title": "Preserve the last valid snapshot",
+      "number": 7,
+      "state": "open",
+      "labels": [
+        "bug",
+        "cache",
+        "storage",
+        "reliability"
+      ],
+      "body": "The previous build can be newer than the pending write.\n\n## Steps\n\n1. Save the current state\n2. Reconnect\n\nSee `src/cache.rs` for the retry policy.",
+      "created_at": 22,
+      "updated_at": 30
+    },
+    {
+      "repo": "atlas",
+      "title": "Add a settings shortcut",
+      "number": 6,
+      "state": "open",
+      "labels": [],
+      "body": "The previous build can be newer than the pending write.\n\n## Steps\n\n1. Save the current state\n2. Reconnect\n\nSee `src/cache.rs` for the retry policy.",
+      "created_at": 22,
+      "updated_at": 30
+    },
+    {
+      "repo": "atlas",
+      "title": "Improve feedback for offline readers",
+      "number": 5,
+      "state": "open",
+      "labels": [],
+      "body": "The previous build can be newer than the pending write.\n\n## Steps\n\n1. Save the current state\n2. Reconnect\n\nSee `src/cache.rs` for the retry policy.",
+      "created_at": 22,
+      "updated_at": 30
+    },
+    {
+      "repo": "atlas",
+      "title": "Review the older deployment notes",
+      "number": 4,
+      "state": "closed",
+      "labels": [],
+      "body": "The previous build can be newer than the pending write.\n\n## Steps\n\n1. Save the current state\n2. Reconnect\n\nSee `src/cache.rs` for the retry policy.",
+      "created_at": 22,
+      "updated_at": 30
+    }
+  ],
+  "checks": {
+    "72da5e6000000000000000000000000000000000": [
+      {
+        "name": "build",
+        "state": "running",
+        "summary": "Testing cache writes"
+      },
+      {
+        "name": "format",
+        "state": "pass",
+        "summary": "No issues found"
+      }
+    ],
+    "684653f000000000000000000000000000000000": [
+      {
+        "name": "build",
+        "state": "fail",
+        "summary": "Retry order changed"
+      },
+      {
+        "name": "format",
+        "state": "pass",
+        "summary": "No issues found"
+      }
+    ],
+    "ae8f137000000000000000000000000000000000": [
+      {
+        "name": "build",
+        "state": "pending",
+        "summary": "Waiting for a runner"
+      }
+    ],
+    "8f951eb000000000000000000000000000000000": [
+      {
+        "name": "build",
+        "state": "pass",
+        "summary": "No issues found"
+      },
+      {
+        "name": "format",
+        "state": "success",
+        "summary": "Tests passed"
+      }
+    ]
+  },
+  "events": [
+    {
+      "kind": "check.updated",
+      "data": {
+        "name": "build",
+        "state": "running",
+        "sha": "72da5e6000000000000000000000000000000000"
+      }
+    },
+    {
+      "kind": "pr.opened",
+      "data": {
+        "number": 14,
+        "title": "Serialize writes to the offline cache",
+        "head": "feature/cache",
+        "base": "staging"
+      }
+    },
+    {
+      "kind": "issue.opened",
+      "data": {
+        "number": 7,
+        "title": "Preserve the last valid snapshot"
+      }
+    },
+    {
+      "kind": "pr.merged",
+      "data": {
+        "number": 10,
+        "sha": "aeb8930000000000000000000000000000000000",
+        "base": "staging"
+      }
+    },
+    {
+      "kind": "check.updated",
+      "data": {
+        "name": "unit tests",
+        "state": "fail",
+        "sha": "684653f000000000000000000000000000000000"
+      }
+    },
+    {
+      "kind": "pr.commented",
+      "data": {
+        "number": 14,
+        "file_path": "src/cache.rs",
+        "line": 3
+      }
+    }
+  ],
+  "source": "// Limit the local cache on first open.\nconst LIMIT: usize = 64;\n\npub fn cache_size() -> usize {\n    LIMIT\n}\n",
+  "diff": "diff --git a/src/cache.rs b/src/cache.rs\nindex 1204e03..4809e90 100644\n--- a/src/cache.rs\n+++ b/src/cache.rs\n@@ -1,4 +1,5 @@\n+const LIMIT: usize = 64;\n \n pub fn cache_size() -> usize {\n-    24\n+    LIMIT\n }\n"
+}

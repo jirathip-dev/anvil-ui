@@ -162,6 +162,248 @@ function checkSchemes(dist) {
   if (blocks.length !== 2) fail("dist/@/app.css", "expected clean dark and light fallback token blocks");
 }
 
+// ---------- code typography ----------
+
+function parseTopLevelCssRules(css) {
+  const clean = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const rules = [];
+  let i = 0;
+  let order = 0;
+  while (i < clean.length) {
+    while (i < clean.length && /\s/.test(clean[i])) i += 1;
+    if (i >= clean.length) break;
+    const open = clean.indexOf("{", i);
+    if (open === -1) break;
+    const header = clean.slice(i, open).trim();
+    let depth = 1;
+    let j = open + 1;
+    while (j < clean.length && depth > 0) {
+      if (clean[j] === "{") depth += 1;
+      else if (clean[j] === "}") depth -= 1;
+      j += 1;
+    }
+    const body = clean.slice(open + 1, j - 1);
+    i = j;
+    if (header.startsWith("@")) continue;
+    const decls = body
+      .split(";")
+      .map((d) => {
+        const idx = d.indexOf(":");
+        return idx === -1 ? null : [d.slice(0, idx).trim().toLowerCase(), d.slice(idx + 1).trim()];
+      })
+      .filter(Boolean);
+    for (const sel of header.split(",").map((s) => s.trim()).filter(Boolean)) {
+      rules.push({ sel, decls, order: order++ });
+    }
+  }
+  return rules;
+}
+
+function matchCompound(compound, el) {
+  if (/[:[\]]/.test(compound)) return false;
+  const parts = compound.split(".");
+  const tag = parts[0];
+  if (tag && tag !== "*" && tag.toLowerCase() !== el.tag) return false;
+  const classes = parts.slice(1);
+  return classes.every((c) => el.classes.includes(c));
+}
+
+function selectorMatches(sel, chain) {
+  const tokens = sel.replace(/\s*>\s*/g, " > ").trim().split(/\s+/);
+  let elIdx = chain.length - 1;
+  let tokIdx = tokens.length - 1;
+  if (!matchCompound(tokens[tokIdx], chain[elIdx])) return false;
+  tokIdx -= 1;
+  elIdx -= 1;
+  while (tokIdx >= 0) {
+    const direct = tokens[tokIdx] === ">";
+    if (direct) tokIdx -= 1;
+    if (tokIdx < 0 || elIdx < 0) return false;
+    if (direct) {
+      if (!matchCompound(tokens[tokIdx], chain[elIdx])) return false;
+      elIdx -= 1;
+    } else {
+      while (elIdx >= 0 && !matchCompound(tokens[tokIdx], chain[elIdx])) elIdx -= 1;
+      if (elIdx < 0) return false;
+      elIdx -= 1;
+    }
+    tokIdx -= 1;
+  }
+  return true;
+}
+
+function selectorSpecificity(sel) {
+  let ids = 0;
+  let cls = 0;
+  let tags = 0;
+  for (const part of sel.replace(/\s*>\s*/g, " ").trim().split(/\s+/)) {
+    if (!part || part === "*") continue;
+    ids += (part.match(/#[\w-]+/g) || []).length;
+    cls += (part.match(/\.[\w-]+/g) || []).length;
+    const tag = part.split(/[.#]/)[0];
+    if (tag && tag !== "*") tags += 1;
+  }
+  return [ids, cls, tags];
+}
+
+function compareWinner(a, b) {
+  for (let k = 0; k < 4; k += 1) {
+    if (a[k] !== b[k]) return a[k] - b[k];
+  }
+  return 0;
+}
+
+function resolveFontFamily(rules, chain) {
+  let winner = null;
+  for (const rule of rules) {
+    if (!selectorMatches(rule.sel, chain)) continue;
+    let declVal = null;
+    for (const [prop, val] of rule.decls) {
+      if (prop === "font-family" || prop === "font") declVal = val;
+    }
+    if (declVal === null) continue;
+    const key = [...selectorSpecificity(rule.sel), rule.order];
+    if (!winner || compareWinner(key, winner.key) >= 0) winner = { key, val: declVal };
+  }
+  if (!winner || /^inherit\b/i.test(winner.val)) {
+    return chain.length > 1 ? resolveFontFamily(rules, chain.slice(0, -1)) : "";
+  }
+  return winner.val;
+}
+
+export function checkCodeFonts(rootDir) {
+  const appCss = fs.readFileSync(path.join(rootDir, "dist/@/app.css"), "utf8");
+  const rules = parseTopLevelCssRules(appCss);
+  const body = { tag: "body", classes: [] };
+  const targets = [
+    ["table.code", [body, { tag: "table", classes: ["code"] }]],
+    ["table.code td", [body, { tag: "table", classes: ["code"] }, { tag: "td", classes: [] }]],
+    ["table.diff", [body, { tag: "table", classes: ["diff"] }]],
+    [".row.hit code", [body, { tag: "a", classes: ["row", "hit", "line"] }, { tag: "code", classes: [] }]],
+    [".row.hit .ln", [body, { tag: "a", classes: ["row", "hit", "line"] }, { tag: "span", classes: ["ln"] }]],
+    ["code", [body, { tag: "code", classes: [] }]],
+    ["pre", [body, { tag: "pre", classes: [] }]],
+    ["kbd", [body, { tag: "kbd", classes: [] }]],
+    [".sha", [body, { tag: "span", classes: ["sha"] }]],
+  ];
+  const out = [];
+  for (const [label, chain] of targets) {
+    const resolved = resolveFontFamily(rules, chain);
+    if (!/\bmonospace\b/i.test(resolved)) {
+      out.push(`dist/@/app.css: ${label} must resolve to a monospace font (got "${resolved || "unset"}")`);
+    }
+  }
+  return out;
+}
+
+// Web views and the shared client formatters must keep every short SHA out of body-font text so
+// surfaces can render it inside a `.sha` element (monospace under the system-ui body font). Flag
+// `short_sha` output (direct or via a `let` binding) flattened into a `format!` string, or borrowed
+// (`&short_sha(..)`) into another string-building call such as `format_num_tail`.
+function balancedArgs(src, open) {
+  let depth = 0;
+  for (let i = open; i < src.length; i++) {
+    if (src[i] === "(") depth++;
+    else if (src[i] === ")" && --depth === 0) return src.slice(open + 1, i);
+  }
+  return src.slice(open + 1);
+}
+
+export function checkShaMarkupSource(file, src) {
+  const code = src.replace(/\/\/.*$/gm, "");
+  const bound = [...code.matchAll(/let\s+(\w+)\s*=[^;]*\bshort_sha\b[^;]*;/g)].map((m) => m[1]);
+  const out = [];
+  for (const m of code.matchAll(/&\s*short_sha\s*\(/g)) {
+    const line = code.slice(0, m.index).split("\n").length;
+    out.push(`${file}:${line}: short SHA borrowed into a string-building call; expose it separately and render it in <span class="sha">`);
+  }
+  for (const m of code.matchAll(/\bformat!\s*\(/g)) {
+    const args = balancedArgs(code, m.index + m[0].length - 1);
+    const leaked = /\bshort_sha\b/.test(args)
+      ? "short_sha"
+      : bound.find((name) => new RegExp(`\\{${name}\\}|[,(]\\s*${name}\\b(?!\\s*\\.)`).test(args));
+    if (leaked) {
+      const line = code.slice(0, m.index).split("\n").length;
+      out.push(`${file}:${line}: short SHA (${leaked}) inside format!; render it in <span class="sha"> instead`);
+    }
+  }
+  return out;
+}
+
+// Shared client formatters whose output the surfaces render as body text (e.g. `describe_event`).
+const SHA_FORMATTER_SOURCES = ["crates/anvil-client/src/fmt.rs"];
+
+export function checkShaMarkup(rootDir) {
+  const web = walk(path.join(rootDir, "crates/anvil-web/src")).filter((f) => f.endsWith(".rs"));
+  const shared = SHA_FORMATTER_SOURCES.map((f) => path.join(rootDir, f));
+  return [...web, ...shared].flatMap((f) =>
+    checkShaMarkupSource(path.relative(rootDir, f), fs.readFileSync(f, "utf8")),
+  );
+}
+
+// The Search action on the full Search page focuses the page's own query field instead of opening
+// a redundant search sheet (issue #66). Keep `PAGE_SEARCH_INPUT` in `state.rs` in sync with the
+// `data-search` attribute `SearchView` renders, or the focus silently misses.
+export function checkPageSearchFocus(rootDir) {
+  const stateRel = "crates/anvil-web/src/state.rs";
+  const viewRel = "crates/anvil-web/src/views/search.rs";
+  const state = fs.readFileSync(path.join(rootDir, stateRel), "utf8");
+  const view = fs.readFileSync(path.join(rootDir, viewRel), "utf8");
+  const m = state.match(/PAGE_SEARCH_INPUT:\s*&str\s*=\s*"main input\[data-search=\\"(\w+)\\"\]"/);
+  if (!m) return [`${stateRel}: PAGE_SEARCH_INPUT must select "main input[data-search=\\"<kind>\\"]"`];
+  if (!view.includes(`data-search="${m[1]}"`)) {
+    return [`${viewRel}: SearchView must render data-search="${m[1]}" (targeted by PAGE_SEARCH_INPUT)`];
+  }
+  if (!/KeyAction::Search\s*=>\s*self\.trigger_search\(\)/.test(state)) {
+    return [`${stateRel}: KeyAction::Search must route through trigger_search() so the Search page focuses its field`];
+  }
+  return [];
+}
+
+// iOS uses system type for ordinary titles and prose and reserves `.anvilMono` for technical data
+// (issue #66). Flag `.anvilMono` applied directly to a title/summary/Markdown prose `Text`, or to
+// the stack that directly contains one.
+const IOS_PROSE_TEXT = /Text\((?:\w+\.)?(?:title|summary)\)|Text\(attributed\)/g;
+// Views whose attributed text is source code (diff lines), which stays monospace.
+const IOS_CODE_VIEWS = new Set(["DiffViewerView.swift"]);
+
+function modifiersAfter(src, from) {
+  const rest = src.slice(from);
+  const m = rest.match(/^(?:\s*\n?\s*\.[^\n]*)*/);
+  return m ? m[0] : "";
+}
+
+function enclosingBlockEnd(src, from) {
+  let depth = 0;
+  for (let i = from; i < src.length; i++) {
+    if (src[i] === "{") depth++;
+    else if (src[i] === "}" && --depth < 0) return i + 1;
+  }
+  return src.length;
+}
+
+export function checkIosProseFontsSource(file, src) {
+  const code = src.replace(/\/\/.*$/gm, "");
+  const out = [];
+  for (const m of code.matchAll(IOS_PROSE_TEXT)) {
+    const own = modifiersAfter(code, m.index + m[0].length);
+    const container = modifiersAfter(code, enclosingBlockEnd(code, m.index + m[0].length));
+    if (/\.anvilMono\(/.test(own) || /^\s*\.anvilMono\(/.test(container)) {
+      const line = code.slice(0, m.index).split("\n").length;
+      out.push(`${file}:${line}: ${m[0]} must use system type, not .anvilMono (reserve monospace for technical data)`);
+    }
+  }
+  return out;
+}
+
+export function checkIosProseFonts(rootDir) {
+  const dir = path.join(rootDir, "apple/AnvilUI/Sources");
+  if (!fs.existsSync(dir)) return [];
+  return walk(dir)
+    .filter((f) => f.endsWith(".swift") && !IOS_CODE_VIEWS.has(path.basename(f)))
+    .flatMap((f) => checkIosProseFontsSource(path.relative(rootDir, f), fs.readFileSync(f, "utf8")));
+}
+
 // ---------- run ----------
 
 function main() {
@@ -222,6 +464,10 @@ function main() {
   }
 
   checkSchemes(dist);
+  for (const p of checkCodeFonts(root)) problems.push(p);
+  for (const p of checkShaMarkup(root)) problems.push(p);
+  for (const p of checkPageSearchFocus(root)) problems.push(p);
+  for (const p of checkIosProseFonts(root)) problems.push(p);
 
   if (problems.length) {
     console.error(problems.map((p) => `check-ui: ${p}`).join("\n"));

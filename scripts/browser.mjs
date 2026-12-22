@@ -1,0 +1,365 @@
+// Run the committed WASM in a browser with isolated responses for every request.
+import {createRequire} from "node:module";
+import {readFileSync, mkdirSync} from "node:fs";
+import assert from "node:assert/strict";
+import {reply,fixture} from "./mock-forge.mjs";
+const playwright=createRequire(import.meta.url)(process.env.PLAYWRIGHT_CORE||"playwright-core");
+const [engine="chromium",w="390",colorScheme="dark"]=process.argv.slice(2);
+const width=Number(w);
+const mobile=width<760;
+const browser=await playwright[engine].launch({headless:true});
+const page=await browser.newPage({viewport:{width,height:mobile?844:900},isMobile:mobile,hasTouch:mobile,colorScheme,deviceScaleFactor:1});
+page.setDefaultTimeout(3500);
+const domain="https://forge.test";
+const state={writes:[],errors:[],fail:new Set()};
+page.on("pageerror",error=>state.errors.push(error.message));
+page.on("console",msg=>{if(msg.type()==="error"&&process.env.DEBUG_UI)console.log(msg.text().slice(0,260));});
+await page.addInitScript(()=>{
+  window.EventSource=class extends EventTarget {
+    constructor(url){super();this.url=url;window.stream=this;this.readyState=1;queueMicrotask(()=>{this.onopen?.(new Event("open"));});}
+    close(){this.readyState=2;}
+  };
+});
+await page.route("**/*",async route=>{
+  const req=route.request(),url=new URL(req.url()),p=url.pathname;
+  if(url.origin!==domain){state.errors.push("Unexpected origin "+url.origin);return route.abort();}
+  if(p.startsWith("/api/v1/")){
+    if(state.fail.has(p))return route.fulfill({status:503,json:{error:"Temporarily unavailable"}});
+    if(req.method()!=="GET"){
+      state.writes.push({method:req.method(),path:p,data:req.postDataJSON()});
+      if(state.pending)await state.pending;
+      if(state.acceptCreation && req.method()==="POST" && p==="/api/v1/repos/atlas/prs"){
+        return route.fulfill({status:201,json:{...fixture.prs[0],...req.postDataJSON(),number:14}});
+      }
+      return route.fulfill({status:409,json:{error:"Fixture is read-only"}});
+    }
+    const json=reply(url,state);
+    if(json===null){state.errors.push("Missing fixture "+p);return route.fulfill({status:404,json:{error:"Unknown fixture"}});}
+    return route.fulfill({json});
+  }
+  if(p.startsWith("/@/")&&/^\/@\/[a-zA-Z0-9_.-]+(\/[a-zA-Z0-9_.-]+)?$/.test(p)){
+    const contentType={js:"application/javascript",css:"text/css",wasm:"application/wasm",png:"image/png",svg:"image/svg+xml",json:"application/json",webmanifest:"application/manifest+json"}[p.split(".").at(-1)];
+    return route.fulfill({contentType,body:readFileSync("dist"+p)});
+  }
+  return route.fulfill({contentType:"text/html",body:readFileSync("dist/index.html")});
+});
+const pages={
+  repos:"/",activity:"/?view=events",search:"/?view=search&q=cache",code:"/atlas/tree/staging",
+  folder:"/atlas/tree/staging/src",file:"/atlas/blob/staging/src/cache.rs#L3",prs:"/atlas/pulls",allprs:"/atlas/pulls?all=1",
+  pr:"/atlas/pulls/14",files:"/atlas/pulls/14/files",checks:"/atlas/pulls/14/checks",failure:"/atlas/pulls/13/checks",
+  draft:"/atlas/pulls/12",merged:"/atlas/pulls/10",closed:"/atlas/pulls/9",
+  issues:"/atlas/issues",issue:"/atlas/issues/7",new:"/atlas/issues/new",commits:"/atlas/commits/staging",
+  commit:"/atlas/commit/"+fixture.prs[0].head_sha,branches:"/atlas/branches",compare:"/atlas/compare/main...staging",
+  stats:"/atlas/stats",protection:"/atlas/settings",localSearch:"/atlas/search?q=cache"
+};
+const settle=()=>page.evaluate(()=>new Promise(ok=>requestAnimationFrame(()=>requestAnimationFrame(ok))));
+async function snapshot(name,expectedError=false){
+  await settle();
+  if(process.env.CAPTURES){
+    mkdirSync(process.env.CAPTURES,{recursive:true});
+    await page.screenshot({path:process.env.CAPTURES+"/"+engine+width+"-"+colorScheme+"-"+name+".png"});
+  }
+  const metrics=await page.evaluate(()=>({
+    overflow:document.documentElement.scrollWidth-window.innerWidth,
+    errors:[...document.querySelectorAll(".err")].filter(e=>e.getClientRects().length).map(e=>e.innerText),
+    text:document.querySelector("main")?.innerText.replace(/\s+/g," ").slice(0,100)
+  }));
+  if(process.env.DEBUG_UI)console.log(name,metrics.overflow,metrics.errors.join(", "),metrics.text);
+  if(!process.env.DEBUG_UI){
+    assert(metrics.overflow<=1,name+" overflow "+metrics.overflow);
+    if(!expectedError)assert.deepEqual(metrics.errors,[],name+" error "+metrics.errors.join(", "));
+    assert.deepEqual(state.errors,[]);
+  }
+}
+const visit=async(name,shot=name,expectedError=false)=>{
+  await page.goto(domain+pages[name]);
+  await page.waitForFunction(()=>document.querySelector("main")?.innerText.trim().length>0);
+  await page.waitForLoadState("networkidle");
+  await snapshot(shot,expectedError);
+};
+const button=name=>page.getByRole("button",{name,exact:true});
+const sheet=page.locator(".sheet");
+const main=()=>page.locator("main").innerText();
+const pressEscape=async()=>{
+  await page.keyboard.press("Escape");
+  await sheet.waitFor({state:"hidden"});
+};
+async function withConfirmation(action,accept){
+  let seen=false;
+  page.once("dialog",async dialog=>{
+    seen=dialog.type()==="confirm";
+    await (accept?dialog.accept():dialog.dismiss());
+  });
+  await action();
+  await settle();
+  assert.ok(seen,"Expected a discard confirmation");
+}
+const outside=()=>page.locator(".scrim").click({position:{x:3,y:4}});
+async function checkSheets(){
+  await visit("repos");
+  await button("Preferences").click();
+  await sheet.waitFor();
+  await snapshot("prefs");
+  for(const choice of ["Light","Dark","System"]){
+    await button(choice).click();
+    await page.waitForFunction(mode=>document.documentElement.style.colorScheme===mode,
+      choice==="System"?colorScheme:choice.toLowerCase());
+  }
+  await pressEscape();
+  await button("Keyboard shortcuts").click();
+  await sheet.waitFor();
+  await snapshot("help");
+  await sheet.locator("h3").click();
+  assert.equal(await sheet.count(),1);
+  await outside();
+  await sheet.waitFor({state:"hidden"});
+  await visit("pr");
+  assert.match(await main(),/1 check pending/);
+  assert.ok(await page.locator(".syn-keyword").count(),"PR Markdown syntax");
+  assert.equal(await page.locator(".md strong code").first().textContent(),"snapshot");
+  assert(await page.locator("main").evaluate(root =>
+    root.querySelector(".card").getBoundingClientRect().top < root.querySelector(".md").getBoundingClientRect().top));
+  assert.equal(await page.locator(".working").count(),1,"one signal for current check");
+  await button("Quick search").click();
+  await page.locator(".sheet.find input").first().fill("cache");
+  await page.locator(".sheet.find").getByText("src/cache.rs",{exact:false}).first().waitFor();
+  await snapshot("find");
+  await pressEscape();
+  await page.keyboard.press("m");
+  await button("confirm merge").waitFor();
+  await snapshot("merge");
+  await pressEscape();
+  await button("Edit").click();
+  await button("save").waitFor();
+  await snapshot("editPR");
+  await button("cancel").click();
+  await visit("issues");
+  assert.match(await page.locator(".work").first().innerText(),/bug · cache\s+\+2/);
+  await visit("issue");
+  assert.match(await main(),/reliability/);
+  await button("Edit").click();
+  await button("save").waitFor();
+  await snapshot("editIssue");
+  await visit("files");
+  assert.ok(await page.locator(".syn-keyword").count(),"file diff syntax");
+  await page.locator("button.lc").first().click();
+  await page.getByPlaceholder(/comment on src/).fill("Review this line");
+  await snapshot("inline");
+  await button("cancel").click();
+  if(!mobile){
+    await button("split").click();
+    assert.ok(await page.locator(".syn-keyword").count(),"split diff syntax");
+    await snapshot("split");
+    await button("unified").click();
+  }
+  await visit("compare");
+  await button("promote staging → main").click();
+  const confirm=button("confirm promote");
+  await confirm.waitFor();
+  await snapshot("promote");
+  assert(await confirm.isDisabled());
+  await sheet.locator("input").fill("main ");
+  assert(await confirm.isDisabled());
+  await sheet.locator("input").fill("main");
+  assert(await confirm.isEnabled());
+  await withConfirmation(outside,false);
+  assert.equal(await sheet.locator("input").inputValue(),"main");
+  await withConfirmation(()=>page.keyboard.press("Escape"),true);
+  await sheet.waitFor({state:"hidden"});
+  await visit("draft");
+  assert.match(await main(),/Draft/);
+  assert.equal(await button("Merge").count(),0);
+  await page.keyboard.press("m");
+  await settle();
+  assert.equal(await sheet.count(),0,"A shortcut opened merge for a draft");
+  await visit("file");
+  assert.ok(await page.locator(".syn-keyword").count(),"file syntax");
+  assert.ok(await page.locator(".syn-comment").count(),"file comments");
+  assert.deepEqual(state.writes,[]);
+}
+async function checkMotion(){
+  await visit("checks");
+  const bars=page.locator(".working i");
+  assert.equal(await bars.count(),3);
+  await page.emulateMedia({reducedMotion:"reduce"});
+  await settle();
+  assert(await bars.evaluateAll(nodes=>nodes.every(n=>getComputedStyle(n).animationName==="none")));
+  await snapshot("reduceMotion");
+  await page.emulateMedia({reducedMotion:"no-preference"});
+  await page.evaluate(()=>window.stream.onerror?.(new Event("error")));
+  await settle();
+  assert.equal(await bars.count(),0,"stale connection");
+  state.age=46;
+  await visit("checks","stale");
+  assert.equal(await bars.count(),0,"expired check");
+  delete state.age;
+  state.checks=[{name:"queued",state:"pending",summary:"Awaiting runner"}];
+  await visit("pr","pending");
+  assert.equal(await bars.count(),0,"pending check");
+  delete state.checks;
+  state.fail.add("/api/v1/repos/atlas/checks/"+fixture.prs[0].head_sha);
+  await visit("pr","unavailable",true);
+  assert.match(await main(),/Checks unavailable/);
+  assert.equal(await bars.count(),0);
+  state.fail.clear();
+}
+async function checkBackGuard(){
+  await visit("issues");
+  await page.locator(".repo-tabs a").getByText("Issues",{exact:true}).click();
+  await settle();
+  await page.evaluate(()=>history.back());
+  await settle();
+  assert.equal(page.url(),domain+pages.issues);
+  await page.locator(".repo-tabs a").getByText("PRs",{exact:true}).click();
+  await page.waitForURL(domain+pages.prs);
+  await button("New PR").click();
+  const source=page.getByLabel("Source",{exact:true});
+  await source.waitFor();
+  await source.selectOption("feature/cache");
+  await withConfirmation(()=>page.evaluate(()=>history.back()),false);
+  await page.waitForURL(domain+pages.prs);
+  await settle();
+  assert.equal(page.url(),domain+pages.prs);
+  assert.equal(await source.inputValue(),"feature/cache");
+  await withConfirmation(()=>page.evaluate(()=>history.back()),true);
+  await page.waitForURL(domain+pages.issues);
+  await sheet.waitFor({state:"hidden"});
+  await page.evaluate(()=>history.forward());
+  await page.waitForURL(domain+pages.prs);
+  await page.waitForFunction(()=>[...document.querySelectorAll("main .work")].some(row=>/failed/.test(row.innerText)));
+  await page.evaluate(()=>history.back());
+  await page.waitForURL(domain+pages.issues);
+  await page.waitForLoadState("networkidle");
+}
+async function checkLabelCount(){
+  state.issueLabels=["needs-design-review-before-release","performance-regression-investigation","ui","docs"];
+  await visit("issues","labels");
+  delete state.issueLabels;
+  const count=page.locator("main .work .facts .count").first();
+  assert.equal(await count.innerText(),"+2");
+  const fits=await count.evaluate(el=>{
+    const box=el.getBoundingClientRect(),facts=el.parentElement.getBoundingClientRect();
+    return el.scrollWidth<=el.clientWidth&&box.right<=facts.right+0.5&&box.width>0;
+  });
+  assert.ok(fits,"The hidden-label count must stay fully visible");
+}
+async function checkFragmentBackGuard(){
+  await visit("prs");
+  for(const hash of ["one","two"]){
+    await page.evaluate(next=>{location.hash=next;},hash);
+    await page.waitForURL(domain+pages.prs+"#"+hash);
+    await settle();
+  }
+  await button("New PR").click();
+  const source=page.getByLabel("Source",{exact:true});
+  await source.waitFor();
+  await source.selectOption("feature/cache");
+  let prompts=0;
+  const dismiss=dialog=>{prompts+=1;setTimeout(()=>void dialog.dismiss(),250);};
+  page.on("dialog",dismiss);
+  await page.evaluate(()=>history.back());
+  await page.waitForTimeout(1200);
+  await settle();
+  page.off("dialog",dismiss);
+  assert.equal(prompts,1,"Rejecting Back between fragments must prompt once");
+  assert.equal(page.url(),domain+pages.prs+"#two");
+  assert.equal(await source.inputValue(),"feature/cache");
+  await withConfirmation(()=>page.evaluate(()=>history.back()),true);
+  await page.waitForURL(domain+pages.prs+"#one");
+  await sheet.waitFor({state:"hidden"});
+  await page.waitForFunction(()=>[...document.querySelectorAll("main .work")].some(row=>/failed/.test(row.innerText)));
+  await page.waitForLoadState("networkidle");
+}
+async function checkNewPR(){
+  await visit("prs");
+  assert.equal(await page.locator("main svg.sb").count(),0);
+  assert.match(await page.locator("main .work").nth(1).innerText(),/1 failed/);
+  assert.equal(await page.locator(".work .age").count(),await page.locator(".work").count());
+  if(mobile){
+    await page.getByLabel("More repository views").selectOption("/atlas/branches");
+    await page.waitForURL(domain+pages.branches);
+    await page.locator(".repo-tabs a").getByText("PRs",{exact:true}).click();
+    await page.waitForURL(domain+pages.prs);
+  }
+  await button("New PR").click();
+  const source=page.getByLabel("Source",{exact:true});
+  const title=page.getByPlaceholder("Title",{exact:true});
+  const linked=page.getByPlaceholder("Linked issue # (optional)");
+  const create=button("Create PR");
+  await source.waitFor();
+  assert.equal(await source.inputValue(),"");
+  assert.equal(await page.getByLabel("Target",{exact:true}).inputValue(),"staging");
+  assert(await create.isDisabled());
+  await snapshot("newpr");
+  await title.fill("Check the latest snapshot");
+  await source.selectOption("staging");
+  assert(await create.isDisabled());
+  await source.selectOption("feature/cache");
+  await linked.fill("7x");
+  assert(await create.isDisabled());
+  await linked.fill("#7");
+  await sheet.locator("textarea").fill("Keep the **latest**.");
+  await button("preview").click();
+  await sheet.locator("strong,b").getByText("latest").first().waitFor();
+  await snapshot("preview");
+  await withConfirmation(()=>page.keyboard.press("Escape"),false);
+  assert.equal(await source.inputValue(),"feature/cache");
+  await withConfirmation(()=>button("Cancel").click(),true);
+  await button("New PR").click();
+  assert.equal(await source.inputValue(),"");
+  assert.equal(await title.inputValue(),"Check the latest snapshot");
+  await source.selectOption("feature/cache");
+  assert(await create.isEnabled());
+  let release;
+  state.pending=new Promise(resolve=>{release=resolve;});
+  await create.click();
+  await button("Creating…").waitFor();
+  assert(await source.isDisabled(),"Source stays locked while the request is pending");
+  assert(await page.getByLabel("Target",{exact:true}).isDisabled(),"Target stays locked while the request is pending");
+  await outside();
+  await page.keyboard.press("Escape");
+  assert.equal(await sheet.count(),1,"submission is still pending");
+  release();
+  delete state.pending;
+  await page.locator(".sheet .err").waitFor();
+  assert.equal(await linked.inputValue(),"#7");
+  assert.equal(await sheet.locator("textarea").inputValue(),"Keep the **latest**.");
+  await snapshot("formError",true);
+  state.acceptCreation=true;
+  await create.click();
+  await page.waitForURL(domain+pages.pr);
+  await sheet.waitFor({state:"hidden"});
+  await button("Merge").waitFor();
+  await page.waitForLoadState("networkidle");
+  assert.equal(state.writes.length,2);
+  for(const {method,path,data} of state.writes){
+    assert.equal(method,"POST");
+    assert.equal(path,"/api/v1/repos/atlas/prs");
+    assert.deepEqual(data,{title:"Check the latest snapshot",body:"Keep the **latest**.",actor:"ui",issue:7,head_branch:"feature/cache",base_branch:"staging"});
+  }
+  await visit("prs");
+  await button("New PR").click();
+  assert.equal(await title.inputValue(),"");
+  assert.equal(await linked.inputValue(),"");
+}
+try{
+  const selected=process.env.VIEWS?.split(",")||Object.keys(pages);
+  for(const name of selected){
+    await visit(name);
+    if(name==="stats"){
+      assert.match(await main(),/Rust/,"The Stats tab must resolve the default branch");
+      assert.match(await main(),/src\/cache\.rs/,"The Stats report must render its file data");
+    }
+  }
+  assert.deepEqual(state.writes,[]);
+  if(!process.env.VIEWS || process.env.TEST_SHEETS) {
+    await checkSheets();
+    await checkMotion();
+    await checkBackGuard();
+    await checkFragmentBackGuard();
+    await checkLabelCount();
+    await checkNewPR();
+  }
+  assert.deepEqual(state.errors,[]);
+  console.log("ok",engine,width,colorScheme,selected.length,"routes",state.writes.length?"plus sheets, checks and mock writes":"");
+}finally{await browser.close();}

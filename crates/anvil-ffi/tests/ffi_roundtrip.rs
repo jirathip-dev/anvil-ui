@@ -1,13 +1,12 @@
-//! End-to-end tests exercising `anvil-ffi`'s exported `UniFFI` surface.
-
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anvil_ffi::helpers::{
     anchor_of_diff_line, build_split_rows, classify_check, group_pr_inline_comments,
-    is_protected_merge_base, parse_mirror_leak_hits, parse_protection_list, parse_unified_diff,
-    promotion_pair_for_compare, sort_check_runs, summarize_check_runs,
+    is_protected_merge_base, next_scheme_choice, normalize_scheme_choice, parse_mirror_leak_hits,
+    parse_protection_list, parse_unified_diff, promotion_pair_for_compare, scheme_display_name,
+    sort_check_runs, summarize_check_runs, validate_pr_edit,
 };
 use anvil_ffi::models::{
     FfiCheckClass, FfiCheckRun, FfiDiffSide, FfiIssueComment, FfiLineAnchor, FfiPromotionStep,
@@ -199,6 +198,33 @@ fn exported_pure_helpers_roundtrip_cleanly() {
         parse_mirror_leak_hits("potential secret leak detected: .env; key.pem".into()),
         Some(vec![".env".into(), "key.pem".into()])
     );
+    assert_eq!(normalize_scheme_choice("github-dark".into()), "clean-dark");
+    assert_eq!(normalize_scheme_choice("paper".into()), "clean-light");
+    assert_eq!(normalize_scheme_choice("auto".into()), "auto");
+    assert_eq!(next_scheme_choice("auto".into()), "clean-light");
+    assert_eq!(next_scheme_choice("paper".into()), "clean-dark");
+    assert_eq!(next_scheme_choice("github-dark".into()), "auto");
+    assert_eq!(scheme_display_name("auto".into()), "System");
+    assert_eq!(scheme_display_name("paper".into()), "Light");
+    assert_eq!(scheme_display_name("github-dark".into()), "Dark");
+}
+
+#[test]
+fn exported_pr_edit_validation_keeps_only_changed_fields() {
+    let edit = |title: &str, body: &str| {
+        validate_pr_edit("Fix".into(), "body".into(), title.into(), body.into())
+    };
+    let unchanged = edit("  Fix ", "body");
+    assert_eq!(
+        (unchanged.title, unchanged.body, unchanged.error),
+        (None, None, None)
+    );
+    let renamed = edit(" Fix cache ", "body");
+    assert_eq!(renamed.title.as_deref(), Some("Fix cache"));
+    assert_eq!(renamed.body, None);
+    let blank = edit("   ", "new");
+    assert_eq!(blank.error.as_deref(), Some("Enter a PR title"));
+    assert_eq!((blank.title, blank.body), (None, None));
 }
 
 #[test]
@@ -325,14 +351,12 @@ async fn ffi_client_async_actions_observer_sse_and_promote_work_end_to_end() {
     assert_eq!((diff.total_additions, diff.total_deletions), (1, 1));
     assert_eq!(diff.files.len(), 1);
 
-    // Protected base merge refuses without matching typed confirmation before hitting HTTP.
     let refused = client
         .merge_pr("demo".into(), 4, "main".into(), "wrong".into())
         .await
         .unwrap_err();
     assert!(matches!(refused, FfiError::InvalidInput { .. }));
 
-    // One-click promote invokes PromoteListener and succeeds with exact typed confirmation.
     let promo_listener = Arc::new(TestPromoteListener {
         steps: Mutex::new(Vec::new()),
     });
@@ -368,11 +392,24 @@ async fn ffi_client_async_actions_observer_sse_and_promote_work_end_to_end() {
 }
 
 #[tokio::test]
+async fn ffi_update_pr_refuses_a_blank_title_in_the_shared_client() {
+    let (url, _tick_tx, server_task) = start_mini_server().await;
+    let client = AnvilFfiClient::new(url, "ios-app".into(), None).unwrap();
+    let blank = client
+        .update_pr("demo".into(), 4, Some("   ".into()), None)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(blank, FfiError::InvalidInput { ref message } if message == "Enter a PR title")
+    );
+    server_task.abort();
+}
+
+#[tokio::test]
 async fn ffi_merge_pr_verifies_base_branch_and_events_keep_global_snapshot_isolated() {
     let (url, _tick_tx, server_task) = start_mini_server().await;
     let client = AnvilFfiClient::new(url, "ios-app".into(), None).unwrap();
 
-    // PR #4 targets "main", so claiming base_branch="staging" with empty confirmation fails.
     let mismatch = client
         .merge_pr("demo".into(), 4, "staging".into(), String::new())
         .await
@@ -383,7 +420,6 @@ async fn ffi_merge_pr_verifies_base_branch_and_events_keep_global_snapshot_isola
     assert_eq!(global.first().map(|e| e.seq), Some(42));
     assert_eq!(client.snapshot().events.first().map(|e| e.seq), Some(42));
 
-    // Loading a repo-scoped event feed must not clobber the global snapshot's event feed.
     let scoped = client.list_events(Some("demo".into()), 25).await.unwrap();
     assert_eq!(scoped.first().map(|e| e.seq), Some(99));
     assert_eq!(client.snapshot().events.first().map(|e| e.seq), Some(42));
@@ -427,7 +463,6 @@ async fn ffi_promote_propagates_compare_error_and_cancel_releases_observer() {
 
     let client = AnvilFfiClient::new(format!("http://{addr}"), "ios-app".into(), None).unwrap();
 
-    // 1. promote must propagate /compare failure rather than opening a PR with empty commits.
     let err = client
         .promote(
             "demo".into(),
@@ -441,8 +476,6 @@ async fn ffi_promote_propagates_compare_error_and_cancel_releases_observer() {
     assert!(matches!(err, FfiError::Http { status: 500, .. }));
     assert_eq!(pr_creates.load(Ordering::SeqCst), 0);
 
-    // 2. StreamSubscription::cancel() immediately releases Rust's strong reference to StateObserver
-    //    even while the subscription handle itself is still retained.
     let observer = Arc::new(TestObserver {
         snapshots: Mutex::new(Vec::new()),
         notify: Notify::new(),

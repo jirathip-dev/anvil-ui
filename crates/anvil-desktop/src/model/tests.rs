@@ -1,5 +1,3 @@
-//! Unit and in-process HTTP integration tests for the platform-independent `model` layer.
-
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -23,15 +21,17 @@ use super::config::{
     parse_launch, save_prefs,
 };
 use super::controller::{
-    ActiveSheet, UiState, inline_comment_draft_key, issue_comment_draft_key, issue_edit_keys,
-    issue_new_keys, repo_settings_keys, validate_mirror_push,
+    ActiveSheet, MoreTabs, UiState, inline_comment_draft_key, issue_comment_draft_key,
+    issue_edit_keys, issue_new_keys, repo_settings_keys, validate_mirror_push,
 };
 use super::fmt::{
     ago, day, describe_event, filter_matches, format_count, format_pct, format_size,
     match_segments, parse_labels, plural, short_sha,
 };
 use super::highlight::{SyntaxLang, TokenKind, highlight_diff_line, highlight_line};
-use super::keys::{GO_CHORD_TIMEOUT_MS, GoTarget, KeyAction, KeyInput, KeyState, step};
+use super::keys::{
+    GO_CHORD_TIMEOUT_MS, GoTarget, KeyAction, KeyInput, KeyState, SearchTarget, step,
+};
 use super::route::{NavHistory, PrTab, Route, Section};
 use super::theme::Palette;
 
@@ -96,7 +96,7 @@ fn config_cli_and_env_precedence_and_token_redaction() {
 }
 
 #[test]
-fn config_temporary_overrides_are_not_persisted() {
+fn config_temporary_overrides_are_not_persisted() -> Result<(), &'static str> {
     let saved = Prefs {
         server_url: "http://saved.local:4100".to_owned(),
         actor: "saved-actor".to_owned(),
@@ -105,7 +105,7 @@ fn config_temporary_overrides_are_not_persisted() {
     let args = vec!["--url".to_owned(), "http://other.local:9000".to_owned()];
     let Ok(CliOutcome::Run(cfg)) = parse_launch(&args, None, None, Some("env-actor"), saved, None)
     else {
-        panic!("parse_launch should succeed");
+        return Err("parse_launch should succeed");
     };
     let dir = unique_test_dir("overrides");
     let path = dir.join("prefs.json");
@@ -113,17 +113,15 @@ fn config_temporary_overrides_are_not_persisted() {
     assert_eq!(ui.effective_server_url(), "http://other.local:9000");
     assert_eq!(ui.effective_actor(), "env-actor");
 
-    // Changing theme/diff must persist theme/diff without saving temporary CLI/env overrides.
     ui.prefs.scheme = SchemeChoice::Paper;
     ui.prefs.diff = DiffMode::Split;
     assert!(save_prefs(&path, &ui.prefs).is_ok());
     let reloaded = load_prefs(&path);
     assert_eq!(reloaded.server_url, "http://saved.local:4100");
     assert_eq!(reloaded.actor, "saved-actor");
-    assert_eq!(reloaded.scheme, SchemeChoice::Paper);
+    assert_eq!(reloaded.scheme, SchemeChoice::CleanLight);
     assert_eq!(reloaded.diff, DiffMode::Split);
 
-    // Explicitly saving a new URL persists URL while keeping untouched actor override temporary.
     ui.set_persisted_server_url("http://explicit.local:4200".into());
     assert_eq!(ui.effective_server_url(), "http://explicit.local:4200");
     assert_eq!(ui.effective_actor(), "env-actor");
@@ -132,6 +130,7 @@ fn config_temporary_overrides_are_not_persisted() {
     assert_eq!(reloaded2.server_url, "http://explicit.local:4200");
     assert_eq!(reloaded2.actor, "saved-actor");
     drop(std::fs::remove_dir_all(&dir));
+    Ok(())
 }
 
 #[test]
@@ -152,7 +151,13 @@ fn prefs_roundtrip_and_sanitization() {
     );
     assert!(save_prefs(&path, &prefs).is_ok());
     let loaded = load_prefs(&path);
-    assert_eq!(loaded, prefs);
+    assert_eq!(
+        loaded,
+        Prefs {
+            scheme: SchemeChoice::CleanLight,
+            ..prefs.clone()
+        }
+    );
 
     let out_of_range = Prefs {
         collapse_lines: MAX_COLLAPSE_LINES + 99,
@@ -210,12 +215,10 @@ fn keyboard_shortcuts_match_web_ui_and_merge_invariant() {
     assert_eq!(act, None);
     let (ks, act) = step(ks, &mk("p", 500), GO_CHORD_TIMEOUT_MS);
     assert_eq!(act, Some(KeyAction::Go(GoTarget::Prs)));
-    // Expired g-chord (> 1200ms) falls through to single-key binding (`p` -> FileStep(-1)).
     let (ks, act) = step(ks, &mk("g", 1000), GO_CHORD_TIMEOUT_MS);
     assert_eq!(act, None);
     let (ks, act) = step(ks, &mk("p", 3000), GO_CHORD_TIMEOUT_MS);
     assert_eq!(act, Some(KeyAction::FileStep(-1)));
-    // `m` strictly opens the merge sheet, never executes a merge.
     let (ks, act) = step(ks, &mk("m", 3100), GO_CHORD_TIMEOUT_MS);
     assert_eq!(act, Some(KeyAction::OpenMergeSheet));
     assert_eq!(
@@ -230,7 +233,6 @@ fn keyboard_shortcuts_match_web_ui_and_merge_invariant() {
         step(ks, &mk("3", 3400), GO_CHORD_TIMEOUT_MS).1,
         Some(KeyAction::Tab(PrTab::Checks))
     );
-    // Typing suppresses single-key shortcuts, but Escape still fires.
     let typing_m = KeyInput {
         typing: true,
         ..mk("m", 3500)
@@ -360,14 +362,38 @@ fn syntax_highlighter_tokens_and_emphasis_overlay() {
 }
 
 #[test]
+fn dismiss_only_top_sheet_and_never_lose_an_active_confirmation() {
+    let mut ui = UiState::new(Prefs::default(), LaunchOverrides::default());
+    for sheet in [ActiveSheet::Promote, ActiveSheet::Merge] {
+        ui.open_sheet(sheet);
+        ui.typed_confirm = "main".into();
+        ui.busy = Some(super::controller::BusyAction::Merge);
+        ui.request_dismiss();
+        assert!(!ui.confirm_close);
+        assert_eq!(ui.sheet, Some(sheet));
+        ui.busy = None;
+        ui.request_dismiss();
+        assert!(ui.confirm_close);
+        ui.request_dismiss();
+        assert_eq!(ui.typed_confirm, "main");
+        assert!(!ui.confirm_close);
+        ui.request_dismiss();
+        assert!(ui.close_sheet_if(sheet));
+        assert_eq!(ui.typed_confirm, "");
+        assert!(ui.sheet.is_none());
+    }
+}
+
+#[test]
 fn ui_state_sheet_guard_and_mirror_push_validation() {
     let mut ui = UiState::new(Prefs::default(), LaunchOverrides::default());
     ui.open_sheet(ActiveSheet::Merge);
     ui.typed_confirm = "main".into();
+    ui.more_tabs.toggle();
+    assert_eq!(ui.more_tabs, MoreTabs::Open);
     assert!(!ui.close_sheet_if(ActiveSheet::Settings));
     assert_eq!(ui.sheet, Some(ActiveSheet::Merge));
     ui.open_sheet(ActiveSheet::Settings);
-    // Late merge completion must not close an unrelated active sheet.
     assert!(!ui.close_sheet_if(ActiveSheet::Merge));
     assert_eq!(ui.sheet, Some(ActiveSheet::Settings));
     assert!(ui.close_sheet_if(ActiveSheet::Settings));
@@ -388,16 +414,32 @@ fn ui_state_sheet_guard_and_mirror_push_validation() {
 }
 
 #[test]
+fn search_action_focuses_page_field_on_search_route_instead_of_opening_sheet() {
+    let mut ui = UiState::new(Prefs::default(), LaunchOverrides::default());
+    assert_eq!(ui.search_target(true), SearchTarget::OpenSheet);
+    assert_eq!(ui.search_target(false), SearchTarget::Unavailable);
+    assert!(ui.navigate(Route::Search {
+        repo: Some("anvil".into()),
+        query: "fn main".into(),
+    }));
+    assert_eq!(ui.search_target(true), SearchTarget::FocusPage);
+    assert_eq!(ui.search_target(false), SearchTarget::Unavailable);
+}
+
+#[test]
 fn ui_state_navigation_collapse_drafts_and_go_targets() {
     let mut ui = UiState::new(Prefs::default(), LaunchOverrides::default());
     ui.open_sheet(ActiveSheet::Merge);
     ui.typed_confirm = "main".into();
+    ui.more_tabs.toggle();
+    assert_eq!(ui.more_tabs, MoreTabs::Open);
     assert!(ui.navigate(Route::Prs {
         repo: "anvil".into(),
         all: false
     }));
     assert!(ui.sheet.is_none());
     assert_eq!(ui.typed_confirm, "");
+    assert_eq!(ui.more_tabs, MoreTabs::Closed);
     assert!(ui.is_diff_file_open("a.rs", 50, false));
     assert!(!ui.is_diff_file_open("big.rs", 500, false));
     assert!(ui.is_diff_file_open("big.rs", 500, true));
@@ -477,7 +519,10 @@ fn add_tracker_routes(
             "/api/v1/repos/demo/prs",
             get(move || async move { mock_list_prs(open_prs_in_list) }).post(mock_create_pr),
         )
-        .route("/api/v1/repos/demo/prs/4", get(mock_get_pr))
+        .route(
+            "/api/v1/repos/demo/prs/4",
+            get(mock_get_pr).patch(mock_patch_pr),
+        )
         .route("/api/v1/repos/demo/prs/4/comments", get(mock_pr_comments))
         .route("/api/v1/repos/demo/prs/4/diff", get(mock_pr_diff))
         .route(
@@ -829,6 +874,17 @@ async fn mock_pr_diff() -> Json<Value> {
     }))
 }
 
+async fn mock_patch_pr(Json(patch): Json<Value>) -> Json<Value> {
+    let mut pr = sample_pr_json();
+    if let Some(fields) = pr.as_object_mut() {
+        for (field, marker) in [("title", "server title"), ("body", "server body")] {
+            let value = patch.get(field).cloned().unwrap_or_else(|| json!(marker));
+            fields.insert(field.to_owned(), value);
+        }
+    }
+    Json(pr)
+}
+
 async fn mock_create_pr() -> Json<Value> {
     Json(sample_pr_json())
 }
@@ -891,15 +947,15 @@ fn mock_global_search(
     }))
 }
 
-struct MockServer {
+pub(super) struct MockServer {
     rt: tokio::runtime::Runtime,
-    addr: std::net::SocketAddr,
+    pub(super) addr: std::net::SocketAddr,
     merge_calls: Arc<AtomicUsize>,
     search_calls: Arc<AtomicUsize>,
     search_rx: mpsc::UnboundedReceiver<String>,
 }
 
-fn spawn_mock_server(list_features: bool, open_prs_in_list: bool) -> Option<MockServer> {
+pub(super) fn spawn_mock_server(list_features: bool, open_prs_in_list: bool) -> Option<MockServer> {
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -933,14 +989,10 @@ fn spawn_mock_server(list_features: bool, open_prs_in_list: bool) -> Option<Mock
 }
 
 #[test]
-fn backend_bootstrap_mutations_and_promote_against_mock_server() {
-    let Some(server) = spawn_mock_server(true, false) else {
-        panic!("mock server failed to start");
-    };
-    let Ok(backend) = DesktopBackend::connect(ClientConfig::new(format!("http://{}", server.addr)))
-    else {
-        panic!("backend failed to connect");
-    };
+fn backend_bootstrap_mutations_and_promote_against_mock_server() -> Result<(), &'static str> {
+    let server = spawn_mock_server(true, false).ok_or("mock server failed to start")?;
+    let backend = DesktopBackend::connect(ClientConfig::new(format!("http://{}", server.addr)))
+        .map_err(|_| "backend failed to connect")?;
 
     let created = backend.block_on(backend.create_issue(
         "demo",
@@ -966,9 +1018,8 @@ fn backend_bootstrap_mutations_and_promote_against_mock_server() {
     );
 
     assert!(MergeConfirmation::build("main", "wrong", None).is_err());
-    let Ok(confirmed) = MergeConfirmation::build("main", "main", Some("tester".into())) else {
-        panic!("valid confirmation must succeed");
-    };
+    let confirmed = MergeConfirmation::build("main", "main", Some("tester".into()))
+        .map_err(|_| "valid confirmation must succeed")?;
     let commits = vec![CommitSummary {
         sha: "abc1234567".into(),
         short_sha: "abc1234".into(),
@@ -992,6 +1043,7 @@ fn backend_bootstrap_mutations_and_promote_against_mock_server() {
 
     drop(backend);
     drop(server);
+    Ok(())
 }
 
 fn browse_test_routes() -> Vec<Route> {
@@ -1107,10 +1159,26 @@ fn assert_global_and_search_loaded(s: &anvil_client::AppState) {
     }
 }
 
-fn assert_repo_slices_loaded(s: &anvil_client::AppState) {
-    let Some(r) = s.repo("demo") else {
-        panic!("demo repo state should be populated");
-    };
+#[test]
+fn stats_route_uses_repo_default_and_honors_explicit_refs() -> Result<(), serde_json::Error> {
+    use super::controller::stats_ref;
+    let mut state = anvil_client::AppState::default();
+    assert_eq!(stats_ref(&state, "sample", None), None);
+    state.repos.data = Some(serde_json::from_value(json!([{
+        "name":"sample", "default_branch":"staging", "path":"sample.git",
+        "branches":["main","staging"], "open_issues":0, "open_prs":0
+    }]))?);
+    assert_eq!(stats_ref(&state, "sample", None), Some("staging"));
+    assert_eq!(stats_ref(&state, "sample", Some("")), Some("staging"));
+    assert_eq!(stats_ref(&state, "sample", Some("main")), Some("main"));
+    assert_eq!(stats_ref(&state, "unloaded", None), None);
+    Ok(())
+}
+
+fn assert_repo_slices_loaded(s: &anvil_client::AppState) -> Result<(), &'static str> {
+    let r = s
+        .repo("demo")
+        .ok_or("demo repo state should be populated")?;
     assert!(r.trees.get("main").and_then(|t| t.data.as_ref()).is_some());
     assert!(
         r.blobs
@@ -1149,14 +1217,16 @@ fn assert_repo_slices_loaded(s: &anvil_client::AppState) {
             .and_then(|c| c.data.as_ref())
             .is_some()
     );
-    let Some(pr) = r.pr_details.get(&4) else {
-        panic!("PR #4 detail should be populated");
-    };
+    let pr = r
+        .pr_details
+        .get(&4)
+        .ok_or("PR #4 detail should be populated")?;
     assert!(pr.pr.data.is_some() && pr.comments.data.is_some() && pr.diff_raw.data.is_some());
     assert!(r.issues.open.data.is_some());
-    let Some(issue) = r.issue_details.get(&10) else {
-        panic!("issue #10 detail should be populated");
-    };
+    let issue = r
+        .issue_details
+        .get(&10)
+        .ok_or("issue #10 detail should be populated")?;
     assert!(issue.issue.data.is_some() && issue.comments.data.is_some());
     assert!(
         r.stats
@@ -1165,17 +1235,14 @@ fn assert_repo_slices_loaded(s: &anvil_client::AppState) {
             .is_some()
     );
     assert!(r.protection.data.is_some());
+    Ok(())
 }
 
 #[test]
-fn backend_route_fetching_covers_all_routes() {
-    let Some(server) = spawn_mock_server(true, true) else {
-        panic!("mock server failed to start");
-    };
-    let Ok(backend) = DesktopBackend::connect(ClientConfig::new(format!("http://{}", server.addr)))
-    else {
-        panic!("backend failed to connect");
-    };
+fn backend_route_fetching_covers_all_routes() -> Result<(), &'static str> {
+    let server = spawn_mock_server(true, true).ok_or("mock server failed to start")?;
+    let backend = DesktopBackend::connect(ClientConfig::new(format!("http://{}", server.addr)))
+        .map_err(|_| "backend failed to connect")?;
 
     backend.block_on(async {
         backend.bootstrap_route(&Route::Repos).await;
@@ -1186,11 +1253,12 @@ fn backend_route_fetching_covers_all_routes() {
 
     backend.read_state(|s| {
         assert_global_and_search_loaded(s);
-        assert_repo_slices_loaded(s);
-    });
+        assert_repo_slices_loaded(s)
+    })?;
 
     drop(backend);
     drop(server);
+    Ok(())
 }
 
 fn assert_reconnect_loads_route(
@@ -1198,7 +1266,7 @@ fn assert_reconnect_loads_route(
     events: &mut mpsc::UnboundedReceiver<BackendEvent>,
     addr: std::net::SocketAddr,
     route: &Route,
-) {
+) -> Result<(), &'static str> {
     assert!(
         backend
             .reconnect(ClientConfig::new(format!("http://{addr}")))
@@ -1222,42 +1290,36 @@ fn assert_reconnect_loads_route(
         assert!(s.capabilities.supports_browse());
         assert!(s.capabilities.supports_stats());
         assert!(s.capabilities.supports_protection());
-        let Some(r) = s.repo("demo") else {
-            panic!("repo state should exist after reconnect bootstrap");
-        };
+        let r = s
+            .repo("demo")
+            .ok_or("repo state should exist after reconnect bootstrap")?;
         match route {
             Route::Tree { .. } => {
                 assert!(r.trees.get("main").and_then(|t| t.data.as_ref()).is_some());
             }
-            Route::Stats { .. } => {
+            Route::Stats { repo, git_ref } => {
                 assert!(
-                    r.stats
-                        .get("main")
-                        .and_then(|st| st.data.as_ref())
+                    super::controller::stats_slot(s, repo, git_ref.as_deref())
+                        .and_then(|slot| slot.data.as_ref())
                         .is_some()
                 );
             }
             Route::Settings { .. } => assert!(r.protection.data.is_some()),
             _ => {}
         }
-    });
+        Ok(())
+    })
 }
 
 #[test]
-fn backend_reconnect_repopulates_capability_gated_routes() {
-    let Some(modern) = spawn_mock_server(true, true) else {
-        panic!("modern mock server failed to start");
-    };
-    let Some(legacy) = spawn_mock_server(false, true) else {
-        panic!("legacy mock server failed to start");
-    };
-    let Ok(backend) = DesktopBackend::connect(ClientConfig::new(format!("http://{}", modern.addr)))
-    else {
-        panic!("backend failed to connect");
-    };
-    let Some(mut events) = backend.take_event_receiver() else {
-        panic!("event receiver should be available");
-    };
+fn backend_reconnect_repopulates_capability_gated_routes() -> Result<(), &'static str> {
+    let modern = spawn_mock_server(true, true).ok_or("modern mock server failed to start")?;
+    let legacy = spawn_mock_server(false, true).ok_or("legacy mock server failed to start")?;
+    let backend = DesktopBackend::connect(ClientConfig::new(format!("http://{}", modern.addr)))
+        .map_err(|_| "backend failed to connect")?;
+    let mut events = backend
+        .take_event_receiver()
+        .ok_or("event receiver should be available")?;
 
     for route in [
         Route::Tree {
@@ -1272,10 +1334,9 @@ fn backend_reconnect_repopulates_capability_gated_routes() {
             repo: "demo".into(),
         },
     ] {
-        assert_reconnect_loads_route(&backend, &mut events, modern.addr, &route);
+        assert_reconnect_loads_route(&backend, &mut events, modern.addr, &route)?;
     }
 
-    // Legacy servers without `/health` `features` must also probe capabilities and populate Tree.
     assert_reconnect_loads_route(
         &backend,
         &mut events,
@@ -1284,22 +1345,19 @@ fn backend_reconnect_repopulates_capability_gated_routes() {
             repo: "demo".into(),
             rest: None,
         },
-    );
+    )?;
 
     drop(backend);
     drop(legacy);
     drop(modern);
+    Ok(())
 }
 
 #[test]
-fn backend_search_debounce_coalesces_rapid_keystrokes() {
-    let Some(mut server) = spawn_mock_server(true, true) else {
-        panic!("mock server failed to start");
-    };
-    let Ok(backend) = DesktopBackend::connect(ClientConfig::new(format!("http://{}", server.addr)))
-    else {
-        panic!("backend failed to connect");
-    };
+fn backend_search_debounce_coalesces_rapid_keystrokes() -> Result<(), &'static str> {
+    let mut server = spawn_mock_server(true, true).ok_or("mock server failed to start")?;
+    let backend = DesktopBackend::connect(ClientConfig::new(format!("http://{}", server.addr)))
+        .map_err(|_| "backend failed to connect")?;
 
     let delay = Duration::from_millis(40);
     for partial in ["h", "he", "hel", "hell", "hello"] {
@@ -1315,7 +1373,6 @@ fn backend_search_debounce_coalesces_rapid_keystrokes() {
     assert_eq!(first_query.as_deref(), Some("hello"));
     assert_eq!(server.search_calls.load(Ordering::SeqCst), 1);
 
-    // Clearing the query cancels any pending debounced search.
     backend.schedule_search_after(Some("demo".into()), "cancelled", delay);
     backend.schedule_search_after(Some("demo".into()), "   ", delay);
     backend.schedule_search_after(Some("demo".into()), "final", delay);
@@ -1330,6 +1387,7 @@ fn backend_search_debounce_coalesces_rapid_keystrokes() {
 
     drop(backend);
     drop(server);
+    Ok(())
 }
 
 #[test]
@@ -1363,4 +1421,183 @@ fn gpui_launch_detaches_open_window_and_activates_app() {
             && ui_src.contains("cx.quit()"),
         "launch() must quit cleanly when the last window closes"
     );
+}
+
+fn extract_fn_body<'a>(src: &'a str, marker: &str) -> Option<&'a str> {
+    let start = src.find(marker)?;
+    let tail = &src[start..];
+    let open_rel = tail.find('{')?;
+    let mut depth = 0usize;
+    let mut end_rel = tail.len();
+    for (idx, ch) in tail[open_rel..].char_indices() {
+        match ch {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    end_rel = open_rel + idx + 1;
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    Some(&tail[..end_rel])
+}
+
+const DESKTOP_MONO_TARGETS: &[(&str, &str, &str)] = &[
+    (
+        "code.rs",
+        include_str!("../ui/code.rs"),
+        "fn render_blob_code_lines(",
+    ),
+    (
+        "code.rs",
+        include_str!("../ui/code.rs"),
+        "fn render_tree_header(",
+    ),
+    (
+        "code.rs",
+        include_str!("../ui/code.rs"),
+        "fn render_tree_entries(",
+    ),
+    (
+        "diffview.rs",
+        include_str!("../ui/diffview.rs"),
+        "fn render_hunk(",
+    ),
+    (
+        "diffview.rs",
+        include_str!("../ui/diffview.rs"),
+        "fn render_unified_line(",
+    ),
+    (
+        "diffview.rs",
+        include_str!("../ui/diffview.rs"),
+        "fn render_split_row(",
+    ),
+    (
+        "markdown.rs",
+        include_str!("../ui/markdown.rs"),
+        "fn render_code_block(",
+    ),
+    (
+        "commits.rs",
+        include_str!("../ui/commits.rs"),
+        "fn render_commit(",
+    ),
+    (
+        "commits.rs",
+        include_str!("../ui/commits.rs"),
+        "fn render_commit_meta(",
+    ),
+    (
+        "commits.rs",
+        include_str!("../ui/commits.rs"),
+        "fn render_commit_rows(",
+    ),
+    (
+        "commits.rs",
+        include_str!("../ui/commits.rs"),
+        "fn render_branch_row(",
+    ),
+    (
+        "meta.rs",
+        include_str!("../ui/meta.rs"),
+        "fn render_line_match(",
+    ),
+    (
+        "meta.rs",
+        include_str!("../ui/meta.rs"),
+        "fn render_stats_header(",
+    ),
+    (
+        "meta.rs",
+        include_str!("../ui/meta.rs"),
+        "fn render_mirror_card(",
+    ),
+    (
+        "prs.rs",
+        include_str!("../ui/prs.rs"),
+        "fn render_closed_merge_box(",
+    ),
+    ("prs.rs", include_str!("../ui/prs.rs"), "fn rail_link_kv("),
+    (
+        "prs.rs",
+        include_str!("../ui/prs.rs"),
+        "fn render_pr_checks(",
+    ),
+    (
+        "sheets.rs",
+        include_str!("../ui/sheets.rs"),
+        "fn render_help_sheet(",
+    ),
+    (
+        "sheets.rs",
+        include_str!("../ui/sheets.rs"),
+        "fn render_promote_progress(",
+    ),
+    (
+        "repos.rs",
+        include_str!("../ui/repos.rs"),
+        "fn render_event_summary(",
+    ),
+    (
+        "prs.rs",
+        include_str!("../ui/prs.rs"),
+        "fn render_pr_timeline(",
+    ),
+];
+
+#[test]
+fn desktop_typography_uses_system_sans_root_and_mono_for_code_views() {
+    let style_src = include_str!("../ui/style.rs");
+    assert!(
+        style_src.contains("const UI_FONT: &str = \".SystemUIFont\";"),
+        "desktop style must define UI_FONT using GPUI's macOS system sans font"
+    );
+    assert!(
+        style_src.contains("const MONO_FONT: &str = \"SF Mono\";"),
+        "desktop style must define MONO_FONT for code/diff/SHA/search views"
+    );
+
+    let root_render = extract_fn_body(include_str!("../ui/mod.rs"), "fn render(");
+    assert!(
+        root_render
+            .is_some_and(|b| b.contains(".font_family(UI_FONT)") && !b.contains("MONO_FONT")),
+        "desktop root view must apply system sans UI_FONT and not MONO_FONT"
+    );
+
+    for (name, src) in [
+        ("shell.rs", include_str!("../ui/shell.rs")),
+        ("issues.rs", include_str!("../ui/issues.rs")),
+        ("input.rs", include_str!("../ui/input.rs")),
+    ] {
+        assert!(
+            !src.contains("MONO_FONT"),
+            "ordinary UI chrome module {name} must inherit UI_FONT and not use MONO_FONT"
+        );
+    }
+    let repos_src = include_str!("../ui/repos.rs");
+    for fn_sig in ["fn render_repos(", "fn render_repo_row("] {
+        assert!(
+            extract_fn_body(repos_src, fn_sig).is_some_and(|b| !b.contains("MONO_FONT")),
+            "repos.rs `{fn_sig}` must stay in system sans UI_FONT"
+        );
+    }
+
+    for (file, src, fn_sig) in DESKTOP_MONO_TARGETS {
+        assert!(
+            extract_fn_body(src, fn_sig).is_some_and(|b| b.contains(".font_family(MONO_FONT)")),
+            "{file} `{fn_sig}` must apply .font_family(MONO_FONT)"
+        );
+    }
+
+    let diff_src = include_str!("../ui/diffview.rs");
+    for fn_sig in ["fn render_file_header(", "fn render_inline_thread("] {
+        assert!(
+            extract_fn_body(diff_src, fn_sig).is_some_and(|b| !b.contains("MONO_FONT")),
+            "diffview.rs `{fn_sig}` must stay in system sans UI_FONT"
+        );
+    }
 }

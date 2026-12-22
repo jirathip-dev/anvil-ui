@@ -1,10 +1,9 @@
-//! Safe pure-Rust Markdown subset parser shared across Web, Desktop, and iOS.
-//!
-//! Raw HTML is treated as plain text and only `http://`, `https://`, `mailto:`, `#fragment`, and
-//! safe relative repository links are parsed as clickable links (`javascript:`, `data:`, etc. stay
-//! plain text).
+pub mod display;
+mod emphasis;
 
 use std::collections::{BTreeSet, HashMap};
+
+use emphasis::{EmphasisIndex, Links};
 
 /// Context for resolving `#123` issue/PR autolinks, short-SHA commit links, and relative paths.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -13,8 +12,7 @@ pub struct MdContext {
     pub git_ref: Option<String>,
     pub base_dir: String,
     pub commits_enabled: bool,
-    /// Optional set of known directory names/paths in the current tree so relative README links
-    /// without trailing `/` still resolve to `tree` instead of `blob`.
+    /// Optional set of known directory names/paths in the current tree so relative README links without trailing `/` still resolve to `tree` instead of `blob`.
     pub known_dirs: BTreeSet<String>,
 }
 
@@ -57,31 +55,31 @@ pub enum MdSpan {
 
 /// One item in a bullet, numbered, or task list.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MdListItem {
+pub struct MdListItem<S = MdSpan> {
     pub checked: Option<bool>,
-    pub spans: Vec<MdSpan>,
+    pub spans: Vec<S>,
 }
 
 /// Top-level block emitted by [`parse_markdown`].
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum MdBlock {
+pub enum MdBlock<S = MdSpan> {
     Heading {
         level: u8,
-        spans: Vec<MdSpan>,
+        spans: Vec<S>,
     },
-    Paragraph(Vec<MdSpan>),
+    Paragraph(Vec<S>),
     CodeBlock {
         lang: String,
         code: String,
     },
-    Blockquote(Vec<MdSpan>),
+    Blockquote(Vec<S>),
     List {
         ordered: bool,
-        items: Vec<MdListItem>,
+        items: Vec<MdListItem<S>>,
     },
     Table {
-        headers: Vec<Vec<MdSpan>>,
-        rows: Vec<Vec<Vec<MdSpan>>>,
+        headers: Vec<Vec<S>>,
+        rows: Vec<Vec<Vec<S>>>,
     },
     Rule,
 }
@@ -383,6 +381,7 @@ impl InlineCodeIndex {
 pub fn parse_inlines(text: &str, ctx: &MdContext) -> Vec<MdSpan> {
     let inline_codes = InlineCodeIndex::build(text);
     let mut links = LinkIndex::build(text, ctx);
+    let mut emphasis = EmphasisIndex::build(text);
     let mut out = Vec::new();
     let mut buf = String::new();
     let mut idx = 0;
@@ -411,7 +410,9 @@ pub fn parse_inlines(text: &str, ctx: &MdContext) -> Vec<MdSpan> {
             }
             continue;
         }
-        if let Some((span, consumed)) = try_inline_token(rest, idx, text, &mut links, ctx) {
+        if let Some((span, consumed)) =
+            try_inline_token(rest, idx, text, &mut links, &mut emphasis, ctx)
+        {
             flush_text(&mut out, &mut buf);
             out.push(span);
             idx += consumed;
@@ -440,25 +441,6 @@ fn at_word_boundary(offset: usize, full: &str) -> bool {
             .is_some_and(|c| !c.is_alphanumeric() && c != '_')
 }
 
-fn try_emphasis_token(rest: &str, offset: usize, full: &str) -> Option<(MdSpan, usize)> {
-    if rest.starts_with("**") {
-        return try_delimited(rest, "**", MdSpan::Bold);
-    }
-    if rest.starts_with("__") {
-        return try_delimited(rest, "__", MdSpan::Bold);
-    }
-    if rest.starts_with("~~") {
-        return try_delimited(rest, "~~", MdSpan::Strikethrough);
-    }
-    if rest.starts_with('*') && !rest.starts_with("* ") {
-        return try_delimited(rest, "*", MdSpan::Italic);
-    }
-    if rest.starts_with('_') && !rest.starts_with("_ ") && at_word_boundary(offset, full) {
-        return try_delimited(rest, "_", MdSpan::Italic);
-    }
-    None
-}
-
 fn try_angle_autolink(rest: &str, ctx: &MdContext) -> Option<(MdSpan, usize)> {
     let close = rest.find('>')?;
     let inner = rest.get(1..close)?;
@@ -480,9 +462,10 @@ fn try_inline_token(
     offset: usize,
     full: &str,
     links: &mut LinkIndex,
+    emphasis: &mut EmphasisIndex,
     ctx: &MdContext,
 ) -> Option<(MdSpan, usize)> {
-    if let Some(hit) = try_emphasis_token(rest, offset, full) {
+    if let Some(hit) = emphasis.try_token(full, offset, &mut Links { index: links, ctx }) {
         return Some(hit);
     }
     if rest.starts_with('[')
@@ -506,16 +489,6 @@ fn try_inline_token(
         }
     }
     None
-}
-
-fn try_delimited(rest: &str, delim: &str, build: fn(String) -> MdSpan) -> Option<(MdSpan, usize)> {
-    let after = rest.strip_prefix(delim)?;
-    let end = after.find(delim)?;
-    if end == 0 {
-        return None;
-    }
-    let inner = after.get(..end)?;
-    Some((build(inner.to_owned()), delim.len() * 2 + end))
 }
 
 const MAX_URL_LEN: usize = 2048;
@@ -884,9 +857,6 @@ impl CodeSpanIndex {
         let mut builder = CodeSpanBuilder::new(text, destinations);
         for (run, prev_end) in runs.into_iter().zip(prev_ends).rev() {
             builder.maybe_record(run.start, run.len, run.line);
-            // Outside a code span, a backslash before `>=2` backticks escapes only the first
-            // backtick, so the label scanner lands on `run.start + 1` with length `run.len - 1`.
-            // Inside a code span, backslashes are literal, so `next_by_len` only stores raw runs.
             if run.len >= 2
                 && run.start.checked_sub(1).and_then(|prev| bytes.get(prev)) == Some(&b'\\')
             {
@@ -1047,8 +1017,6 @@ impl<'a> CodeSpanBuilder<'a> {
             && next.is_none_or(|n| n.start > close_bracket)
     }
 
-    /// Returns true when pairing a label's backtick run with `next.start` stays inside one link
-    /// label rather than swallowing an independent link boundary or stranding an unclosed label.
     fn is_valid_label_code_span(
         &mut self,
         body_start: usize,
@@ -1489,7 +1457,6 @@ fn resolve_link_target(url: &str, ctx: &MdContext) -> Option<MdLinkTarget> {
     if has_allowed_scheme(url) {
         return Some(MdLinkTarget::External(url.to_owned()));
     }
-    // Reject any other scheme (e.g. `javascript:`, `data:`, `vbscript:`).
     if url.contains(':') {
         return None;
     }
@@ -1594,7 +1561,6 @@ fn try_sha_autolink(rest: &str, ctx: &MdContext) -> Option<(MdSpan, usize)> {
         return None;
     }
     let sha = rest.get(..hex_len)?;
-    // Require at least one digit so English words like "decaded" don't become commit links.
     if !sha.bytes().any(|b| b.is_ascii_digit()) {
         return None;
     }

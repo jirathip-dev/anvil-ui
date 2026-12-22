@@ -1,6 +1,3 @@
-//! Browser `fetch` + `EventSource` transport for [`crate::AnvilClient`] on
-//! `wasm32-unknown-unknown`.
-
 use serde::de::DeserializeOwned;
 use tokio::sync::{mpsc, oneshot, watch};
 use wasm_bindgen::closure::Closure;
@@ -19,12 +16,6 @@ use crate::http::{
 };
 use crate::sse::{ConnectionState, ReconnectBackoff, StreamUpdate};
 
-/// RAII timeout guard for a single browser `fetch` request + response body read.
-///
-/// Wires an [`AbortController`] signal into `RequestInit` and schedules a single `window.setTimeout`
-/// deadline. When the deadline fires, it calls `controller.abort()` (cancelling both in-flight
-/// fetch headers and active `ReadableStream` body reads) and flips the `watch` channel so awaited
-/// futures wake immediately. Dropping the guard clears the timer and aborts any unfinished fetch.
 struct FetchDeadline {
     window: Window,
     controller: AbortController,

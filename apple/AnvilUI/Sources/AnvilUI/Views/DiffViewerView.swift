@@ -31,7 +31,7 @@ public struct DiffInlineCommentConfig {
 /// Uses `AnvilFFI` (`buildSplitRows`, `anchorOfDiffLine`, `groupPrInlineComments`) for all diff domain logic.
 public struct DiffViewerView: View {
     @Environment(\.anvilPalette) private var palette
-    @Environment(\.horizontalSizeClass) private var sizeClass
+    @State private var isWide = false
 
     let store: AnvilAppStore
     let files: [FfiDiffFile]
@@ -56,14 +56,6 @@ public struct DiffViewerView: View {
         self.truncated = truncated
         self.focusFile = focusFile
         self.inlineConfig = inlineConfig
-    }
-
-    private var isWide: Bool {
-        #if os(macOS)
-        return true
-        #else
-        return sizeClass == .regular
-        #endif
     }
 
     private var effectiveMode: AnvilDiffMode {
@@ -116,7 +108,7 @@ public struct DiffViewerView: View {
 
                 if truncated {
                     Text("diff truncated by the server")
-                        .anvilMono(12, weight: .semibold)
+                        .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(palette.amber)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .anvilCard(palette, highlighted: palette.amber.opacity(0.6))
@@ -127,6 +119,7 @@ public struct DiffViewerView: View {
                 }
             }
         }
+        .onGeometryChange(for: Bool.self) { $0.size.width >= 620 } action: { isWide = $0 }
     }
 
     private func fileTitle(_ file: FfiDiffFile) -> String {
@@ -202,7 +195,7 @@ public struct DiffViewerView: View {
                     Button(expanded ? "Hide" : "Show \(AnvilFormatter.count(linesCount))") {
                         openOverrides[file.path] = !expanded
                     }
-                    .anvilMono(11, weight: .semibold)
+                    .font(.caption.weight(.semibold))
                     .buttonStyle(.bordered)
                 }
             }
@@ -234,19 +227,19 @@ public struct DiffViewerView: View {
     }
 
     private func unifiedFileBody(_ file: FfiDiffFile) -> some View {
-        ScrollView(.horizontal, showsIndicators: true) {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(file.hunks.enumerated()), id: \.offset) { _, hunk in
-                    hunkHeaderRow(hunk.header)
-                    ForEach(Array(hunk.lines.enumerated()), id: \.offset) { _, line in
-                        if line.kind == .noNewline {
-                            noNewlineRow(line.text)
-                        } else {
-                            let anchor = anchorOfDiffLine(path: file.path, line: line)
-                            unifiedLineRow(line: line, anchor: anchor)
-                            if let anchor {
-                                inlineSlot(for: anchor)
-                            }
+        // A horizontal scroll view proposes an unbounded width to the lazy stack,
+        // which can collapse the source column to a single glyph. Wrap in the file width.
+        LazyVStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(file.hunks.enumerated()), id: \.offset) { _, hunk in
+                hunkHeaderRow(hunk.header)
+                ForEach(Array(hunk.lines.enumerated()), id: \.offset) { _, line in
+                    if line.kind == .noNewline {
+                        noNewlineRow(line.text)
+                    } else {
+                        let anchor = anchorOfDiffLine(path: file.path, line: line)
+                        unifiedLineRow(path: file.path, line: line, anchor: anchor)
+                        if let anchor {
+                            inlineSlot(for: anchor)
                         }
                     }
                 }
@@ -266,9 +259,9 @@ public struct DiffViewerView: View {
                         let leftAnchor = row.left.flatMap { anchorOfDiffLine(path: file.path, line: $0) }
                         let rightAnchor = row.right.flatMap { anchorOfDiffLine(path: file.path, line: $0) }
                         HStack(spacing: 0) {
-                            splitHalf(line: row.left, isLeft: true, anchor: leftAnchor)
+                            splitHalf(path: file.path, line: row.left, isLeft: true, anchor: leftAnchor)
                             Divider().overlay(palette.line)
-                            splitHalf(line: row.right, isLeft: false, anchor: rightAnchor)
+                            splitHalf(path: file.path, line: row.right, isLeft: false, anchor: rightAnchor)
                         }
                         if row.left == row.right, let rightAnchor {
                             inlineSlot(for: rightAnchor)
@@ -301,7 +294,7 @@ public struct DiffViewerView: View {
             .padding(.vertical, 3)
     }
 
-    private func unifiedLineRow(line: FfiDiffLine, anchor: FfiLineAnchor?) -> some View {
+    private func unifiedLineRow(path: String, line: FfiDiffLine, anchor: FfiLineAnchor?) -> some View {
         HStack(alignment: .top, spacing: 6) {
             if let inlineConfig, inlineConfig.canAdd, let anchor {
                 Button {
@@ -309,6 +302,7 @@ public struct DiffViewerView: View {
                     inlineError = nil
                 } label: {
                     Image(systemName: "plus.circle")
+                        .accessibilityLabel("Comment on line \(anchor.line)")
                         .font(.system(size: 11))
                         .foregroundStyle(palette.link)
                 }
@@ -327,7 +321,7 @@ public struct DiffViewerView: View {
                 .anvilMono(12, weight: .bold)
                 .foregroundStyle(signColor(for: line.kind))
                 .frame(width: 12)
-            diffLineText(line)
+            diffLineText(line, path: path)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, 8)
@@ -335,7 +329,7 @@ public struct DiffViewerView: View {
         .background(rowBackground(for: line.kind))
     }
 
-    private func splitHalf(line: FfiDiffLine?, isLeft: Bool, anchor: FfiLineAnchor?) -> some View {
+    private func splitHalf(path: String, line: FfiDiffLine?, isLeft: Bool, anchor: FfiLineAnchor?) -> some View {
         HStack(alignment: .top, spacing: 6) {
             if let line {
                 let showPlus = (inlineConfig?.canAdd ?? false) && !(isLeft && line.kind == .context)
@@ -345,6 +339,7 @@ public struct DiffViewerView: View {
                         inlineError = nil
                     } label: {
                         Image(systemName: "plus.circle")
+                            .accessibilityLabel("Comment on line \(anchor.line)")
                             .font(.system(size: 11))
                             .foregroundStyle(palette.link)
                     }
@@ -355,7 +350,7 @@ public struct DiffViewerView: View {
                     .anvilMono(11)
                     .foregroundStyle(palette.mute)
                     .frame(minWidth: 32, alignment: .trailing)
-                diffLineText(line)
+                diffLineText(line, path: path)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 Spacer()
@@ -367,26 +362,11 @@ public struct DiffViewerView: View {
         .background(line.map { rowBackground(for: $0.kind) } ?? palette.card.opacity(0.45))
     }
 
-    private func diffLineText(_ line: FfiDiffLine) -> some View {
-        let attributed: AttributedString = {
-            guard let span = line.emphasis,
-                  span.start < span.end,
-                  let startIdx = line.text.index(line.text.startIndex, offsetBy: Int(span.start), limitedBy: line.text.endIndex),
-                  let endIdx = line.text.index(line.text.startIndex, offsetBy: Int(span.end), limitedBy: line.text.endIndex)
-            else {
-                return AttributedString(line.text.isEmpty ? " " : line.text)
-            }
-            var out = AttributedString(String(line.text[..<startIdx]))
-            var mid = AttributedString(String(line.text[startIdx..<endIdx]))
-            mid.backgroundColor = line.kind == .add ? palette.addEmphasis : palette.delEmphasis
-            out += mid
-            out += AttributedString(String(line.text[endIdx...]))
-            return out
-        }()
-        return Text(attributed)
+    private func diffLineText(_ line: FfiDiffLine, path: String) -> some View {
+        Text(palette.source(line.text, path: path, emphasis: line.emphasis, added: line.kind == .add))
             .anvilMono(12)
-            .foregroundStyle(palette.fg)
             .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     @ViewBuilder
@@ -413,7 +393,7 @@ public struct DiffViewerView: View {
                             .foregroundStyle(palette.fg)
                         if showLocation, let side = comment.side, let line = comment.line {
                             Text("on \(side) line \(line)")
-                                .anvilMono(11)
+                                .font(.system(size: 11))
                                 .foregroundStyle(palette.mute)
                         }
                         Text("· \(AnvilFormatter.ago(comment.createdAt))")
@@ -446,15 +426,15 @@ public struct DiffViewerView: View {
                 activeAnchor = nil
                 inlineError = nil
             }
-            .anvilMono(12)
+            .font(.subheadline)
             .buttonStyle(.bordered)
             .disabled(inlineBusy)
 
             Button("Comment") {
                 Task { await submitInline(anchor: anchor, draftKey: draftKey, config: config) }
             }
-            .anvilMono(12, weight: .semibold)
-            .buttonStyle(.borderedProminent)
+            .font(.subheadline.weight(.semibold))
+            .anvilPrimary()
             .disabled(inlineBusy || store.draft(for: draftKey).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
         .padding(8)

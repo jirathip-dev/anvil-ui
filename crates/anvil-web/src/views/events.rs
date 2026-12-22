@@ -1,5 +1,4 @@
-//! Global live event stream view (`/?view=events`).
-
+use crate::components::{Icon, icon};
 use anvil_client::{CheckClass, ago, describe_event};
 use leptos::prelude::*;
 
@@ -42,10 +41,11 @@ pub fn EventsView() -> impl IntoView {
                         let inner = view! {
                             <span class="main">
                                 <span class="rt">
-                                    <b>{ev.repo.clone()}</b>
+                                    <b>{icon(if ev.kind.contains("issue") {Icon::Issue} else if ev.kind.contains("merge") {Icon::Merge} else if ev.kind.contains("pr") {Icon::Pull} else if ev.kind.contains("check"){Icon::Check} else {Icon::Activity})}{ev.repo.clone()}</b>
                                     " "
                                     {dot_cls.map(|cls| view! { <span class=cls>"● "</span> })}
                                     {desc.detail}
+                                    {desc.sha.map(|sha| view! { " " <span class="sha">{sha}</span> })}
                                 </span>
                                 <span class="rs">{sub}</span>
                             </span>

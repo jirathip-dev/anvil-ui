@@ -8,3 +8,5 @@
 
 ## GPUI 0.3.0 Launch Rule
 - Never wrap `cx.open_window(...)` in `drop(...)` (it returns a `Task` and dropping cancels window creation); always call `.detach_and_log_err(cx)`, `cx.activate(true)`, set a window title via `TitlebarOptions`, and register `cx.on_window_closed` quit handling in `crates/anvil-desktop/src/ui/mod.rs`. (enforced by: `rust/test` via `crates/anvil-desktop/src/model/tests.rs`)
+
+- Keep Rust, TypeScript and TSX source and tests free of comments except a single line of public API documentation, `// SAFETY:` directly above unsafe code and issue-linked `// TODO(#N)` notes (enforced by: core/arch). See [public API contracts](../docs/public-contracts.md) for field and error semantics.

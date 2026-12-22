@@ -1,5 +1,3 @@
-//! Shared formatting and event description helpers across Web, Desktop, and iOS.
-
 use std::collections::{BTreeMap, HashSet};
 
 use crate::helpers::classify_check_state;
@@ -37,7 +35,6 @@ pub fn ago(ts: i64, now_secs: i64) -> String {
 /// Formats a Unix timestamp (seconds) as UTC `YYYY-MM-DD` for commit day grouping.
 #[must_use]
 pub fn day(ts: i64) -> String {
-    // Howard Hinnant's civil-from-days algorithm (pure integer, no chrono dependency).
     let z = ts.div_euclid(86_400) + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z - era * 146_097;
@@ -181,7 +178,10 @@ pub fn last_activity(events: &[ForgeEvent]) -> BTreeMap<String, i64> {
 /// Rendered description of one forge event row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EventDescription {
+    /// Human-readable detail text. Never contains a commit SHA; see [`Self::sha`].
     pub detail: String,
+    /// Shortened commit SHA shown after `detail`, kept separate so every surface can render it in a monospace `.sha` style instead of flattening it into body-font text.
+    pub sha: Option<String>,
     pub target: Option<Route>,
     pub check_class: Option<CheckClass>,
 }
@@ -213,6 +213,14 @@ pub fn describe_event(ev: &ForgeEvent) -> EventDescription {
             format_num_tail(num, &format!("{} → {}", field("head"), field("base"))),
             pr_route(&ev.repo, num),
         ),
+        "pr.edited" => event_desc(
+            format_num_tail(num, field("title")),
+            pr_route(&ev.repo, num),
+        ),
+        "pr.commented" => event_desc(
+            format_num_tail(num, field("file_path")),
+            pr_route(&ev.repo, num),
+        ),
         "pr.synchronize" => {
             let sha = field("sha");
             let sha = if sha.is_empty() {
@@ -220,10 +228,10 @@ pub fn describe_event(ev: &ForgeEvent) -> EventDescription {
             } else {
                 sha
             };
-            event_desc(
-                format_num_tail(num, &short_sha(sha)),
-                pr_route(&ev.repo, num),
-            )
+            EventDescription {
+                sha: event_sha(sha),
+                ..event_desc(format_num_tail(num, ""), pr_route(&ev.repo, num))
+            }
         }
         "pr.merged" => event_desc(
             format_num_tail(num, &format!("into {}", field("base"))),
@@ -232,9 +240,8 @@ pub fn describe_event(ev: &ForgeEvent) -> EventDescription {
         "check.updated" => {
             let state = field("state");
             EventDescription {
-                detail: format!("{} {state} {}", field("name"), short_sha(field("sha")))
-                    .trim()
-                    .to_owned(),
+                detail: format!("{} {state}", field("name")).trim().to_owned(),
+                sha: event_sha(field("sha")),
                 target: None,
                 check_class: Some(classify_check_state(state)),
             }
@@ -247,9 +254,15 @@ pub fn describe_event(ev: &ForgeEvent) -> EventDescription {
 fn event_desc(detail: String, target: Option<Route>) -> EventDescription {
     EventDescription {
         detail,
+        sha: None,
         target,
         check_class: None,
     }
+}
+
+fn event_sha(sha: &str) -> Option<String> {
+    let sha = sha.trim();
+    (!sha.is_empty()).then(|| short_sha(sha))
 }
 
 fn issue_route(repo: &str, num: Option<u64>) -> Option<Route> {
@@ -340,21 +353,31 @@ pub struct PrTimelineEntry {
     pub kind: PrTimelineKind,
 }
 
+/// Repository events fetched for a PR conversation timeline.
+pub const PR_TIMELINE_EVENT_LIMIT: usize = 200;
+
 /// Filters and chronologically sorts repository events relevant to `pr`'s conversation timeline.
-///
-/// Includes `pr.opened`, `pr.synchronize`, and `pr.merged` matching `pr.number`, plus
-/// `check.updated` matching `pr.head_sha` (when non-empty), ordered by `(ts, seq)`.
 #[must_use]
 pub fn pr_timeline(events: &[ForgeEvent], pr: &PullRequest) -> Vec<PrTimelineEntry> {
+    pr_timeline_for_head(events, pr.number, &pr.head_sha)
+}
+
+/// Identical selection for FFI callers with a scoped event list and a PR identity.
+#[must_use]
+pub fn pr_timeline_for_head(
+    events: &[ForgeEvent],
+    number: u64,
+    head: &str,
+) -> Vec<PrTimelineEntry> {
     let mut out: Vec<PrTimelineEntry> = events
         .iter()
-        .filter_map(|ev| build_pr_timeline_entry(ev, pr))
+        .filter_map(|ev| build_pr_timeline_entry(ev, number, head))
         .collect();
     out.sort_by_key(|e| (e.ts, e.seq));
     out
 }
 
-fn build_pr_timeline_entry(ev: &ForgeEvent, pr: &PullRequest) -> Option<PrTimelineEntry> {
+fn build_pr_timeline_entry(ev: &ForgeEvent, number: u64, head: &str) -> Option<PrTimelineEntry> {
     let field = |k: &str| {
         ev.data
             .get(k)
@@ -363,13 +386,13 @@ fn build_pr_timeline_entry(ev: &ForgeEvent, pr: &PullRequest) -> Option<PrTimeli
     };
     let kind = match ev.kind.as_str() {
         "pr.opened" => {
-            if ev.data.get("number").and_then(serde_json::Value::as_u64) != Some(pr.number) {
+            if ev.data.get("number").and_then(serde_json::Value::as_u64) != Some(number) {
                 return None;
             }
             PrTimelineKind::Opened
         }
         "pr.synchronize" => {
-            if ev.data.get("number").and_then(serde_json::Value::as_u64) != Some(pr.number) {
+            if ev.data.get("number").and_then(serde_json::Value::as_u64) != Some(number) {
                 return None;
             }
             let sha = field("sha");
@@ -383,7 +406,7 @@ fn build_pr_timeline_entry(ev: &ForgeEvent, pr: &PullRequest) -> Option<PrTimeli
             }
         }
         "pr.merged" => {
-            if ev.data.get("number").and_then(serde_json::Value::as_u64) != Some(pr.number) {
+            if ev.data.get("number").and_then(serde_json::Value::as_u64) != Some(number) {
                 return None;
             }
             PrTimelineKind::Merged {
@@ -391,7 +414,7 @@ fn build_pr_timeline_entry(ev: &ForgeEvent, pr: &PullRequest) -> Option<PrTimeli
             }
         }
         "check.updated" => {
-            if pr.head_sha.is_empty() || field("sha") != pr.head_sha {
+            if head.is_empty() || field("sha") != head {
                 return None;
             }
             let state = field("state");
@@ -416,8 +439,49 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    #[test]
+    fn describe_event_exposes_commit_sha_separately_from_detail() {
+        let sync = sample_event(
+            1,
+            10,
+            "pr.synchronize",
+            "bot",
+            json!({"number": 7, "sha": "abcdef0123456789"}),
+        );
+        let desc = describe_event(&sync);
+        assert_eq!(desc.detail, "#7");
+        assert_eq!(desc.sha.as_deref(), Some("abcdef0"));
+
+        let head_only = sample_event(
+            2,
+            11,
+            "pr.synchronize",
+            "bot",
+            json!({"number": 8, "head_sha": "1234567890"}),
+        );
+        assert_eq!(describe_event(&head_only).sha.as_deref(), Some("1234567"));
+
+        let check = sample_event(
+            3,
+            12,
+            "check.updated",
+            "ci",
+            json!({"name": "build", "state": "success", "sha": "fedcba9876"}),
+        );
+        let desc = describe_event(&check);
+        assert_eq!(desc.detail, "build success");
+        assert_eq!(desc.sha.as_deref(), Some("fedcba9"));
+        assert_eq!(desc.check_class, Some(CheckClass::Ok));
+
+        let no_sha = sample_event(4, 13, "check.updated", "ci", json!({"name": "lint"}));
+        assert_eq!(describe_event(&no_sha).sha, None);
+        let opened = sample_event(5, 14, "pr.opened", "bot", json!({"number": 9}));
+        assert_eq!(describe_event(&opened).sha, None);
+    }
+
     fn sample_pr(number: u64, head_sha: &str) -> PullRequest {
         PullRequest {
+            draft: false,
             repo: "anvil-ui".into(),
             number,
             issue: None,
@@ -537,7 +601,6 @@ mod tests {
             ]
         );
 
-        // Empty head_sha must never match check.updated events with missing/empty sha.
         let empty_head = sample_pr(62, "");
         let only_check = vec![sample_event(
             8,

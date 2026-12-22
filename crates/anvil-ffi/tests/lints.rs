@@ -1,6 +1,3 @@
-//! Keeps `crates/anvil-ffi/Cargo.toml`'s `[lints]` in exact parity with the workspace's,
-//! except `unsafe_code` which is `deny` here (not `forbid`) for `UniFFI`'s generated FFI shims.
-
 use toml::Table;
 
 fn parse_manifest(path: &str) -> Table {

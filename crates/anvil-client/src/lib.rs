@@ -1,9 +1,3 @@
-//! Pure-Rust typed HTTP/SSE client, unified diff parser, Markdown parser, syntax highlighter,
-//! routes, themes, formatting helpers, and deterministic state reducer for Anvil's `/api/v1` API.
-//!
-//! Shared directly by `crates/anvil-web` (Leptos CSR WASM), `crates/anvil-desktop` (GPUI), and
-//! `crates/anvil-ffi` (`UniFFI` 0.33 Swift 6 bridge for Apple platforms).
-
 pub mod diff;
 pub mod error;
 pub mod fmt;
@@ -12,9 +6,11 @@ pub mod highlight;
 pub mod http;
 #[cfg(target_arch = "wasm32")]
 mod http_wasm;
+pub mod icons;
 pub mod keys;
 pub mod markdown;
 pub mod models;
+pub mod presentation;
 pub mod route;
 pub mod sse;
 pub mod state;
@@ -27,9 +23,9 @@ pub use diff::{
 };
 pub use error::ClientError;
 pub use fmt::{
-    EventDescription, PrTimelineEntry, PrTimelineKind, ago, day, describe_event, filter_matches,
-    format_count, format_pct, format_size, format_stats_pct, last_activity, match_segments,
-    parse_labels, plural, pr_timeline, short_sha,
+    EventDescription, PR_TIMELINE_EVENT_LIMIT, PrTimelineEntry, PrTimelineKind, ago, day,
+    describe_event, filter_matches, format_count, format_pct, format_size, format_stats_pct,
+    last_activity, match_segments, parse_labels, plural, pr_timeline, short_sha,
 };
 pub use helpers::{
     DEFAULT_ACTOR, DEFAULT_PROMOTE_FROM, DEFAULT_PROMOTE_TO, DEFAULT_SEARCH_DELAY_MS,
@@ -42,7 +38,10 @@ pub use helpers::{
 };
 pub use highlight::{HighlightSpan, SyntaxLang, TokenKind, highlight_diff_line, highlight_line};
 pub use http::{AnvilClient, ClientConfig, encode_path, encode_segment};
-pub use keys::{GO_CHORD_TIMEOUT_MS, GoTarget, HELP_ENTRIES, KeyAction, KeyInput, KeyState, step};
+pub use keys::{
+    GO_CHORD_TIMEOUT_MS, GoTarget, HELP_ENTRIES, KeyAction, KeyInput, KeyState, SearchTarget,
+    search_target, step,
+};
 pub use markdown::{
     MdBlock, MdContext, MdLinkTarget, MdListItem, MdSpan, parse_inlines, parse_markdown,
 };

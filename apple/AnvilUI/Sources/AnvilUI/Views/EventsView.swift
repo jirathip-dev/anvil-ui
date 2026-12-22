@@ -36,7 +36,6 @@ public struct EventsView: View {
                             }
                         }
                     }
-                    .anvilCard(palette)
                 }
             }
             .padding(16)
@@ -54,45 +53,46 @@ struct EventRowView: View {
     let showRepo: Bool
     let onNavigate: (RepoRoute) -> Void
 
-    private func detailColor(_ checkClass: FfiCheckClass?) -> Color {
-        switch checkClass {
-        case .ok: palette.green
-        case .warn: palette.amber
-        case .bad: palette.red
-        case .other, nil: palette.fg
+
+
+    private var symbol: String {
+        switch event.kind {
+        case "pr.merged": "arrow.triangle.merge"
+        case "pr.commented", "issue.commented": "bubble.left"
+        case "pr.opened", "pr.synchronize", "pr.edited": "arrow.triangle.pull"
+        case "issue.opened", "issue.updated": "circle.circle"
+        case "check.updated": "checkmark.circle"
+        default: "waveform.path.ecg"
         }
     }
 
     var body: some View {
         let described = AnvilFormatter.describeEvent(event)
-        let rowContent = HStack(alignment: .top, spacing: 10) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 5) {
-                    if showRepo {
-                        Text(event.repo)
-                            .anvilMono(12, weight: .bold)
-                            .foregroundStyle(palette.fg)
-                    }
-                    Text(event.kind)
-                        .anvilMono(12, weight: .semibold)
-                        .foregroundStyle(palette.cyan)
+        let rowContent = HStack(alignment: .top, spacing: Metrics.inline) {
+            Image(systemName: symbol)
+                .foregroundStyle(described.checkClass == nil ? palette.link : palette.runColor(described.checkClass))
+                .font(.subheadline)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline) {
+                    if showRepo { Text(event.repo).font(.subheadline.weight(.semibold)) }
                     if !described.detail.isEmpty {
-                        Text(described.detail)
+                        Text(described.detail).font(.subheadline)
+                            .foregroundStyle(palette.runColor(described.checkClass))
+                    }
+                    if let sha = described.sha {
+                        Text(sha)
                             .anvilMono(12)
-                            .foregroundStyle(detailColor(described.checkClass))
-                            .lineLimit(2)
+                            .foregroundStyle(palette.runColor(described.checkClass))
                     }
                 }
-                Text(event.actor)
-                    .anvilMono(11)
-                    .foregroundStyle(palette.mute)
+                Text("\(event.kind) · \(event.actor)").font(.caption).foregroundStyle(palette.mute)
             }
-            Spacer()
-            Text(AnvilFormatter.ago(event.ts))
-                .anvilMono(11)
-                .foregroundStyle(palette.mute)
+            .multilineTextAlignment(.leading)
+            Spacer(minLength: 0)
+            Text(AnvilFormatter.ago(event.ts)).font(.caption).foregroundStyle(palette.mute).fixedSize()
         }
-        .padding(.vertical, 9)
+        .padding(.vertical, Metrics.row)
         .contentShape(Rectangle())
 
         if let target = described.target {
@@ -109,6 +109,17 @@ struct EventRowView: View {
             .buttonStyle(.plain)
         } else {
             rowContent
+        }
+    }
+}
+
+extension AnvilPalette {
+    func runColor(_ checkClass: FfiCheckClass?) -> Color {
+        switch checkClass {
+        case .ok: green
+        case .warn: amber
+        case .bad: red
+        case .other, nil: fg
         }
     }
 }

@@ -5,21 +5,19 @@ They are reviewed in pull requests like the code; there is no separate wiki.
 
 ## Start here
 
-- [Architecture](architecture.md): the zero-dependency ES-module layout and single-file bundle workflow, the layers in
-  `.drover/arch.toml`, the router and the `/@/` asset prefix, the API contract with anvil, state and caching, and the tests.
-- [Design](design.md): what each view shows on the phone and the desktop, with the mockups and screenshots of the
-  built UI.
-- [Logo and installable PWA](pwa.md): the logo proposals, the icons, the manifest and how to add anvil-ui to a
-  Home Screen or the Dock.
-- [G1 app icon](g1-icon.md): the approved G1 icon, the maskable and favicon renders, and the `#152336` navy.
+- [Client parity](parity.md) describes the current web, GPUI and Apple review workflow.
+- [Architecture](architecture.md) covers the Rust client, Leptos build, router and Anvil API.
+- [Original design](design.md) preserves the early layouts, mockups and screenshots.
+- [Logo and installable PWA](pwa.md) covers installation on the Home Screen or Dock.
+- [Earlier G1 app icon](g1-icon.md) documents the previous artwork.
 - [Native iPhone & iPad app](../apple/README.md): the thin SwiftUI (`@Observable`) client over `anvil-ffi`,
   local tests, simulator builds, and TestFlight archiving.
 
-## Design files
+## Original design files
 
 - [Mockups](design/mockups.html), rendered to the PNGs in [design/](design/), and screenshots of the built UI in
   [design/impl/](design/impl/).
-- [Logo proposals](design/logo-proposals.html) and their sources in [design/logos/](design/logos/). The chosen logo
+- [Logo proposals](design/logo-proposals.html) and their sources in [design/logos/](design/logos/). The original logo
   is [assets/logo/anvil.svg](../assets/logo/anvil.svg).
 
 ## Elsewhere

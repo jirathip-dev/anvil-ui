@@ -1,6 +1,3 @@
-//! Pure domain helpers shared across native clients: merge protection, promotion PR building,
-//! check-state classification, settings list parsing, and mirror leak-check hit extraction.
-
 use std::collections::HashSet;
 
 use crate::error::ClientError;
@@ -20,10 +17,7 @@ pub fn is_protected_base(base: &str) -> bool {
     matches!(base, "main" | "master")
 }
 
-/// Validated merge authorization.
-///
-/// The only constructor that sets `allow_main = true` is [`Self::build`], which requires the user's
-/// typed confirmation to match the protected base branch name verbatim.
+/// Validated merge authorization.  The only constructor that sets `allow_main = true` is [`Self::build`], which requires the user's typed confirmation to match the protected base branch name verbatim.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MergeConfirmation {
     base_branch: String,
@@ -32,10 +26,7 @@ pub struct MergeConfirmation {
 }
 
 impl MergeConfirmation {
-    /// Builds a merge authorization for `base_branch`.
-    ///
-    /// For protected bases (`main` or `master`), `typed_confirmation` must equal `base_branch`
-    /// exactly; otherwise returns [`ClientError::InvalidInput`].
+    /// Builds a merge authorization for `base_branch`.  For protected bases (`main` or `master`), `typed_confirmation` must equal `base_branch` exactly; otherwise returns [`ClientError::InvalidInput`].
     pub fn build(
         base_branch: impl Into<String>,
         typed_confirmation: &str,
@@ -202,8 +193,7 @@ pub fn summarize_checks(runs: &[CheckRun]) -> CheckSummary {
     out
 }
 
-/// Sorts check runs: failing first, then pending, then other, then passing; by name
-/// (case-insensitively, matching JS `localeCompare` for mixed-case names) within a group.
+/// Sorts check runs: failing first, then pending, then other, then passing; by name (case-insensitively, matching JS `localeCompare` for mixed-case names) within a group.
 #[must_use]
 pub fn sort_checks(runs: &[CheckRun]) -> Vec<CheckRun> {
     let mut sorted = runs.to_vec();
@@ -261,13 +251,7 @@ const REJECTED_PSEUDO_SCHEMES: &[&str] = &[
     "file",
 ];
 
-/// Validates a Git remote URL for mirror pushes, supporting both standard Git URL schemes
-/// (`https://`, `http://`, `ssh://`, `git://`, `git+ssh://`, `ssh+git://`, `file://`) and
-/// SCP-like SSH remotes (`git@host:owner/repo.git`).
-///
-/// # Errors
-/// Returns a user-facing validation error message if the remote URL is empty, malformed,
-/// contains whitespace/control characters, begins with `-`, or uses an unsupported scheme.
+/// Validates a Git remote URL for mirror pushes, supporting both standard Git URL schemes (`https://`, `http://`, `ssh://`, `git://`, `git+ssh://`, `ssh+git://`, `file://`) and SCP-like SSH remotes (`git@host:owner/repo.git`).  # Errors Returns a user-facing validation error message if the remote URL is empty, malformed, contains whitespace/control characters, begins with `-`, or uses an unsupported scheme.
 pub fn validate_git_remote_url(raw: &str) -> Result<String, &'static str> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -398,11 +382,7 @@ pub fn validate_actor(raw: &str) -> Option<String> {
     }
 }
 
-/// Decodes a string preference persisted either via `JSON.stringify` (legacy SPA format, e.g.
-/// `"\"alice\""`) or as a plain unquoted string (e.g. `"alice"`).
-///
-/// Non-string JSON literals (`null`, booleans, numbers, arrays, objects) return `None` so corrupt
-/// storage falls back to defaults.
+/// Decodes a string preference persisted either via `JSON.stringify` (legacy SPA format, e.g. `"\"alice\""`) or as a plain unquoted string (e.g. `"alice"`).  Non-string JSON literals (`null`, booleans, numbers, arrays, objects) return `None` so corrupt storage falls back to defaults.
 #[must_use]
 pub fn decode_pref_string(raw: &str) -> Option<String> {
     match serde_json::from_str::<serde_json::Value>(raw) {
@@ -412,15 +392,13 @@ pub fn decode_pref_string(raw: &str) -> Option<String> {
     }
 }
 
-/// Encodes a string preference as JSON (`"\"alice\""`), compatible with both legacy SPA and
-/// current decoders.
+/// Encodes a string preference as JSON (`"\"alice\""`), compatible with both legacy SPA and current decoders.
 #[must_use]
 pub fn encode_pref_string(value: &str) -> String {
     serde_json::to_string(value).unwrap_or_else(|_| value.to_owned())
 }
 
-/// Decodes an unsigned integer preference persisted either as a JSON number (`400`), a JSON
-/// string (`"\"400\""`), or a plain string (`"400"`). Rejects negative or non-integer values.
+/// Decodes an unsigned integer preference persisted either as a JSON number (`400`), a JSON string (`"\"400\""`), or a plain string (`"400"`). Rejects negative or non-integer values.
 #[must_use]
 pub fn decode_pref_u64(raw: &str) -> Option<u64> {
     match serde_json::from_str::<serde_json::Value>(raw) {
@@ -434,14 +412,11 @@ pub fn decode_pref_u64(raw: &str) -> Option<u64> {
 /// Target element focus when stepping through search results with Up/Down arrows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SearchFocusTarget {
-    /// Focus the search query input box.
     Input,
-    /// Focus the result hit at zero-based index.
     Hit(usize),
 }
 
-/// Computes the next focus target for `ArrowDown` (`down == true`) or `ArrowUp` (`down == false`)
-/// inside a search container (`current == None` means the search input currently has focus).
+/// Computes the next focus target for `ArrowDown` (`down == true`) or `ArrowUp` (`down == false`) inside a search container (`current == None` means the search input currently has focus).
 #[must_use]
 pub fn step_search_focus(
     current: Option<usize>,
@@ -470,16 +445,12 @@ pub fn step_search_focus(
 /// Action taken when pressing Enter inside a search input box.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SearchEnterAction {
-    /// Rendered hits match the live input and at least one hit is available: activate first hit.
     OpenFirstHit,
-    /// Open or refresh full search results for the live input query.
     OpenFullSearch,
-    /// Empty or whitespace-only query: do nothing.
     None,
 }
 
-/// Decides whether pressing Enter in a search input opens the first hit or navigates to full
-/// search results (matching the previous SPA's freshness check).
+/// Decides whether pressing Enter in a search input opens the first hit or navigates to full search results (matching the previous SPA's freshness check).
 #[must_use]
 pub fn resolve_search_enter(
     input_value: &str,
@@ -503,6 +474,7 @@ mod tests {
 
     fn sample_pr(number: u64, state: &str, head: &str, base: &str) -> PullRequest {
         PullRequest {
+            draft: false,
             repo: "demo".into(),
             number,
             issue: None,
@@ -708,7 +680,6 @@ mod tests {
 
     #[test]
     fn pref_decoders_support_json_and_raw_storage_formats_and_actor_validation() {
-        // Legacy SPA JSON-stringified values decode without quotation marks.
         assert_eq!(decode_pref_string("\"alice\""), Some("alice".into()));
         assert_eq!(
             decode_pref_string("\"github-dark\""),
@@ -716,7 +687,6 @@ mod tests {
         );
         assert_eq!(decode_pref_string("\"split\""), Some("split".into()));
 
-        // Plain unquoted strings also decode cleanly.
         assert_eq!(decode_pref_string("alice"), Some("alice".into()));
         assert_eq!(
             decode_pref_string("github-dark"),
@@ -724,12 +694,10 @@ mod tests {
         );
         assert_eq!(decode_pref_string("split"), Some("split".into()));
 
-        // Non-string JSON literals are rejected.
         for bad in ["null", "true", "false", "123", "{}", "[]"] {
             assert_eq!(decode_pref_string(bad), None, "expected None for {bad}");
         }
 
-        // Numeric preferences decode both JSON numbers and strings, rejecting negatives/floats.
         assert_eq!(decode_pref_u64("400"), Some(400));
         assert_eq!(decode_pref_u64("\"400\""), Some(400));
         assert_eq!(decode_pref_u64("0"), Some(0));
@@ -737,7 +705,6 @@ mod tests {
         assert_eq!(decode_pref_u64("1.5"), None);
         assert_eq!(decode_pref_u64("null"), None);
 
-        // Actor validation matches /^[\w.@/ -]{1,64}$/ on trimmed text.
         assert_eq!(
             validate_actor("  alice.dev@team/1 - ok  "),
             Some("alice.dev@team/1 - ok".into())
@@ -752,14 +719,12 @@ mod tests {
 
     #[test]
     fn search_focus_stepping_and_enter_action_match_spa_semantics() {
-        // Empty hits: ArrowDown does nothing, ArrowUp stays on input.
         assert_eq!(step_search_focus(None, 0, true), None);
         assert_eq!(
             step_search_focus(None, 0, false),
             Some(SearchFocusTarget::Input)
         );
 
-        // Down from input -> hit 0 -> hit 1 -> hit 2 (clamped at end).
         assert_eq!(
             step_search_focus(None, 3, true),
             Some(SearchFocusTarget::Hit(0))
@@ -777,7 +742,6 @@ mod tests {
             Some(SearchFocusTarget::Hit(2))
         );
 
-        // Up from hit 2 -> hit 1 -> hit 0 -> input.
         assert_eq!(
             step_search_focus(Some(2), 3, false),
             Some(SearchFocusTarget::Hit(1))
@@ -791,7 +755,6 @@ mod tests {
             Some(SearchFocusTarget::Input)
         );
 
-        // Enter opens first hit only when results are loaded, fresh, and non-empty.
         assert_eq!(
             resolve_search_enter("   ", "", false, false),
             SearchEnterAction::None
@@ -800,12 +763,10 @@ mod tests {
             resolve_search_enter("foo", "foo", true, true),
             SearchEnterAction::OpenFirstHit
         );
-        // Stale results while debounce is pending open full search instead of wrong hit.
         assert_eq!(
             resolve_search_enter("foobar", "foo", true, true),
             SearchEnterAction::OpenFullSearch
         );
-        // Still loading or zero hits -> open full search.
         assert_eq!(
             resolve_search_enter("foo", "foo", false, true),
             SearchEnterAction::OpenFullSearch

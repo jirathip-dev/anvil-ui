@@ -1,5 +1,4 @@
-//! Issue detail, edit, state toggle, and comment thread view (`/:repo/issues/:n`).
-
+use crate::components::{Icon, icon};
 use std::collections::BTreeSet;
 
 use anvil_client::{
@@ -14,8 +13,7 @@ use crate::components::{
 };
 use crate::state::AppCtx;
 
-/// Resolved initial edit-form values combining optional saved drafts (including deliberately
-/// emptied `Some("")`) with server fallbacks.
+/// Resolved initial edit-form values combining optional saved drafts (including deliberately emptied `Some("")`) with server fallbacks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedEditFields {
     pub title: String,
@@ -247,19 +245,17 @@ fn render_issue_detail(
     let editor_view = render_issue_editor(ctx, issue.repo.clone(), issue.number, edit);
 
     view! {
-        <h1 class="title">
-            {issue.title.clone()}
-            " "
-            <span class="m">{format!("#{}", issue.number)}</span>
-        </h1>
+        <div class="detail-title">
+            <h1 class="title"><span class="ref">{icon(Icon::Issue)}{format!("#{}", issue.number)}</span>" "{issue.title.clone()}</h1>
+            <button type="button" on:click=start_edit>{icon(Icon::Edit)}"Edit"</button>
+        </div>
         <div class="meta">
             <StateTag state=issue.state.clone() />
             <Labels labels=issue.labels.clone() />
             <span>{format!("opened {}", ago(issue.created_at, now))}</span>
-            <span class="grow"></span>
-            <button type="button" on:click=start_edit>"edit"</button>
         </div>
         {editor_view}
+        <h2 class="subhead">"Description"</h2>
         {if issue.body.trim().is_empty() {
             view! { <div class="empty">"no description"</div> }.into_any()
         } else {
@@ -299,7 +295,10 @@ fn build_save_issue_cb(
         edit.err.set(None);
         spawn_local(async move {
             let res = client.update_issue(&r, number, &patch).await;
-            lifecycle.finish_save(ctx, res, || keys.clear(ctx));
+            lifecycle.finish_save(ctx, res, || {
+                keys.clear(ctx);
+                true
+            });
         });
     })
 }
@@ -369,10 +368,6 @@ pub struct CommentToggleOutcome {
 }
 
 /// Executes optional comment creation followed by optional issue state toggle.
-///
-/// Clears the submitted draft via `clear_draft` immediately after comment creation succeeds —
-/// before attempting the state toggle — so retrying after a toggle failure never posts a
-/// duplicate comment.
 pub async fn execute_comment_and_toggle<FC, FutC, FT, FutT, FClear>(
     has_body: bool,
     also_toggle: bool,
@@ -494,7 +489,6 @@ mod tests {
         let posted = Cell::new(0_u32);
         let toggled = Cell::new(0_u32);
 
-        // First attempt: comment succeeds, draft clears immediately, close fails.
         let first = block_on(execute_comment_and_toggle(
             !draft.trim().is_empty(),
             true,
@@ -520,7 +514,6 @@ mod tests {
         assert_eq!(posted.get(), 1);
         assert_eq!(toggled.get(), 1);
 
-        // Retry with now-empty draft: only retries close, does not duplicate comment.
         let second = block_on(execute_comment_and_toggle(
             !draft.trim().is_empty(),
             true,
@@ -582,7 +575,6 @@ mod tests {
             true,
             false,
             || {
-                // User continues typing while the POST is in flight.
                 *live_text.borrow_mut() = "initial comment + more".to_owned();
                 async { Ok(()) }
             },
@@ -605,7 +597,6 @@ mod tests {
     fn resolve_issue_edit_fields_preserves_deliberately_emptied_drafts_over_server_values() {
         let server_labels = vec!["bug".to_owned(), "ui".to_owned()];
 
-        // No drafts -> server values used.
         let clean = resolve_issue_edit_fields(
             "Server title",
             "Server body",
@@ -619,7 +610,6 @@ mod tests {
         assert_eq!(clean.body, "Server body");
         assert_eq!(clean.labels, "bug, ui");
 
-        // User cleared body and labels to "" -> empty strings win over server values.
         let emptied = resolve_issue_edit_fields(
             "Server title",
             "Server body",

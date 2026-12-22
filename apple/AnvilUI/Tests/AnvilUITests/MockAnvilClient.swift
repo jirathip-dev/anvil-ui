@@ -90,6 +90,7 @@ final class MockAnvilClient: AnvilFfiClientProtocol, @unchecked Sendable {
         ),
     ]
     var samplePR = FfiPullRequest(
+        draft: false,
         repo: "demo",
         number: 4,
         issue: 1,
@@ -276,11 +277,11 @@ final class MockAnvilClient: AnvilFfiClientProtocol, @unchecked Sendable {
     func getPr(repo: String, number: UInt64) async throws -> FfiPullRequest { samplePR }
 
     func createPr(repo: String, issue: UInt64?, headBranch: String, baseBranch: String, title: String, body: String) async throws -> FfiPullRequest {
-        FfiPullRequest(repo: repo, number: 5, issue: issue, headBranch: headBranch, baseBranch: baseBranch, title: title, body: body, headSha: "abcdef1", state: "open", labels: [], mergeSha: nil, createdAt: 1_700_000_200, updatedAt: 1_700_000_200, mergedAt: nil)
+        FfiPullRequest(draft: false, repo: repo, number: 5, issue: issue, headBranch: headBranch, baseBranch: baseBranch, title: title, body: body, headSha: "abcdef1", state: "open", labels: [], mergeSha: nil, createdAt: 1_700_000_200, updatedAt: 1_700_000_200, mergedAt: nil)
     }
 
     func updatePr(repo: String, number: UInt64, title: String?, body: String?) async throws -> FfiPullRequest {
-        FfiPullRequest(repo: repo, number: number, issue: samplePR.issue, headBranch: samplePR.headBranch, baseBranch: samplePR.baseBranch, title: title ?? samplePR.title, body: body ?? samplePR.body, headSha: samplePR.headSha, state: samplePR.state, labels: samplePR.labels, mergeSha: samplePR.mergeSha, createdAt: samplePR.createdAt, updatedAt: 1_700_000_300, mergedAt: samplePR.mergedAt)
+        FfiPullRequest(draft: samplePR.draft, repo: repo, number: number, issue: samplePR.issue, headBranch: samplePR.headBranch, baseBranch: samplePR.baseBranch, title: title ?? samplePR.title, body: body ?? samplePR.body, headSha: samplePR.headSha, state: samplePR.state, labels: samplePR.labels, mergeSha: samplePR.mergeSha, createdAt: samplePR.createdAt, updatedAt: 1_700_000_300, mergedAt: samplePR.mergedAt)
     }
 
     func getPrDiff(repo: String, number: UInt64) async throws -> FfiPrDiff {
@@ -307,7 +308,7 @@ final class MockAnvilClient: AnvilFfiClientProtocol, @unchecked Sendable {
         lock.withLock {
             _lastMergeArgs = (repo: repo, number: number, baseBranch: baseBranch, typedConfirmation: typedConfirmation)
         }
-        return FfiPullRequest(repo: repo, number: number, issue: samplePR.issue, headBranch: samplePR.headBranch, baseBranch: baseBranch, title: samplePR.title, body: samplePR.body, headSha: samplePR.headSha, state: "merged", labels: samplePR.labels, mergeSha: "deadbeef", createdAt: samplePR.createdAt, updatedAt: 1_700_000_400, mergedAt: 1_700_000_400)
+        return FfiPullRequest(draft: samplePR.draft, repo: repo, number: number, issue: samplePR.issue, headBranch: samplePR.headBranch, baseBranch: baseBranch, title: samplePR.title, body: samplePR.body, headSha: samplePR.headSha, state: "merged", labels: samplePR.labels, mergeSha: "deadbeef", createdAt: samplePR.createdAt, updatedAt: 1_700_000_400, mergedAt: 1_700_000_400)
     }
 
     func promote(repo: String, baseBranch: String, headBranch: String, typedConfirmation: String, listener: PromoteListener?) async throws -> FfiPullRequest {

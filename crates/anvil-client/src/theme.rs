@@ -1,6 +1,3 @@
-//! Color schemes, diff presentation mode, and semantic palettes matching
-//! `dist/@/schemes/{clean,github-dark,paper}.json` and `dist/@/app.css`.
-
 use serde::{Deserialize, Serialize};
 
 /// Default diff auto-collapse threshold in lines.
@@ -30,13 +27,27 @@ pub enum SchemeChoice {
 
 impl SchemeChoice {
     /// All choices in cycle order.
-    pub const ALL: [Self; 5] = [
-        Self::Auto,
-        Self::CleanDark,
-        Self::CleanLight,
-        Self::GithubDark,
-        Self::Paper,
-    ];
+    pub const ALL: [Self; 3] = [Self::Auto, Self::CleanLight, Self::CleanDark];
+
+    /// Migrate retired palettes without changing the user's light/dark preference.
+    #[must_use]
+    pub const fn appearance(self) -> Self {
+        match self {
+            Self::GithubDark => Self::CleanDark,
+            Self::Paper => Self::CleanLight,
+            other => other,
+        }
+    }
+
+    /// Human-readable name, independent of the persisted key.
+    #[must_use]
+    pub const fn display_name(self) -> &'static str {
+        match self {
+            Self::Auto => "System",
+            Self::CleanLight | Self::Paper => "Light",
+            Self::CleanDark | Self::GithubDark => "Dark",
+        }
+    }
 
     /// Short display label and storage identifier.
     #[must_use]
@@ -66,11 +77,9 @@ impl SchemeChoice {
     #[must_use]
     pub const fn next(self) -> Self {
         match self {
-            Self::Auto => Self::CleanDark,
-            Self::CleanDark => Self::CleanLight,
-            Self::CleanLight => Self::GithubDark,
-            Self::GithubDark => Self::Paper,
-            Self::Paper => Self::Auto,
+            Self::Auto => Self::CleanLight,
+            Self::CleanLight | Self::Paper => Self::CleanDark,
+            Self::CleanDark | Self::GithubDark => Self::Auto,
         }
     }
 }
@@ -282,20 +291,20 @@ impl Palette {
     pub const fn clean_dark() -> Self {
         Self::build(PaletteSeed {
             is_dark: true,
-            bg: RgbaColor::rgb(0x0016_1616),
-            card: RgbaColor::rgb(0x1f_1f_1f),
-            edge: RgbaColor::rgb(0x3a_3a_3a),
-            line: RgbaColor::rgb(0x2a_2a_2a),
+            bg: RgbaColor::rgb(0x19_1b_1e),
+            card: RgbaColor::rgb(0x22_26_2b),
+            edge: RgbaColor::rgb(0x47_4d_55),
+            line: RgbaColor::rgb(0x36_3a_40),
             scrim: RgbaColor::rgba(0x00_00_00, 0x99),
-            fg: RgbaColor::rgb(0xec_ec_ec),
-            mute: RgbaColor::rgb(0xa3_a3_a3),
-            accent: RgbaColor::rgb(0xec_ec_ec),
-            link: RgbaColor::rgb(0x8a_b4_f8),
-            ok: RgbaColor::rgb(0x76_96_72),
-            warn: RgbaColor::rgb(0xc5_a3_70),
-            bad: RgbaColor::rgb(0xbb_77_6e),
-            merged: RgbaColor::rgb(0xa2_95_bb),
-            info: RgbaColor::rgb(0x6d_a1_a5),
+            fg: RgbaColor::rgb(0xf1_f2_f3),
+            mute: RgbaColor::rgb(0xa6_af_b8),
+            accent: RgbaColor::rgb(0xf1_f2_f3),
+            link: RgbaColor::rgb(0x8b_bc_ff),
+            ok: RgbaColor::rgb(0x86_d0_a2),
+            warn: RgbaColor::rgb(0xeb_bd_7d),
+            bad: RgbaColor::rgb(0xfb_99_8e),
+            merged: RgbaColor::rgb(0xbb_aa_fa),
+            info: RgbaColor::rgb(0x76_c6_c8),
         })
     }
 
@@ -304,20 +313,20 @@ impl Palette {
     pub const fn clean_light() -> Self {
         Self::build(PaletteSeed {
             is_dark: false,
-            bg: RgbaColor::rgb(0xf6_f6_f6),
-            card: RgbaColor::rgb(0xff_ff_ff),
-            edge: RgbaColor::rgb(0xd0_d0_d0),
-            line: RgbaColor::rgb(0xe4_e4_e4),
+            bg: RgbaColor::rgb(0xfd_fd_fe),
+            card: RgbaColor::rgb(0xf2_f4_f7),
+            edge: RgbaColor::rgb(0xca_d3_dd),
+            line: RgbaColor::rgb(0xdc_e2_e7),
             scrim: RgbaColor::rgba(0x00_00_00, 0x4d),
-            fg: RgbaColor::rgb(0x1c_1c_1c),
-            mute: RgbaColor::rgb(0x5e_5e_5e),
-            accent: RgbaColor::rgb(0x1c_1c_1c),
-            link: RgbaColor::rgb(0x1d_4e_d8),
-            ok: RgbaColor::rgb(0x54_78_50),
-            warn: RgbaColor::rgb(0x92_72_36),
-            bad: RgbaColor::rgb(0xa7_59_53),
-            merged: RgbaColor::rgb(0x74_67_8e),
-            info: RgbaColor::rgb(0x3c_79_7d),
+            fg: RgbaColor::rgb(0x1c_22_2b),
+            mute: RgbaColor::rgb(0x55_61_6d),
+            accent: RgbaColor::rgb(0x1c_22_2b),
+            link: RgbaColor::rgb(0x20_5d_b1),
+            ok: RgbaColor::rgb(0x18_6a_41),
+            warn: RgbaColor::rgb(0x8c_52_09),
+            bad: RgbaColor::rgb(0xb4_35_2f),
+            merged: RgbaColor::rgb(0x69_4b_ae),
+            info: RgbaColor::rgb(0x00_69_6d),
         })
     }
 
@@ -398,4 +407,76 @@ struct PaletteSeed {
     bad: RgbaColor,
     merged: RgbaColor,
     info: RgbaColor,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scheme_appearance_migrates_retired_palettes() {
+        assert_eq!(
+            SchemeChoice::ALL,
+            [
+                SchemeChoice::Auto,
+                SchemeChoice::CleanLight,
+                SchemeChoice::CleanDark
+            ]
+        );
+        assert_eq!(SchemeChoice::Auto.appearance(), SchemeChoice::Auto);
+        assert_eq!(
+            SchemeChoice::CleanLight.appearance(),
+            SchemeChoice::CleanLight
+        );
+        assert_eq!(
+            SchemeChoice::CleanDark.appearance(),
+            SchemeChoice::CleanDark
+        );
+        assert_eq!(
+            SchemeChoice::GithubDark.appearance(),
+            SchemeChoice::CleanDark
+        );
+        assert_eq!(SchemeChoice::Paper.appearance(), SchemeChoice::CleanLight);
+    }
+
+    #[test]
+    fn scheme_display_names_match_simplified_labels() {
+        assert_eq!(SchemeChoice::Auto.display_name(), "System");
+        assert_eq!(SchemeChoice::CleanLight.display_name(), "Light");
+        assert_eq!(SchemeChoice::Paper.display_name(), "Light");
+        assert_eq!(SchemeChoice::CleanDark.display_name(), "Dark");
+        assert_eq!(SchemeChoice::GithubDark.display_name(), "Dark");
+    }
+
+    #[test]
+    fn scheme_next_cycles_and_advances_retired_variants() {
+        assert_eq!(SchemeChoice::Auto.next(), SchemeChoice::CleanLight);
+        assert_eq!(SchemeChoice::CleanLight.next(), SchemeChoice::CleanDark);
+        assert_eq!(SchemeChoice::CleanDark.next(), SchemeChoice::Auto);
+        assert_eq!(SchemeChoice::Paper.next(), SchemeChoice::CleanDark);
+        assert_eq!(SchemeChoice::GithubDark.next(), SchemeChoice::Auto);
+    }
+
+    #[test]
+    fn scheme_parse_and_label_roundtrip() {
+        for choice in [
+            SchemeChoice::Auto,
+            SchemeChoice::CleanLight,
+            SchemeChoice::CleanDark,
+            SchemeChoice::GithubDark,
+            SchemeChoice::Paper,
+        ] {
+            assert_eq!(SchemeChoice::parse(choice.label()), choice);
+        }
+        assert_eq!(SchemeChoice::parse("  paper \n"), SchemeChoice::Paper);
+        assert_eq!(SchemeChoice::parse("unknown"), SchemeChoice::Auto);
+        assert_eq!(
+            Palette::resolve(SchemeChoice::Auto, true),
+            Palette::clean_dark()
+        );
+        assert_eq!(
+            Palette::resolve(SchemeChoice::Auto, false),
+            Palette::clean_light()
+        );
+    }
 }

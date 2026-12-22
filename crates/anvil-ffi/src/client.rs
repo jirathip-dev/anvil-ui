@@ -1,5 +1,3 @@
-//! UniFFI-exported [`AnvilFfiClient`] wrapping [`anvil_client::AnvilStore`].
-
 use std::sync::Arc;
 
 use anvil_client::{
@@ -18,13 +16,7 @@ use crate::models::{
 use crate::runtime;
 use crate::stream::{AnvilEventListener, PromoteListener, StateObserver, StreamSubscription};
 
-/// Stateful `UniFFI` client exposing typed Anvil `/api/v1` actions, unified diffs, one-click
-/// promotion, live SSE streaming, and reducer state snapshots to Swift 6.
-///
-/// Refresh contract: mutations and live SSE updates mark affected cached entries stale, bump
-/// `FfiAppSnapshot.revision`, and notify registered observers ([`StateObserver::on_snapshot`] and
-/// [`AnvilEventListener::on_update`]), but do **not** automatically spawn follow-up HTTP refetches.
-/// `SwiftUI` views decide which active screens to refetch in response to `on_update` / `on_snapshot`.
+/// Stateful `UniFFI` client exposing typed Anvil `/api/v1` actions, unified diffs, one-click promotion, live SSE streaming, and reducer state snapshots to Swift 6.
 #[derive(uniffi::Object)]
 pub struct AnvilFfiClient {
     store: AnvilStore,
@@ -32,8 +24,7 @@ pub struct AnvilFfiClient {
 
 #[uniffi::export]
 impl AnvilFfiClient {
-    /// Creates a new client targeting `base_url` with `actor` (defaults to `"ui"` when blank)
-    /// and an optional Bearer `token`.
+    /// Creates a new client targeting `base_url` with `actor` (defaults to `"ui"` when blank) and an optional Bearer `token`.
     #[uniffi::constructor]
     pub fn new(
         base_url: String,
@@ -109,12 +100,7 @@ impl AnvilFfiClient {
         self.store.read_state(|state| FfiAppSnapshot::from(state))
     }
 
-    /// Subscribes `observer` to state snapshots (immediately delivers the current snapshot, then
-    /// every subsequent revision change until cancelled).
-    ///
-    /// Ownership note: the returned [`StreamSubscription`] holds a strong reference to `observer`
-    /// until [`StreamSubscription::cancel`] is called. Call `cancel()` on teardown or forward
-    /// through a weak Swift proxy if the same object stores the subscription.
+    /// Subscribes `observer` to state snapshots (immediately delivers the current snapshot, then every subsequent revision change until cancelled).
     pub fn subscribe_state(
         &self,
         observer: Arc<dyn StateObserver>,
@@ -147,15 +133,7 @@ impl AnvilFfiClient {
         })
     }
 
-    /// Starts a reconnecting live SSE subscription against `/api/v1/stream`, feeding every
-    /// connection state transition and `init`/`tick` through both the reducer and `listener`.
-    ///
-    /// Live updates mark cached reducer entries stale and invoke `listener.on_update`, leaving
-    /// follow-up HTTP refetches to the Swift UI shell so only currently visible views reload.
-    ///
-    /// Ownership note: the returned [`StreamSubscription`] holds a strong reference to `listener`
-    /// until [`StreamSubscription::cancel`] is called or the stream terminates. Call `cancel()` on
-    /// teardown or forward through a weak Swift proxy if the same object stores the subscription.
+    /// Starts a reconnecting live SSE subscription against `/api/v1/stream`, feeding every connection state transition and `init`/`tick` through both the reducer and `listener`.
     pub fn start_stream(
         &self,
         listener: Arc<dyn AnvilEventListener>,
@@ -175,10 +153,6 @@ impl AnvilFfiClient {
             }
         })
     }
-
-    // -------------------------------------------------------------------------
-    // Async REST Actions
-    // -------------------------------------------------------------------------
 
     /// `GET /api/v1/health`.
     pub async fn health(&self) -> Result<FfiHealth, FfiError> {
@@ -476,10 +450,6 @@ impl AnvilFfiClient {
     }
 
     /// `POST /api/v1/repos/{repo}/prs/{number}/merge`.
-    ///
-    /// Protected base branches (`main` / `master`) require `typed_confirmation == base_branch`.
-    /// Cancelling the awaiting Swift `Task` does not abort an in-flight merge request across
-    /// `UniFFI` 0.33.
     pub async fn merge_pr(
         &self,
         repo: String,
@@ -493,12 +463,7 @@ impl AnvilFfiClient {
             .await
     }
 
-    /// One-click promotion (`head_branch` -> `base_branch`, typically `staging` -> `main`):
-    /// compares branches, reuses or creates the promotion PR, and merges it after verifying
-    /// `typed_confirmation == base_branch`.
-    ///
-    /// Propagates compare failures rather than opening a PR with an empty summary. Cancelling the
-    /// awaiting Swift `Task` does not abort an in-flight promotion across `UniFFI` 0.33.
+    /// One-click promotion (`head_branch` -> `base_branch`, typically `staging` -> `main`): compares branches, reuses or creates the promotion PR, and merges it after verifying `typed_confirmation == base_branch`.
     pub async fn promote(
         &self,
         repo: String,

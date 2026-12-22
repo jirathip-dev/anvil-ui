@@ -85,7 +85,7 @@ public struct BranchesView: View {
                                     .foregroundStyle(palette.cyan)
                                 Spacer()
                                 Text("Compare & Promote")
-                                    .anvilMono(12, weight: .semibold)
+                                    .font(.system(size: 12, weight: .semibold))
                                     .foregroundStyle(palette.link)
                             }
                             .anvilCard(palette, highlighted: palette.amber.opacity(0.6))
@@ -157,7 +157,7 @@ public struct BranchesView: View {
                     .anvilCard(palette)
                 }
             }
-            .padding(16)
+            .padding(Metrics.sheet)
         }
         .background(palette.bg)
         .refreshable { await load() }
@@ -193,7 +193,7 @@ public struct CompareView: View {
     @State private var cmp: FfiCompare?
     @State private var openPRs: [FfiPullRequest] = []
     @State private var parsedFiles: [FfiDiffFile] = []
-    @State private var headChecks: [FfiCheckRun] = []
+    @State private var headChecks: [FfiCheckRun]?
     @State private var isLoading = false
     @State private var errorMessage: String?
     @State private var showPromoteSheet = false
@@ -218,6 +218,16 @@ public struct CompareView: View {
         openPRs
             .filter { $0.state == "open" && $0.headBranch == head && $0.baseBranch == base }
             .min(by: { $0.number < $1.number })
+    }
+
+    private func promoteButton(to target: String) -> some View {
+        Button { showPromoteSheet = true } label: {
+            Label("Promote to \(target)…", systemImage: "arrow.up.right")
+                .font(.subheadline.weight(.semibold))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .anvilPrimary(palette.amber)
+        .accessibilityHint("Review checks and confirm the protected branch")
     }
 
     public var body: some View {
@@ -259,7 +269,7 @@ public struct CompareView: View {
                                 } label: {
                                     HStack(spacing: 4) {
                                         Text("#\(pr.number)").foregroundStyle(palette.link)
-                                        StatePill.forState(pr.state)
+                                        StatePill.forState(pr.displayState)
                                     }
                                 }
                                 .buttonStyle(.plain)
@@ -269,18 +279,17 @@ public struct CompareView: View {
                     }
                     .anvilCard(palette)
 
-                    if let pair, cmp.aheadBy > 0 {
-                        HStack(spacing: 10) {
-                            Label("protected", systemImage: "shield.lefthalf.filled")
-                                .anvilMono(12, weight: .semibold)
-                                .foregroundStyle(palette.amber)
-                            Spacer()
-                            Button("Promote \(pair.from) → \(pair.to)…") {
-                                showPromoteSheet = true
+                    if let pair, cmp.aheadBy > 0, matchingOpenPR?.draft != true {
+                        ViewThatFits(in: .horizontal) {
+                            HStack {
+                                Label("Protected", systemImage: "shield.lefthalf.filled")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(palette.amber)
+                                    .fixedSize()
+                                Spacer()
+                                promoteButton(to: pair.to).fixedSize()
                             }
-                            .anvilMono(12, weight: .semibold)
-                            .buttonStyle(.borderedProminent)
-                            .tint(palette.amber)
+                            promoteButton(to: pair.to)
                         }
                         .anvilCard(palette, highlighted: palette.amber.opacity(0.75))
                     }
@@ -298,7 +307,7 @@ public struct CompareView: View {
                     )
                 }
             }
-            .padding(16)
+            .padding(Metrics.sheet)
         }
         .background(palette.bg)
         .navigationTitle("\(base)…\(head)")
@@ -307,7 +316,7 @@ public struct CompareView: View {
             await load()
         }
         .sheet(isPresented: $showPromoteSheet) {
-            if let pair, let cmp {
+            if let pair, let cmp, matchingOpenPR?.draft != true {
                 PromoteConfirmationSheet(
                     store: store,
                     repo: repo,
@@ -336,12 +345,18 @@ public struct CompareView: View {
             async let cmpTask = store.compare(repo: repo, base: base, head: head, threeDot: threeDot)
             async let prsTask = try? store.listPullRequests(repo: repo, openOnly: true)
             let (loadedCmp, loadedPRs) = try await (cmpTask, prsTask)
+            guard !Task.isCancelled else { return }
+            headChecks = nil
             cmp = loadedCmp
-            if let loadedPRs { openPRs = loadedPRs }
+            if let loadedPRs {
+                openPRs = loadedPRs
+                if matchingOpenPR?.draft == true { showPromoteSheet = false }
+            }
             parsedFiles = parseUnifiedDiff(rawDiff: loadedCmp.diff)
             if !loadedCmp.headSha.isEmpty,
                let runs = try? await store.listChecks(repo: repo, sha: loadedCmp.headSha)
             {
+                guard !Task.isCancelled, cmp?.headSha == loadedCmp.headSha else { return }
                 headChecks = runs
             }
         } catch {
@@ -353,14 +368,13 @@ public struct CompareView: View {
 /// One-click promotion sheet streaming live `FfiPromotionStep` updates from `AnvilFFI`.
 struct PromoteConfirmationSheet: View {
     @Environment(\.anvilPalette) private var palette
-    @Environment(\.dismiss) private var dismiss
 
     let store: AnvilAppStore
     let repo: String
     let pair: FfiPromotionPair
     let compare: FfiCompare
     let existingPR: FfiPullRequest?
-    let runs: [FfiCheckRun]
+    let runs: [FfiCheckRun]?
     let onOpenPR: (UInt64) -> Void
     let onCompleted: () -> Void
 
@@ -377,8 +391,8 @@ struct PromoteConfirmationSheet: View {
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 14) {
-                Text("Promote \(pair.from) → \(pair.to) ⛨")
-                    .anvilMono(15, weight: .bold)
+                Label("Promote \(pair.from) → \(pair.to)", systemImage: "lock")
+                    .font(.system(size: 15, weight: .bold))
                     .foregroundStyle(palette.amber)
 
                 if !isDone {
@@ -415,16 +429,7 @@ struct PromoteConfirmationSheet: View {
                 Spacer()
 
                 HStack {
-                    if isDone {
-                        Spacer()
-                        Button("Close") { dismiss() }
-                            .anvilMono(12, weight: .semibold)
-                            .buttonStyle(.borderedProminent)
-                    } else {
-                        Button("Cancel") { dismiss() }
-                            .anvilMono(12)
-                            .buttonStyle(.bordered)
-                            .disabled(isBusy)
+                    if !isDone {
                         Spacer()
                         if isBusy {
                             ProgressView().controlSize(.small)
@@ -433,20 +438,20 @@ struct PromoteConfirmationSheet: View {
                             Task { await runPromote() }
                         }
                         .anvilMono(12, weight: .semibold)
-                        .buttonStyle(.borderedProminent)
-                        .tint(palette.amber)
+                        .anvilPrimary(palette.amber)
                         .disabled(typed != pair.to || isBusy)
                     }
                 }
             }
             .padding(20)
             .background(palette.bg)
+            .modifier(SheetEdits(dirty: !isDone && !typed.isEmpty, pending: isBusy, label: isDone ? "Close" : "Cancel"))
             .navigationTitle("Promote")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
         }
-        .presentationDetents([.medium])
+        .presentationDetents([.medium, .large])
     }
 
     @ViewBuilder
@@ -454,21 +459,21 @@ struct PromoteConfirmationSheet: View {
         switch current {
         case .find:
             Text("looking for an open promotion PR…")
-                .anvilMono(12)
+                .font(.system(size: 12))
                 .foregroundStyle(palette.mute)
         case .open:
             Text("opening a promotion PR…")
-                .anvilMono(12)
+                .font(.system(size: 12))
                 .foregroundStyle(palette.mute)
         case let .merge(prNumber):
             if errorMessage != nil && !isBusy {
                 Button("#\(prNumber) still open") { onOpenPR(prNumber) }
-                    .anvilMono(12, weight: .semibold)
+                    .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(palette.link)
                     .buttonStyle(.plain)
             } else {
                 Text("merging #\(prNumber)…")
-                    .anvilMono(12)
+                    .font(.system(size: 12))
                     .foregroundStyle(palette.mute)
             }
         case let .done(prNumber, mergeSha):

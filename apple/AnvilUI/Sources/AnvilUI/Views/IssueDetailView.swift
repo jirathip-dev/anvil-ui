@@ -7,6 +7,7 @@ public struct IssueDetailView: View {
     let store: AnvilAppStore
     let repo: String
     let number: UInt64
+    let onNavigate: ((RepoRoute) -> Void)?
 
     @State private var issue: FfiIssue?
     @State private var comments: [FfiIssueComment] = []
@@ -16,7 +17,8 @@ public struct IssueDetailView: View {
     @State private var actionError: String?
     @State private var showEditSheet = false
 
-    public init(store: AnvilAppStore, repo: String, number: UInt64) {
+    public init(store: AnvilAppStore, repo: String, number: UInt64, onNavigate: ((RepoRoute) -> Void)? = nil) {
+        self.onNavigate = onNavigate
         self.store = store
         self.repo = repo
         self.number = number
@@ -38,22 +40,19 @@ public struct IssueDetailView: View {
 
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Text(issue.title)
-                                .anvilMono(16, weight: .bold)
-                                .foregroundStyle(palette.fg)
-                            Text("#\(issue.number)")
-                                .anvilMono(14)
-                                .foregroundStyle(palette.mute)
+                            Image(systemName: "circle.circle").foregroundStyle(isOpen ? palette.green : palette.red)
+                            Text("#\(issue.number)").font(.headline).fixedSize()
+                            Text(issue.title).font(.headline).foregroundStyle(palette.fg)
                         }
 
                         HStack(spacing: 8) {
                             StatePill.forState(issue.state)
                             Text("opened \(AnvilFormatter.ago(issue.createdAt))")
-                                .anvilMono(11)
+                                .font(.system(size: 11))
                                 .foregroundStyle(palette.mute)
                             if let closedAt = issue.closedAt {
                                 Text("closed \(AnvilFormatter.ago(closedAt))")
-                                    .anvilMono(11)
+                                    .font(.system(size: 11))
                                     .foregroundStyle(palette.mute)
                             }
                         }
@@ -78,16 +77,16 @@ public struct IssueDetailView: View {
                         .disabled(actionBusy)
                     }
 
+                    Text("Description").font(.subheadline.weight(.semibold)).foregroundStyle(palette.mute)
                     Group {
                         if issue.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                             Text("no description")
-                                .anvilMono(13)
+                                .font(.system(size: 13))
                                 .foregroundStyle(palette.mute)
                         } else {
-                            MarkdownBlockView(issue.body)
+                            MarkdownBlockView(issue.body, repo: repo, commits: store.capabilities.supportsBrowse, navigate: onNavigate)
                         }
                     }
-                    .anvilCard(palette)
 
                     if !comments.isEmpty {
                         ForEach(comments, id: \.id) { comment in
@@ -100,7 +99,7 @@ public struct IssueDetailView: View {
                                         .anvilMono(11)
                                         .foregroundStyle(palette.mute)
                                 }
-                                MarkdownBlockView(comment.body)
+                                MarkdownBlockView(comment.body, repo: repo, commits: store.capabilities.supportsBrowse, navigate: onNavigate)
                             }
                             .anvilCard(palette)
                         }
@@ -127,15 +126,15 @@ public struct IssueDetailView: View {
                             Task { await submitComment(nextState: nil) }
                         }
                         .anvilMono(12, weight: .semibold)
-                        .buttonStyle(.borderedProminent)
+                        .anvilPrimary()
                         .disabled(actionBusy || store.draft(for: commentDraftKey).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                 }
             }
-            .padding(16)
+            .padding(Metrics.sheet)
         }
         .background(palette.bg)
-        .navigationTitle("#\(number)")
+        .navigationTitle(repo)
         .refreshable { await load() }
         .task(id: "\(repo):\(number):\(store.liveRefreshToken)") {
             await load()
@@ -224,7 +223,7 @@ struct EditIssueSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     TextField("Title", text: $title)
-                        .anvilMono(14, weight: .semibold)
+                        .font(.system(size: 14, weight: .semibold))
                         .padding(10)
                         .background(palette.card, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(palette.edge, lineWidth: 1))
@@ -240,7 +239,7 @@ struct EditIssueSheet: View {
                     }
 
                     TextField("labels, comma separated", text: $labelsText)
-                        .anvilMono(13)
+                        .font(.system(size: 13))
                         .autocorrectionDisabled()
                         #if os(iOS)
                         .textInputAutocapitalization(.never)
@@ -249,17 +248,19 @@ struct EditIssueSheet: View {
                         .background(palette.card, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(palette.edge, lineWidth: 1))
                 }
-                .padding(16)
+                .disabled(isBusy)
+                .padding(Metrics.sheet)
             }
             .background(palette.bg)
             .navigationTitle("Edit #\(issue.number)")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
+            .modifier(SheetEdits(
+                dirty: title != issue.title || bodyText != issue.body || labelsText != issue.labels.joined(separator: ", "),
+                pending: isBusy
+            ))
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
                         Task { await save() }

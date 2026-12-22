@@ -1,5 +1,3 @@
-//! Pure-Rust FIPS 180-4 SHA-256 hasher (zero external dependencies, `#![forbid(unsafe_code)]`).
-
 use std::io::Read;
 use std::path::Path;
 
@@ -81,7 +79,6 @@ const K: [u32; 64] = [
     0xc671_78f2,
 ];
 
-/// Streaming SHA-256 hasher.
 #[derive(Clone, Debug)]
 pub(crate) struct Sha256Hasher {
     state: [u32; 8],
@@ -91,7 +88,6 @@ pub(crate) struct Sha256Hasher {
 }
 
 impl Sha256Hasher {
-    /// Creates a new SHA-256 hasher initialized to FIPS 180-4 IVs.
     #[must_use]
     pub(crate) const fn new() -> Self {
         Self {
@@ -102,7 +98,6 @@ impl Sha256Hasher {
         }
     }
 
-    /// Feeds `data` into the hasher.
     pub(crate) fn update(&mut self, data: &[u8]) {
         self.total_len = self
             .total_len
@@ -140,7 +135,6 @@ impl Sha256Hasher {
         }
     }
 
-    /// Finishes the hash and returns the 32-byte digest.
     #[must_use]
     pub(crate) fn finalize(mut self) -> [u8; 32] {
         let bit_len = self.total_len.wrapping_mul(8);
@@ -163,7 +157,6 @@ impl Sha256Hasher {
         out
     }
 
-    /// Finishes the hash and returns the 64-character lowercase hex digest.
     #[must_use]
     pub(crate) fn finalize_hex(self) -> String {
         const HEX: [char; 16] = [
@@ -183,7 +176,6 @@ impl Sha256Hasher {
     }
 }
 
-/// Computes the 64-character lowercase SHA-256 hex digest of `data`.
 #[cfg(test)]
 #[must_use]
 pub(crate) fn sha256_hex(data: &[u8]) -> String {
@@ -192,7 +184,6 @@ pub(crate) fn sha256_hex(data: &[u8]) -> String {
     hasher.finalize_hex()
 }
 
-/// Streams a file from disk and returns its 64-character lowercase SHA-256 hex digest.
 pub(crate) fn sha256_file(path: &Path) -> Result<String, String> {
     let mut file =
         std::fs::File::open(path).map_err(|e| format!("opening {}: {e}", path.display()))?;

@@ -50,7 +50,7 @@ public struct RepoSettingsView: View {
     private var protectionSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("BRANCH PROTECTION")
-                .anvilMono(11, weight: .bold)
+                .font(.system(size: 11, weight: .bold))
                 .foregroundStyle(palette.mute)
 
             if !store.capabilities.supportsProtection {
@@ -71,7 +71,7 @@ public struct RepoSettingsView: View {
 
                 Toggle(isOn: $rejectCoAuthoredBy) {
                     Text("Reject Co-Authored-By trailers")
-                        .anvilMono(12)
+                        .font(.system(size: 12))
                         .foregroundStyle(palette.fg)
                 }
 
@@ -93,7 +93,7 @@ public struct RepoSettingsView: View {
                         Task { await saveProtection() }
                     }
                     .anvilMono(12, weight: .semibold)
-                    .buttonStyle(.borderedProminent)
+                    .anvilPrimary()
                     .disabled(isSavingProtection)
                 }
             }
@@ -105,14 +105,14 @@ public struct RepoSettingsView: View {
     private var mirrorSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("MIRROR PUSH")
-                .anvilMono(11, weight: .bold)
+                .font(.system(size: 11, weight: .bold))
                 .foregroundStyle(palette.mute)
 
             labeledTextField("Remote URL", placeholder: "git@example.com:owner/repo.git", text: $mirrorURL)
             labeledTextField("Branch", placeholder: store.repoInfo(named: repo)?.defaultBranch ?? "main", text: $mirrorBranch)
 
             Text("secret leak check runs before every push")
-                .anvilMono(11)
+                .font(.system(size: 11))
                 .foregroundStyle(palette.mute)
 
             if let ok = mirrorSuccess {
@@ -153,7 +153,7 @@ public struct RepoSettingsView: View {
                     Task { await pushMirror() }
                 }
                 .anvilMono(12, weight: .semibold)
-                .buttonStyle(.borderedProminent)
+                .anvilPrimary()
                 .disabled(isPushingMirror || mirrorURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }

@@ -1,7 +1,6 @@
 import AnvilFFI
 import SwiftUI
 
-/// Issues list matching `dist/@/views/issues.js` with Open/All toggle, filter, and New Issue sheet.
 public struct IssuesView: View {
     @Environment(\.anvilPalette) private var palette
     let store: AnvilAppStore
@@ -46,14 +45,14 @@ public struct IssuesView: View {
                     Button {
                         showNewIssue = true
                     } label: {
-                        Label("New", systemImage: "plus")
-                            .anvilMono(12, weight: .semibold)
+                        Label("New issue", systemImage: "plus")
+                            .font(.system(size: 12, weight: .semibold))
                     }
-                    .buttonStyle(.borderedProminent)
+                    .anvilPrimary()
                 }
 
                 if !issues.isEmpty {
-                    FilterFieldBar(text: $query, placeholder: "filter issues")
+                    FilterFieldBar(text: $query, placeholder: "Filter issues")
                 }
 
                 if isLoading && issues.isEmpty {
@@ -70,29 +69,7 @@ public struct IssuesView: View {
                             Button {
                                 onNavigate(.issue(repo: repo, number: issue.number))
                             } label: {
-                                HStack(alignment: .top, spacing: 10) {
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        HStack(spacing: 5) {
-                                            Text("#\(issue.number)")
-                                                .foregroundStyle(palette.mute)
-                                            Text(issue.title)
-                                                .fontWeight(.semibold)
-                                                .foregroundStyle(palette.fg)
-                                        }
-                                        .anvilMono(13)
-                                        .multilineTextAlignment(.leading)
-
-                                        LabelPillsView(issue.labels)
-
-                                        Text("opened \(AnvilFormatter.ago(issue.createdAt)) · updated \(AnvilFormatter.ago(issue.updatedAt))")
-                                            .anvilMono(11)
-                                            .foregroundStyle(palette.mute)
-                                    }
-                                    Spacer()
-                                    StatePill.forState(issue.state)
-                                }
-                                .padding(.vertical, 10)
-                                .contentShape(Rectangle())
+                                row(issue)
                             }
                             .buttonStyle(.plain)
 
@@ -101,7 +78,6 @@ public struct IssuesView: View {
                             }
                         }
                     }
-                    .anvilCard(palette)
                 }
             }
             .padding(16)
@@ -115,6 +91,17 @@ public struct IssuesView: View {
             NewIssueSheet(store: store, repo: repo) { created in
                 Task { await load() }
                 onNavigate(.issue(repo: repo, number: created.number))
+            }
+        }
+    }
+
+    private func row(_ issue: FfiIssue) -> some View {
+        WorkRow(symbol: issue.state == "closed" ? "checkmark.circle" : "circle.circle", number: issue.number,
+                title: issue.title, state: issue.state, age: AnvilFormatter.ago(issue.updatedAt)) {
+            let labels = labelCaption(labels: issue.labels)
+            Text(labels.names)
+            if let more = labels.more {
+                Text(more).fixedSize()
             }
         }
     }
@@ -163,7 +150,7 @@ struct NewIssueSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     TextField("Title", text: titleBinding)
-                        .anvilMono(14, weight: .semibold)
+                        .font(.system(size: 14, weight: .semibold))
                         .padding(10)
                         .background(palette.card, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(palette.edge, lineWidth: 1))
@@ -179,7 +166,7 @@ struct NewIssueSheet: View {
                     }
 
                     TextField("labels, comma separated", text: labelsBinding)
-                        .anvilMono(13)
+                        .font(.system(size: 13))
                         .autocorrectionDisabled()
                         #if os(iOS)
                         .textInputAutocapitalization(.never)
@@ -188,6 +175,7 @@ struct NewIssueSheet: View {
                         .background(palette.card, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(palette.edge, lineWidth: 1))
                 }
+                .disabled(isBusy)
                 .padding(16)
             }
             .background(palette.bg)
@@ -195,10 +183,11 @@ struct NewIssueSheet: View {
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
+            .modifier(SheetEdits(
+                dirty: false,
+                pending: isBusy, label: "Close"
+            ))
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Create") {
                         Task { await submit() }

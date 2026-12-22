@@ -58,6 +58,15 @@ public struct AnvilRootView: View {
         .environment(\.anvilPalette, palette)
         .preferredColorScheme(store.preferences.scheme.preferredColorScheme)
         .tint(palette.link)
+        .background {
+            // Command-K stays registered whether or not a search button is in the toolbar.
+            Button("Search", action: openSearch)
+                .keyboardShortcut("k", modifiers: .command)
+                .disabled(!store.capabilities.supportsBrowse)
+                .opacity(0)
+                .frame(width: 0, height: 0)
+                .accessibilityHidden(true)
+        }
         .sheet(isPresented: $showSettings) {
             AppSettingsSheet(store: store)
                 .environment(\.anvilPalette, palette)
@@ -107,7 +116,7 @@ public struct AnvilRootView: View {
                 ReposView(store: store) { repoName in
                     reposPath.append(repoName)
                 }
-                .navigationTitle("Anvil")
+                .navigationTitle("Repositories")
                 .toolbar { globalToolbarItems }
                 .navigationDestination(for: String.self) { repoName in
                     RepoDetailView(store: store, repo: repoName) { route in
@@ -138,7 +147,7 @@ public struct AnvilRootView: View {
                 }
             }
             .tabItem {
-                Label("Activity", systemImage: "bolt.horizontal")
+                Label("Activity", systemImage: "waveform.path.ecg")
             }
             .tag(PhoneTab.events)
 
@@ -168,7 +177,7 @@ public struct AnvilRootView: View {
         NavigationSplitView {
             List(selection: $padSidebarSelection) {
                 Section("Forge") {
-                    Label("Activity", systemImage: "bolt.horizontal")
+                    Label("Activity", systemImage: "waveform.path.ecg")
                         .tag(PadSidebarItem.events)
                     if store.capabilities.supportsBrowse {
                         Label("Search", systemImage: "magnifyingglass")
@@ -181,32 +190,36 @@ public struct AnvilRootView: View {
                         ProgressView().controlSize(.small)
                     } else if store.sortedRepos.isEmpty {
                         Text("no repos")
-                            .anvilMono(12)
+                            .font(.system(size: 12))
                             .foregroundStyle(palette.mute)
                     } else {
                         ForEach(store.sortedRepos, id: \.name) { repo in
+                            let selected = padSidebarSelection == .repo(repo.name)
                             HStack(spacing: 6) {
                                 Text(repo.name)
-                                    .anvilMono(13, weight: .semibold)
-                                    .lineLimit(1)
-                                Spacer()
+                                    .font(.subheadline.weight(.medium))
+                                    .lineLimit(2)
+                                Spacer(minLength: 2)
                                 if repo.openPrs > 0 {
-                                    Text("\(repo.openPrs)p")
-                                        .anvilMono(10, weight: .bold)
-                                        .foregroundStyle(palette.green)
+                                    Label("\(repo.openPrs)", systemImage: "arrow.triangle.pull")
+                                        .accessibilityLabel("\(repo.openPrs) open pull requests")
+                                        .foregroundStyle(selected ? .white : palette.green)
                                 }
                                 if repo.openIssues > 0 {
-                                    Text("\(repo.openIssues)i")
-                                        .anvilMono(10, weight: .bold)
-                                        .foregroundStyle(palette.amber)
+                                    Label("\(repo.openIssues)", systemImage: "circle.dotted")
+                                        .accessibilityLabel("\(repo.openIssues) open issues")
+                                        .foregroundStyle(selected ? .white : palette.amber)
                                 }
                             }
+                            .labelStyle(.titleAndIcon)
+                            .font(.caption.monospacedDigit())
                             .tag(PadSidebarItem.repo(repo.name))
                         }
                     }
                 }
             }
-            .navigationTitle("Anvil")
+            .tint(AnvilPalette.cleanLight.link)
+            .navigationTitle("Repos")
             .toolbar { globalToolbarItems }
             .refreshable {
                 await store.refreshTopLevel()
@@ -252,14 +265,11 @@ public struct AnvilRootView: View {
         ToolbarItem(placement: .automatic) {
             LiveStatusDot(state: store.connectionState)
         }
-        if store.capabilities.supportsBrowse {
+        if store.capabilities.supportsBrowse && !useSplitView && phoneTab != .search {
             ToolbarItem(placement: .automatic) {
-                Button {
-                    showGlobalSearch = true
-                } label: {
+                Button(action: openSearch) {
                     Image(systemName: "magnifyingglass")
                 }
-                .keyboardShortcut("k", modifiers: .command)
                 .accessibilityLabel("Search")
             }
         }
@@ -267,10 +277,20 @@ public struct AnvilRootView: View {
             Button {
                 showSettings = true
             } label: {
-                Image(systemName: "gearshape")
+                Image(systemName: "slider.horizontal.3")
             }
             .keyboardShortcut(",", modifiers: .command)
             .accessibilityLabel("Settings")
+        }
+    }
+
+    /// iPad selects the sidebar Search; iPhone opens the search sheet unless already on Search.
+    private func openSearch() {
+        guard store.capabilities.supportsBrowse else { return }
+        if useSplitView {
+            padSidebarSelection = .search
+        } else if phoneTab != .search {
+            showGlobalSearch = true
         }
     }
 

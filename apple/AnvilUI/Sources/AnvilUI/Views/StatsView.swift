@@ -271,7 +271,7 @@ public struct StatsView: View {
     private func metricCard(title: String, value: String, color: Color) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
-                .anvilMono(11)
+                .font(.system(size: 11))
                 .foregroundStyle(palette.mute)
                 .lineLimit(1)
             Text(value)

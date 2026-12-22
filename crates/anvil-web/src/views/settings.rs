@@ -1,5 +1,4 @@
-//! Repository Settings view (`/:repo/settings`): branch protection and mirror push.
-
+use crate::components::{Icon, icon};
 use anvil_client::{
     MirrorPushRequest, MirrorPushResult, UpdateProtectionRequest, parse_leak_hits,
     parse_settings_list, short_sha,
@@ -128,7 +127,7 @@ fn render_protection_section(
 ) -> AnyView {
     if !ctx.caps.get().supports_protection() {
         return view! {
-            <h3>"branch protection"</h3>
+            <h3>{icon(Icon::Branch)}"Branch protection"</h3>
             <div class="empty">"branch protection API is not enabled on this server"</div>
         }
         .into_any();
@@ -151,7 +150,7 @@ fn render_protection_form(
     };
     view! {
         <form on:submit=on_submit>
-            <h3>"branch protection"</h3>
+            <h3>{icon(Icon::Branch)}"Branch protection"</h3>
             <div class="set">
                 <span class="m">"protected branches"</span>
                 <input
@@ -218,7 +217,6 @@ fn spawn_mirror_push(ctx: AppCtx, repo: String, mirror: MirrorState) {
     mirror.busy.set(true);
     mirror.result.set(None);
     spawn_local(async move {
-        // AnvilClient::mirror_push unconditionally enforces `leak_check: true`.
         let req = MirrorPushRequest { remote_url, branch };
         match client.mirror_push(&repo, &req).await {
             Ok(res) => {
@@ -246,7 +244,7 @@ fn render_mirror_form(ctx: AppCtx, repo: StoredValue<String>, mirror: MirrorStat
     };
     view! {
         <form on:submit=on_submit>
-            <h3>"mirror push"</h3>
+            <h3>{icon(Icon::Refresh)}"Mirror push"</h3>
             <div class="m small">"secret leak scan (leak_check) is always enabled"</div>
             <div class="set">
                 <span class="m">"remote url"</span>
@@ -285,13 +283,13 @@ fn render_mirror_form(ctx: AppCtx, repo: StoredValue<String>, mirror: MirrorStat
 fn render_mirror_result(res: Result<MirrorPushResult, String>, mirror: MirrorState) -> AnyView {
     match res {
         Ok(ok) => {
-            let msg = format!(
-                "pushed {} ({}) → {}",
-                mirror.branch.get_untracked(),
-                short_sha(&ok.sha),
-                mirror.remote.get_untracked()
-            );
-            view! { <div class="card"><div class="ok">{msg}</div></div> }.into_any()
+            let lead = format!("pushed {} (", mirror.branch.get_untracked());
+            let tail = format!(") → {}", mirror.remote.get_untracked());
+            let sha = short_sha(&ok.sha);
+            view! {
+                <div class="card"><div class="ok">{lead}<span class="sha">{sha}</span>{tail}</div></div>
+            }
+            .into_any()
         }
         Err(err) => {
             let hits = parse_leak_hits(&err).unwrap_or_default();

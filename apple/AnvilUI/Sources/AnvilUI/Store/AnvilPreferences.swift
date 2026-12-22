@@ -63,7 +63,7 @@ public struct AnvilPreferences: Equatable, Sendable {
         return AnvilPreferences(
             serverURL: url,
             actor: actor,
-            scheme: scheme,
+            scheme: scheme.appearance,
             diffMode: diff,
             collapseLines: collapse
         )

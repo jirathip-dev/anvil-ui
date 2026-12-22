@@ -1,5 +1,3 @@
-//! Commits log, Commit detail, Compare (+ 1-click Promote), and Branches views.
-
 use anvil_client::{
     AppState, CommitLogKey, CommitSummary, is_protected_base, parse_diff, promotion_pair,
 };
@@ -15,12 +13,12 @@ use super::AnvilApp;
 use super::code::ref_switcher;
 use super::diffview::render_diff_files;
 use super::style::{
-    bracket_btn, card, empty_line, hsla, list_row, load_gate, pill, section_heading, state_color,
+    MONO_FONT, bracket_btn, card, empty_line, hsla, list_row, load_gate, pill, section_heading,
+    state_color,
 };
 
 const COMMITS_PAGE_SIZE: usize = 50;
 
-/// Renders paginated commit history grouped by day (`/{repo}/commits/{ref}`).
 #[allow(
     clippy::too_many_arguments,
     reason = "commits view requires repo, optional ref, skip offset, palette, and clock"
@@ -122,7 +120,6 @@ fn render_commits_header(
         )
 }
 
-/// Renders one commit detail with metadata, parent links, body, and syntax-highlighted diff.
 #[must_use]
 pub(crate) fn render_commit(
     app: &AnvilApp,
@@ -159,6 +156,7 @@ pub(crate) fn render_commit(
     if !c.body.trim().is_empty() {
         root = root.child(
             card(palette, false)
+                .font_family(MONO_FONT)
                 .text_size(px(12.0))
                 .child(c.body.trim().to_owned()),
         );
@@ -193,7 +191,12 @@ fn render_commit_meta(
         .text_color(hsla(palette.mute))
         .child(c.author_name.clone())
         .child(ago(c.author_time, now_secs))
-        .child(div().text_color(hsla(palette.info)).child(c.sha.clone()));
+        .child(
+            div()
+                .font_family(MONO_FONT)
+                .text_color(hsla(palette.info))
+                .child(c.sha.clone()),
+        );
     for (idx, parent) in c.parents.iter().enumerate() {
         let target = Route::Commit {
             repo: repo.to_owned(),
@@ -202,10 +205,14 @@ fn render_commit_meta(
         meta = meta.child(
             div()
                 .id(SharedString::from(format!("par-{idx}")))
+                .flex()
+                .flex_row()
+                .gap(px(4.0))
                 .text_color(hsla(palette.link))
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _, _, cx| this.navigate(target.clone(), cx)))
-                .child(format!("parent {}", short_sha(parent))),
+                .child("parent")
+                .child(div().font_family(MONO_FONT).child(short_sha(parent))),
         );
     }
     meta.child(
@@ -214,7 +221,6 @@ fn render_commit_meta(
     )
 }
 
-/// Renders branch comparison (`/{repo}/compare/{base}...{head}`) with 1-click Promote banner.
 #[allow(
     clippy::too_many_arguments,
     reason = "compare view requires base, head, three_dot, palette, clock"
@@ -261,7 +267,8 @@ pub(crate) fn render_compare(
         .child(render_compare_meta(
             state, repo, base, head, three_dot, cmp, palette, cx,
         ));
-    if let Some(banner) = render_compare_promote(base, head, cmp.ahead_by, palette, cx) {
+    let draft = draft_promotion(state, repo, base, head);
+    if !draft && let Some(banner) = render_compare_promote(base, head, cmp.ahead_by, palette, cx) {
         root = root.child(banner);
     }
     if cmp.commits.is_empty() {
@@ -312,7 +319,8 @@ fn render_compare_meta(
         .unwrap_or(&[]);
     let linked_pr = open_prs
         .iter()
-        .find(|p| p.head_branch == head && p.base_branch == base);
+        .filter(|p| p.state == "open" && p.head_branch == head && p.base_branch == base)
+        .min_by_key(|p| p.number);
     let swap_target = Route::Compare {
         repo: repo.to_owned(),
         base: head.to_owned(),
@@ -354,7 +362,10 @@ fn render_compare_meta(
                     )
                     .child(format!("#{}", pr.number)),
             )
-            .child(pill(pr.state.clone(), state_color(palette, &pr.state)));
+            .child(pill(
+                pr.display_state().to_owned(),
+                state_color(palette, pr.display_state()),
+            ));
     }
     meta.child(
         bracket_btn("cmp-swap", "swap", palette, false, false, false)
@@ -395,7 +406,6 @@ fn render_compare_promote(
     )
 }
 
-/// Renders the Branches view (`/{repo}/branches`) with promotion shortcut and protected marks.
 #[must_use]
 pub(crate) fn render_branches(
     app: &AnvilApp,
@@ -496,6 +506,7 @@ fn render_branch_row(
                         .text_color(hsla(palette.mute))
                         .child(
                             div()
+                                .font_family(MONO_FONT)
                                 .text_color(hsla(palette.info))
                                 .child(short_sha(&br.sha)),
                         )
@@ -615,6 +626,7 @@ fn render_commit_rows(
                 )
                 .child(
                     div()
+                        .font_family(MONO_FONT)
                         .text_size(px(12.0))
                         .text_color(hsla(palette.info))
                         .child(short),
@@ -725,4 +737,15 @@ fn promote_shortcut_card(
             .child(div().text_color(hsla(palette.info)).child("staging"))
             .child(div().text_color(hsla(palette.mute)).child("compare")),
     )
+}
+
+fn draft_promotion(state: &AppState, repo: &str, base: &str, head: &str) -> bool {
+    promotion_pair(base, head)
+        .and_then(|pair| {
+            state
+                .repo(repo)
+                .and_then(|r| r.prs.open.data.as_deref())
+                .and_then(|prs| anvil_client::open_promotion_pr(prs, &pair))
+        })
+        .is_some_and(|pr| pr.draft)
 }

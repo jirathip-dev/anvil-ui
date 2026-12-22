@@ -1,9 +1,3 @@
-//! Unified diff parser, intra-line emphasis highlighter, split-view row pairing,
-//! and inline PR comment anchoring.
-//!
-//! Mirrors `dist/@/lib/diff.js` and `dist/@/lib/comments.js` so native GPUI and `SwiftUI` diff views
-//! render identically to the Web UI without duplicating diff parsing logic.
-
 use std::collections::BTreeMap;
 
 use crate::models::{DiffSide, IssueComment, LineAnchor};
@@ -78,8 +72,7 @@ pub struct SplitRow {
     pub meta: Option<String>,
 }
 
-/// Parses a unified diff (git diff output) into structured files, hunks, numbered lines,
-/// and intra-line emphasis spans.
+/// Parses a unified diff (git diff output) into structured files, hunks, numbered lines, and intra-line emphasis spans.
 #[must_use]
 pub fn parse_diff(text: &str) -> Vec<DiffFile> {
     let mut state = ParseState::default();
@@ -185,9 +178,7 @@ pub fn group_inline_comments(comments: &[IssueComment]) -> BTreeMap<String, Vec<
     grouped
 }
 
-/// Computes the changed middle span `[start, end)` in Unicode scalar indices for a deleted/added line pair.
-///
-/// Returns `(None, None)` when the lines share neither prefix nor suffix, or when more than 70% changed.
+/// Computes the changed middle span `[start, end)` in Unicode scalar indices for a deleted/added line pair.  Returns `(None, None)` when the lines share neither prefix nor suffix, or when more than 70% changed.
 #[must_use]
 pub fn emphasis(old: &str, new: &str) -> (Option<EmphasisSpan>, Option<EmphasisSpan>) {
     let a: Vec<char> = old.chars().collect();
@@ -208,7 +199,6 @@ pub fn emphasis(old: &str, new: &str) -> (Option<EmphasisSpan>, Option<EmphasisS
         .saturating_sub(prefix)
         .max(b_end.saturating_sub(prefix));
     let max_len = a.len().max(b.len());
-    // Avoid floating point: `changed > 0.7 * max_len` <=> `changed * 10 > max_len * 7`.
     if prefix + suffix == 0 || changed.saturating_mul(10) > max_len.saturating_mul(7) {
         return (None, None);
     }
@@ -347,7 +337,6 @@ impl ParseState {
 
     fn consume_hunk_line(&mut self, line: &str) -> bool {
         let Some(first) = line.chars().next() else {
-            // Blank line inside a hunk counts as an empty context line.
             self.push_context("");
             return true;
         };
@@ -602,7 +591,6 @@ fn parse_range(part: &str) -> Option<(u64, u64)> {
     }
 }
 
-/// Decodes git C-quoted paths (e.g. `"caf\303\251.txt"`).
 fn unquote_git_path(raw: &str) -> String {
     let Some(body) = raw.strip_prefix('"').and_then(|s| s.strip_suffix('"')) else {
         return raw.to_owned();
@@ -688,7 +676,6 @@ fn parse_git_paths(rest: &str) -> (String, String, Option<bool>) {
 }
 
 fn split_ab_paths(rest: &str) -> Option<(String, String)> {
-    // Handle renamed/unequal paths: `a/old b/new` or `"a/old name" "b/new name"`.
     for (idx, _) in rest.match_indices(" b/") {
         let left = rest.get(..idx)?;
         let right = rest.get(idx + 1..)?;

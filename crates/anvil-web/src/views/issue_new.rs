@@ -1,5 +1,4 @@
-//! New Issue creation view (`/:repo/issues/new`).
-
+use crate::components::{Icon, icon};
 use std::collections::BTreeSet;
 
 use anvil_client::{CreateIssueRequest, Route, parse_labels};
@@ -35,7 +34,7 @@ fn clear_new_issue_drafts(ctx: AppCtx, keys: StoredValue<(String, String, String
     ctx.clear_draft(&lk);
 }
 
-fn render_draft_input(
+pub(super) fn render_draft_input(
     ctx: AppCtx,
     signal: RwSignal<String>,
     draft_key: String,
@@ -46,6 +45,7 @@ fn render_draft_input(
             class="filter"
             type="text"
             placeholder=placeholder
+            aria-label=placeholder
             prop:value=move || signal.get()
             on:input=move |ev| {
                 let v = event_target_value(&ev);
@@ -85,7 +85,7 @@ pub fn IssueNewView(repo: String) -> impl IntoView {
     let on_cancel = move |_| clear_new_issue_drafts(ctx, keys);
 
     view! {
-        <h1 class="title">"new issue"</h1>
+        <h1 class="title">{icon(Icon::Issue)}"New issue"</h1>
         <div class="composer">
             {render_draft_input(ctx, sig.title, tk, "title")}
             {render_write_preview_tabs(preview)}

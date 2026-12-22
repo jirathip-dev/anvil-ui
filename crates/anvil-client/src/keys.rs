@@ -1,8 +1,4 @@
-//! Pure keyboard shortcut reducer shared across Web WASM and macOS GPUI.
-//!
-//! Safety invariant: no shortcut ever executes a merge. Pressing `m` only opens the merge sheet.
-
-use crate::route::PrTab;
+use crate::route::{PrTab, Route};
 
 /// Default timeout window in milliseconds for two-key `g <x>` chords.
 pub const GO_CHORD_TIMEOUT_MS: u64 = 1_200;
@@ -41,12 +37,12 @@ pub enum KeyAction {
     Go(GoTarget),
 }
 
-/// Platform-independent key event fed into [`step`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[allow(
     clippy::struct_excessive_bools,
     reason = "models platform keyboard modifier flags plus typing context"
 )]
+/// Platform-independent key event fed into [`step`].
 pub struct KeyInput<'a> {
     pub key: &'a str,
     pub ctrl: bool,
@@ -85,6 +81,26 @@ pub const HELP_ENTRIES: [(&str, &str); 16] = [
     ("t", "cycle scheme"),
     ("esc", "close / blur"),
 ];
+
+/// Where the Search action (header `/` button, `/` or `⌘k`) should go for the current route.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchTarget {
+    Unavailable,
+    FocusPage,
+    OpenSheet,
+}
+
+/// Resolves the Search action for `route`, shared by Web and Desktop so both surfaces agree.
+#[must_use]
+pub fn search_target(route: Option<&Route>, supports_browse: bool) -> SearchTarget {
+    if !supports_browse {
+        SearchTarget::Unavailable
+    } else if matches!(route, Some(Route::Search { .. })) {
+        SearchTarget::FocusPage
+    } else {
+        SearchTarget::OpenSheet
+    }
+}
 
 /// Advances keyboard chord state for one key event.
 #[must_use]
@@ -162,5 +178,43 @@ fn single_action(key: &str) -> Option<KeyAction> {
         "m" => Some(KeyAction::OpenMergeSheet),
         "t" => Some(KeyAction::CycleScheme),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SearchTarget, search_target};
+    use crate::route::Route;
+
+    #[test]
+    fn search_on_search_page_focuses_existing_field() {
+        let page = Route::Search {
+            repo: Some("acme/api".to_owned()),
+            query: "fn main".to_owned(),
+        };
+        assert_eq!(search_target(Some(&page), true), SearchTarget::FocusPage);
+        let global = Route::Search {
+            repo: None,
+            query: String::new(),
+        };
+        assert_eq!(search_target(Some(&global), true), SearchTarget::FocusPage);
+    }
+
+    #[test]
+    fn search_elsewhere_opens_sheet_and_is_inert_without_browse() {
+        assert_eq!(
+            search_target(Some(&Route::Repos), true),
+            SearchTarget::OpenSheet
+        );
+        assert_eq!(search_target(None, true), SearchTarget::OpenSheet);
+        let page = Route::Search {
+            repo: None,
+            query: String::new(),
+        };
+        assert_eq!(search_target(Some(&page), false), SearchTarget::Unavailable);
+        assert_eq!(
+            search_target(Some(&Route::Repos), false),
+            SearchTarget::Unavailable
+        );
     }
 }

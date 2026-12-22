@@ -1,5 +1,3 @@
-//! In-process fake Anvil `/api/v1` HTTP + SSE server for integration tests.
-
 use std::collections::{BTreeMap, VecDeque};
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
@@ -33,6 +31,7 @@ pub struct Recorded {
     pub protection_oversized_404: bool,
     pub stats_404: bool,
     pub existing_promo_pr: bool,
+    pub draft_pr: bool,
     pub repos_calls: u64,
 }
 
@@ -657,7 +656,13 @@ async fn list_prs(
         json!({ "repo": repo, "open": q.open }),
     );
     let existing = st.rec.lock().unwrap().existing_promo_pr;
-    if existing {
+    if st.rec.lock().unwrap().draft_pr {
+        let mut pr = sample_pr_json(&repo, 9, "staging", "main", "open", None);
+        if let Some(fields) = pr.as_object_mut() {
+            fields.insert("draft".to_owned(), json!(true));
+        }
+        Json(json!([pr]))
+    } else if existing {
         Json(json!([
             sample_pr_json(&repo, 12, "staging", "main", "open", None),
             sample_pr_json(&repo, 9, "staging", "main", "open", None),
@@ -697,14 +702,11 @@ async fn get_pr(
         "pr",
         json!({ "repo": repo, "number": number }),
     );
-    Json(sample_pr_json(
-        &repo,
-        number,
-        "drover/issue-25",
-        "staging",
-        "open",
-        None,
-    ))
+    let mut pr = sample_pr_json(&repo, number, "drover/issue-25", "staging", "open", None);
+    if let (true, Some(fields)) = (st.rec.lock().unwrap().draft_pr, pr.as_object_mut()) {
+        fields.insert("draft".to_owned(), json!(true));
+    }
+    Json(pr)
 }
 
 async fn create_pr(

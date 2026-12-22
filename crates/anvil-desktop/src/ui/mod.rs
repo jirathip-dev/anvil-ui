@@ -1,5 +1,3 @@
-//! macOS GPUI desktop application shell, event loop, keyboard shortcuts, and route dispatcher.
-
 mod code;
 mod commits;
 mod diffview;
@@ -7,6 +5,7 @@ mod input;
 mod issues;
 mod markdown;
 mod meta;
+mod pr_editor;
 mod prs;
 mod repos;
 mod sheets;
@@ -38,7 +37,9 @@ use crate::model::controller::{
     repo_settings_keys, validate_mirror_push,
 };
 use crate::model::fmt::{filter_matches, parse_labels};
-use crate::model::keys::{GO_CHORD_TIMEOUT_MS, KeyAction, KeyInput, step as step_key};
+use crate::model::keys::{
+    GO_CHORD_TIMEOUT_MS, KeyAction, KeyInput, SearchTarget, step as step_key,
+};
 use crate::model::route::{PrTab, Route};
 use crate::model::theme::Palette;
 
@@ -51,7 +52,7 @@ use self::prs::{render_pr_detail, render_prs};
 use self::repos::{render_events, render_repos};
 use self::sheets::render_sheet;
 use self::shell::{render_header, render_stats_strip, render_tabs};
-use self::style::{MONO_FONT, hsla};
+use self::style::{UI_FONT, hsla};
 
 fn build_client_config(url: String, token: Option<String>, actor: String) -> ClientConfig {
     let mut cfg = ClientConfig::new(url);
@@ -60,7 +61,6 @@ fn build_client_config(url: String, token: Option<String>, actor: String) -> Cli
     cfg
 }
 
-/// Launches the native macOS GPUI Anvil desktop window.
 pub(crate) fn launch(config: LaunchConfig) -> Result<(), String> {
     let client_cfg = build_client_config(
         config.effective_server_url().to_owned(),
@@ -95,7 +95,16 @@ pub(crate) fn launch(config: LaunchConfig) -> Result<(), String> {
         cx.open_window(opts, move |window, cx| {
             let focus = cx.focus_handle();
             window.focus(&focus, cx);
-            cx.new(|cx| AnvilApp::new(backend_c, cfg_c, focus, cx))
+            cx.new(|cx| {
+                sync_motion(cx);
+                cx.observe_window_activation(window, |_, window, cx| {
+                    if window.is_window_active() {
+                        sync_motion(cx);
+                    }
+                })
+                .detach();
+                AnvilApp::new(backend_c, cfg_c, focus, cx)
+            })
         })
         .detach_and_log_err(cx);
         cx.activate(true);
@@ -231,6 +240,14 @@ impl AnvilApp {
         }
     }
 
+    pub(crate) fn navigate_from_content(&mut self, route: Route, cx: &mut Context<Self>) {
+        if self.ui.release_sheet_for_navigation() {
+            self.navigate(route, cx);
+        } else {
+            cx.notify();
+        }
+    }
+
     pub(crate) fn go_back(&mut self, cx: &mut Context<Self>) {
         if self.ui.go_back() {
             self.active_input = None;
@@ -248,6 +265,11 @@ impl AnvilApp {
     }
 
     pub(crate) fn focus_input(&mut self, target: InputTarget, cx: &mut Context<Self>) {
+        if let InputTarget::Draft { key, .. } = &target
+            && self.ui.branch_draft_locked(key)
+        {
+            return;
+        }
         self.active_input = Some(target);
         cx.notify();
     }
@@ -273,7 +295,21 @@ impl AnvilApp {
         cx.notify();
     }
 
-    pub(crate) fn open_search_sheet(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn trigger_search(&mut self, cx: &mut Context<Self>) {
+        let has_browse = self
+            .backend
+            .read_state(|s| s.capabilities.supports_browse());
+        match self.ui.search_target(has_browse) {
+            SearchTarget::Unavailable => {}
+            SearchTarget::FocusPage => {
+                self.ui.close_sheet();
+                self.focus_input(InputTarget::Search, cx);
+            }
+            SearchTarget::OpenSheet => self.open_search_sheet(cx),
+        }
+    }
+
+    fn open_search_sheet(&mut self, cx: &mut Context<Self>) {
         self.ui.open_sheet(ActiveSheet::Search);
         self.active_input = Some(InputTarget::Search);
         if !self.ui.search_query.trim().is_empty() {
@@ -284,8 +320,10 @@ impl AnvilApp {
     }
 
     pub(crate) fn close_sheet(&mut self, cx: &mut Context<Self>) {
-        self.ui.close_sheet();
-        self.active_input = None;
+        self.ui.request_dismiss();
+        if self.ui.sheet.is_none() {
+            self.active_input = None;
+        }
         cx.notify();
     }
 
@@ -831,6 +869,15 @@ impl AnvilApp {
         let ctrl = ks.modifiers.control;
         let alt = ks.modifiers.alt;
 
+        if self.ui.sheet.is_some() && ks.key.eq_ignore_ascii_case("escape") {
+            self.close_sheet(cx);
+            return;
+        }
+        if self.ui.confirm_close
+            || (self.ui.sheet.is_some() && (meta || ctrl) && ks.key.eq_ignore_ascii_case("k"))
+        {
+            return;
+        }
         if self.active_input.is_some() && self.handle_input_key(ks, meta, ctrl, cx) {
             return;
         }
@@ -866,7 +913,7 @@ impl AnvilApp {
             return true;
         }
         if (meta || ctrl) && ks.key.eq_ignore_ascii_case("k") {
-            self.open_search_sheet(cx);
+            self.trigger_search(cx);
             return true;
         }
         if (meta || ctrl) && ks.key.eq_ignore_ascii_case("enter") {
@@ -929,6 +976,7 @@ impl AnvilApp {
             InputTarget::SettingsToken => f(&mut self.settings_token),
             InputTarget::SettingsActor => f(&mut self.settings_actor),
             InputTarget::SettingsCollapse => f(&mut self.settings_collapse),
+            InputTarget::Draft { key, .. } if self.ui.branch_draft_locked(key) => {}
             InputTarget::Draft { key, .. } => {
                 let entry = self.ui.drafts.entry(key.clone()).or_default();
                 f(entry);
@@ -1008,6 +1056,10 @@ impl AnvilApp {
     }
 
     fn submit_route_draft(&mut self, draft_key: &str, cx: &mut Context<Self>) {
+        if self.ui.sheet == Some(ActiveSheet::PullEditor) {
+            self.save_pull_editor(cx);
+            return;
+        }
         match self.ui.route().clone() {
             Route::PrDetail {
                 repo,
@@ -1050,7 +1102,7 @@ impl AnvilApp {
         match action {
             KeyAction::Help => self.toggle_sheet(ActiveSheet::Help, cx),
             KeyAction::Escape => self.close_sheet(cx),
-            KeyAction::Search => self.open_search_sheet(cx),
+            KeyAction::Search => self.trigger_search(cx),
             KeyAction::Filter => self.focus_input(InputTarget::Filter, cx),
             KeyAction::Go(target) => {
                 let (has_browse, has_stats) = self.backend.read_state(|s| {
@@ -1091,12 +1143,15 @@ impl AnvilApp {
 
     fn open_merge_shortcut(&mut self, cx: &mut Context<Self>) {
         if let Route::PrDetail { repo, number, .. } = self.ui.route() {
-            let protected = self.backend.read_state(|s| {
+            let Some(protected) = self.backend.read_state(|s| {
                 s.repo(repo)
                     .and_then(|r| r.pr_details.get(number))
                     .and_then(|d| d.pr.data.as_ref())
-                    .is_some_and(|p| anvil_client::is_protected_base(&p.base_branch))
-            });
+                    .filter(|p| p.can_request_merge())
+                    .map(|p| anvil_client::is_protected_base(&p.base_branch))
+            }) else {
+                return;
+            };
             let focus = protected.then_some(InputTarget::MergeConfirm);
             self.open_sheet_focus(ActiveSheet::Merge, focus, cx);
         }
@@ -1301,6 +1356,31 @@ impl AnvilApp {
     }
 }
 
+fn sync_motion(cx: &mut Context<AnvilApp>) {
+    let read = cx.background_executor().spawn(async {
+        std::process::Command::new("/usr/bin/defaults")
+            .args(["read", "com.apple.universalaccess", "reduceMotion"])
+            .output()
+            .is_ok_and(|out| {
+                out.status.success()
+                    && matches!(
+                        String::from_utf8_lossy(&out.stdout).trim(),
+                        "1" | "true" | "YES"
+                    )
+            })
+    });
+    cx.spawn(async move |weak, cx| {
+        let reduce = read.await;
+        drop(weak.update(cx, |_, cx| {
+            if cx.reduce_motion() != reduce {
+                cx.set_reduce_motion(reduce);
+                cx.notify();
+            }
+        }));
+    })
+    .detach();
+}
+
 impl Render for AnvilApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         window.set_window_title(&self.ui.route().title());
@@ -1313,7 +1393,8 @@ impl Render for AnvilApp {
         let now_secs = now_unix_secs();
 
         let header = render_header(self, &state, &palette, cx);
-        let tabs = render_tabs(self, &state, &palette, cx);
+        let compact = window.viewport_size().width < px(shell::COMPACT_TABS_WIDTH);
+        let tabs = render_tabs(self, &state, &palette, compact, cx);
         let stats_strip = render_stats_strip(self, &state, &palette, cx);
         let page = self.render_route(&state, &palette, now_secs, cx);
 
@@ -1344,7 +1425,7 @@ impl Render for AnvilApp {
             .size_full()
             .flex()
             .flex_col()
-            .font_family(MONO_FONT)
+            .font_family(UI_FONT)
             .bg(hsla(palette.bg))
             .text_color(hsla(palette.fg))
             .child(header)

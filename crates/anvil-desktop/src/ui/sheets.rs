@@ -1,5 +1,3 @@
-//! Modal sheets: Help (`?`), Settings (`⚙`), Search (`/` / `⌘K`), Merge (`m`), and Promote.
-
 use anvil_client::{
     AppState, CheckRun, PromotionStep, SearchKey, SearchResult, classify_check_state,
     is_protected_base, open_promotion_pr, promotion_pair, sort_checks,
@@ -17,9 +15,8 @@ use crate::model::theme::{Palette, RgbaColor};
 use super::AnvilApp;
 use super::input::{InputTarget, text_field_box};
 use super::meta::render_search_hits;
-use super::style::{bracket_btn, card, check_color, empty_line, error_line, hsla, pill};
+use super::style::{MONO_FONT, bracket_btn, card, check_color, empty_line, error_line, hsla, pill};
 
-/// Renders the currently open modal sheet on top of a dimmed clickable scrim.
 #[must_use]
 pub(crate) fn render_sheet(
     app: &AnvilApp,
@@ -28,23 +25,33 @@ pub(crate) fn render_sheet(
     palette: &Palette,
     cx: &mut Context<AnvilApp>,
 ) -> AnyElement {
-    let body: AnyElement = match sheet {
-        ActiveSheet::Help => render_help_sheet(palette, cx),
-        ActiveSheet::Settings => render_settings_sheet(app, palette, cx),
-        ActiveSheet::Search => render_search_sheet(app, state, palette, cx),
-        ActiveSheet::Merge => render_merge_sheet(app, state, palette, cx),
-        ActiveSheet::Promote => render_promote_sheet(app, state, palette, cx),
+    let body = if app.ui.confirm_close {
+        close_prompt(sheet, palette, cx)
+    } else {
+        match sheet {
+            ActiveSheet::PullEditor => super::pr_editor::render(app, state, palette, cx),
+            ActiveSheet::Help => render_help_sheet(palette, cx),
+            ActiveSheet::Settings => render_settings_sheet(app, palette, cx),
+            ActiveSheet::Search => render_search_sheet(app, state, palette, cx),
+            ActiveSheet::Merge => render_merge_sheet(app, state, palette, cx),
+            ActiveSheet::Promote => render_promote_sheet(app, state, palette, cx),
+        }
     };
     let modal = card(palette, false)
+        .p(px(anvil_client::presentation::SHEET_SPACE))
         .id("sheet-card")
-        .w(px(620.0))
-        .max_h(px(680.0))
+        .occlude()
+        .w_full()
+        .max_w(px(620.0))
+        .max_h_full()
         .overflow_y_scroll()
         .on_click(|_, _, cx| cx.stop_propagation())
         .child(body);
 
     div()
         .id("sheet-scrim")
+        .occlude()
+        .p(px(20.))
         .absolute()
         .inset_0()
         .flex()
@@ -56,7 +63,39 @@ pub(crate) fn render_sheet(
         .into_any_element()
 }
 
-fn sheet_header(title: &str, palette: &Palette, cx: &mut Context<AnvilApp>) -> Div {
+fn close_prompt(sheet: ActiveSheet, palette: &Palette, cx: &mut Context<AnvilApp>) -> AnyElement {
+    let (question, label) = if sheet == ActiveSheet::PullEditor {
+        (
+            "Close and reset branch choices? Your text draft will be kept.",
+            "Close",
+        )
+    } else {
+        ("Discard the typed confirmation?", "Discard")
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .child(question)
+        .child(
+            div()
+                .flex()
+                .justify_end()
+                .gap(px(10.))
+                .child(
+                    bracket_btn("keep-editing", "Keep editing", palette, true, false, false)
+                        .on_click(cx.listener(|this, _, _, cx| this.close_sheet(cx))),
+                )
+                .child(
+                    bracket_btn("discard", label, palette, false, true, false).on_click(
+                        cx.listener(move |this, _, _, cx| this.close_sheet_if(sheet, cx)),
+                    ),
+                ),
+        )
+        .into_any_element()
+}
+
+pub(super) fn sheet_header(title: &str, palette: &Palette, cx: &mut Context<AnvilApp>) -> Div {
     div()
         .flex()
         .flex_row()
@@ -96,7 +135,7 @@ fn render_help_sheet(palette: &Palette, cx: &mut Context<AnvilApp>) -> AnyElemen
                 .border_b_1()
                 .border_color(hsla(palette.line))
                 .text_size(px(12.0))
-                .child(pill(keys, hsla(palette.accent)))
+                .child(pill(keys, hsla(palette.accent)).font_family(MONO_FONT))
                 .child(div().text_color(hsla(palette.fg)).child(desc)),
         );
     }
@@ -353,7 +392,7 @@ fn render_scheme_picker(
 ) -> Div {
     let mut row = div().flex().flex_row().flex_wrap().gap(px(6.0));
     for choice in SchemeChoice::ALL {
-        let label = choice.label();
+        let label = choice.display_name();
         row = row.child(
             bracket_btn(
                 format!("sch-{label}"),
@@ -614,12 +653,16 @@ fn render_merge_actions(
         )
 }
 
-fn head_checks<'a>(state: &'a AppState, repo: &str, sha: &str) -> &'a [anvil_client::CheckRun] {
+fn head_checks<'a>(
+    state: &'a AppState,
+    repo: &str,
+    sha: &str,
+) -> Option<&'a [anvil_client::CheckRun]> {
     state
         .repo(repo)
         .and_then(|r| r.checks.get(sha))
+        .filter(|c| c.error.is_none() && !c.stale)
         .and_then(|c| c.data.as_deref())
-        .unwrap_or(&[])
 }
 
 fn render_merge_sheet(
@@ -654,7 +697,7 @@ fn render_merge_body(
     let protected = is_protected_base(&pr.base_branch);
     let busy = app.ui.busy == Some(BusyAction::Merge);
     let can_merge =
-        pr.state == "open" && (!protected || app.ui.typed_confirm == pr.base_branch) && !busy;
+        pr.can_request_merge() && (!protected || app.ui.typed_confirm == pr.base_branch) && !busy;
     let mut col = div()
         .flex()
         .flex_col()
@@ -804,6 +847,14 @@ fn render_promote_sheet(
             palette,
         );
     };
+    if state
+        .repo(repo)
+        .and_then(|r| r.prs.open.data.as_deref())
+        .and_then(|prs| open_promotion_pr(prs, &pair))
+        .is_some_and(|pr| pr.draft)
+    {
+        return empty_line("Mark the draft ready before promoting.", palette);
+    }
     render_promote_body(app, state, repo, spec, cmp, &pair, palette, cx)
 }
 
@@ -903,20 +954,25 @@ fn render_promote_progress(
         } => {
             let r = repo.to_owned();
             let num = *pr_number;
-            let sha = merge_sha
-                .as_deref()
-                .map_or_default(|s| format!(" ({})", short_sha(s)));
+            let mut done_msg = div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .text_color(hsla(palette.ok))
+                .child(format!("✓ promoted via PR #{num}"));
+            if let Some(sha) = merge_sha.as_deref() {
+                done_msg = done_msg
+                    .child(" (")
+                    .child(div().font_family(MONO_FONT).child(short_sha(sha)))
+                    .child(")");
+            }
             div()
                 .flex()
                 .flex_row()
                 .items_center()
                 .gap(px(8.0))
                 .text_size(px(12.0))
-                .child(
-                    div()
-                        .text_color(hsla(palette.ok))
-                        .child(format!("✓ promoted via PR #{num}{sha}")),
-                )
+                .child(done_msg)
                 .child(
                     div()
                         .id(SharedString::from("promote-done-pr"))
@@ -939,13 +995,13 @@ fn render_promote_progress(
     }
 }
 
-fn render_checks_preview(checks: &[CheckRun], palette: &Palette) -> Div {
-    if checks.is_empty() {
+fn render_checks_preview(checks: Option<&[CheckRun]>, palette: &Palette) -> Div {
+    let Some(checks) = checks.filter(|runs| !runs.is_empty()) else {
         return div()
             .text_size(px(11.0))
             .text_color(hsla(palette.mute))
-            .child("no checks recorded");
-    }
+            .child(anvil_client::presentation::check_note(checks));
+    };
     let sorted = sort_checks(checks);
     let mut box_el = div().flex().flex_col().gap(px(3.0));
     for run in sorted.iter().take(6) {

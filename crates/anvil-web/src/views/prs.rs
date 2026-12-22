@@ -1,17 +1,16 @@
-//! Pull Requests list view (`/:repo/pulls`).
-
+use crate::components::{Icon, icon};
 use std::collections::BTreeMap;
 
 use anvil_client::{AnvilClient, CheckRun, PrTab, PullRequest, Route, ago, filter_matches};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
-use crate::components::{CheckDots, StateTag};
+use crate::components::{WorkRow, check_class};
 use crate::state::AppCtx;
 
-const MAX_CHECK_DOT_PRS: usize = 30;
+const MAX_CHECK_PRS: usize = 30;
 
-/// Renders `/:repo/pulls` with open/all toggle, filter, and lazy check dots for open PRs.
+/// Renders `/:repo/pulls` with open/all toggle, filter, and lazy check summaries for open PRs.
 #[component]
 pub fn PrsView(repo: String, all: bool) -> impl IntoView {
     let Some(ctx) = use_context::<AppCtx>() else {
@@ -27,7 +26,7 @@ pub fn PrsView(repo: String, all: bool) -> impl IntoView {
         let r = repo_stored.get_value();
         async move {
             let prs = client.list_prs(&r, !all).await?;
-            spawn_check_dots_fetch(client, r, &prs, checks_map);
+            spawn_checks_fetch(client, r, &prs, checks_map);
             Ok::<_, anvil_client::ClientError>(prs)
         }
     });
@@ -40,14 +39,15 @@ pub fn PrsView(repo: String, all: bool) -> impl IntoView {
     let all_href = Route::Prs { repo, all: true }.to_href();
 
     view! {
-        <div class="bar">
-            <a class="btn" class:on=!all href=open_href>"open"</a>
-            <a class="btn" class:on=all href=all_href>"all"</a>
+        <div class="bar work-bar">
+            <a class="btn" class:on=!all href=open_href>"Open"</a>
+            <a class="btn" class:on=all href=all_href>"All"</a>
+            <button type="button" class="new-pr primary" on:click=move |_| ctx.sheet.set(Some(crate::state::ActiveSheet::NewPull {repo:repo_stored.get_value()}))>{icon(Icon::Plus)}"New PR"</button>
         </div>
         <input
             class="filter"
             type="search"
-            placeholder="filter pull requests (f)..."
+            aria-label="Filter pull requests" placeholder="Filter pull requests"
             prop:value=move || ctx.filter_text.get()
             on:input=move |ev| ctx.filter_text.set(event_target_value(&ev))
         />
@@ -66,7 +66,7 @@ pub fn PrsView(repo: String, all: bool) -> impl IntoView {
     .into_any()
 }
 
-fn spawn_check_dots_fetch(
+fn spawn_checks_fetch(
     client: AnvilClient,
     repo: String,
     prs: &[PullRequest],
@@ -75,7 +75,7 @@ fn spawn_check_dots_fetch(
     let shas: Vec<String> = prs
         .iter()
         .filter(|p| p.state == "open" && !p.head_sha.is_empty())
-        .take(MAX_CHECK_DOT_PRS)
+        .take(MAX_CHECK_PRS)
         .map(|p| p.head_sha.clone())
         .collect();
     if shas.is_empty() {
@@ -127,22 +127,24 @@ fn render_prs_list(
             }
             .to_href();
             let runs = checks.get(&pr.head_sha).cloned().unwrap_or_default();
-            let sub = format!(
-                "#{} · {} → {} · {}",
-                pr.number,
-                pr.head_branch,
-                pr.base_branch,
-                ago(pr.updated_at, now)
-            );
+            let state = pr.display_state().to_owned();
+            let open = pr.state=="open";
+            let age = ago(pr.updated_at,now);
+            let glyph = anvil_client::presentation::pull_icon(&state);
+            let caption = anvil_client::presentation::check_caption(&runs);
+            let tone = check_class(Some(&runs));
+            let branch = format!("{} → {}", pr.head_branch, pr.base_branch);
             view! {
-                <a class="row" href=href>
-                    <span class="main">
-                        <span class="rt"><b>{pr.title}</b></span>
-                        <span class="rs">{sub}</span>
-                    </span>
-                    {(!runs.is_empty()).then(|| view! { <CheckDots checks=runs /> })}
-                    <StateTag state=pr.state />
-                </a>
+                <WorkRow href=href glyph=glyph number=pr.number title=pr.title state=state age=age>
+                    {(!caption.is_empty()).then(|| view! {
+                        <span class="check-fact">
+                            {open.then(||view!{<crate::components::Working runs=runs.clone()/>})}
+                            <span class=tone>{caption}</span>
+                        </span>
+                    })}
+                    {pr.issue.map(|id|view!{<span class="ref">{icon(Icon::Issue)}{format!("#{id}")}</span>})}
+                    <span class="clip" title=branch.clone()>{icon(Icon::Branch)}{branch.clone()}</span>
+                </WorkRow>
             }
         })
         .collect_view()

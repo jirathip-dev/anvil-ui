@@ -1,8 +1,6 @@
-//! Repos dashboard and global live Events feed views.
-
-use anvil_client::AppState;
+use anvil_client::{AppState, EventDescription, ForgeEvent};
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, FontWeight, div, px};
+use gpui::{AnyElement, Context, Div, FontWeight, Hsla, div, px};
 
 use crate::model::fmt::{ago, describe_event, filter_matches, last_activity, plural};
 use crate::model::route::Route;
@@ -10,7 +8,7 @@ use crate::model::theme::Palette;
 
 use super::AnvilApp;
 use super::input::{InputTarget, text_field_box};
-use super::style::{check_color, empty_line, hsla, list_row, load_gate};
+use super::style::{Icon, MONO_FONT, check_color, empty_line, fact, hsla, list_row, load_gate};
 
 fn sorted_repos(
     state: &AppState,
@@ -36,7 +34,6 @@ fn sorted_repos(
     (sorted, activity)
 }
 
-/// Renders the Repos dashboard (`/`), sorted by latest activity with live filter input.
 #[must_use]
 pub(crate) fn render_repos(
     app: &AnvilApp,
@@ -117,40 +114,72 @@ fn render_repo_row(
             div()
                 .flex()
                 .flex_col()
-                .gap(px(2.0))
+                .gap(px(4.0))
+                .child(
+                    div()
+                        .text_size(px(14.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(repo.name.clone()),
+                )
                 .child(
                     div()
                         .flex()
                         .flex_row()
-                        .gap(px(8.0))
-                        .text_size(px(13.0))
-                        .child(div().font_weight(FontWeight::BOLD).child(repo.name.clone()))
-                        .child(
-                            div()
-                                .text_color(hsla(palette.mute))
-                                .child(repo.default_branch.clone()),
-                        ),
-                )
-                .child(
-                    div()
-                        .text_size(px(11.0))
-                        .text_color(hsla(palette.mute))
-                        .child(format!(
-                            "{} · {}",
-                            plural(repo.open_prs, "pr"),
-                            plural(repo.open_issues, "issue")
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(12.))
+                        .when(!repo.default_branch.is_empty(), |e| {
+                            e.child(fact(
+                                Icon::Branch,
+                                repo.default_branch.clone(),
+                                hsla(palette.info),
+                            ))
+                        })
+                        .child(fact(
+                            Icon::Pull,
+                            plural(repo.open_prs, "PR"),
+                            hsla(palette.mute),
+                        ))
+                        .child(fact(
+                            Icon::Issue,
+                            plural(repo.open_issues, "issue"),
+                            hsla(palette.mute),
                         )),
                 ),
         )
         .child(
             div()
-                .text_size(px(11.0))
+                .text_size(px(12.0))
                 .text_color(hsla(palette.mute))
                 .child(ts.map_or_else(String::new, |t| ago(t, now_secs))),
         )
 }
 
-/// Renders the live global Events feed (`/?view=events`).
+fn render_event_summary(
+    ev: &ForgeEvent,
+    desc: &EventDescription,
+    detail_color: Hsla,
+    palette: &Palette,
+) -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .gap(px(6.0))
+        .text_size(px(13.0))
+        .child(div().font_weight(FontWeight::BOLD).child(ev.repo.clone()))
+        .child(div().text_color(hsla(palette.mute)).child(ev.kind.clone()))
+        .child(div().text_color(detail_color).child(desc.detail.clone()))
+        .when_some(desc.sha.clone(), |row, sha| {
+            row.child(
+                div()
+                    .font_family(MONO_FONT)
+                    .text_color(detail_color)
+                    .child(sha),
+            )
+        })
+}
+
 #[must_use]
 pub(crate) fn render_events(
     app: &AnvilApp,
@@ -179,27 +208,17 @@ pub(crate) fn render_events(
                     .flex()
                     .flex_col()
                     .gap(px(2.0))
+                    .child(render_event_summary(ev, &desc, detail_color, palette))
                     .child(
                         div()
-                            .flex()
-                            .flex_row()
-                            .flex_wrap()
-                            .gap(px(6.0))
-                            .text_size(px(13.0))
-                            .child(div().font_weight(FontWeight::BOLD).child(ev.repo.clone()))
-                            .child(div().text_color(hsla(palette.mute)).child(ev.kind.clone()))
-                            .child(div().text_color(detail_color).child(desc.detail)),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.0))
+                            .text_size(px(12.0))
                             .text_color(hsla(palette.mute))
                             .child(ev.actor.clone()),
                     ),
             )
             .child(
                 div()
-                    .text_size(px(11.0))
+                    .text_size(px(12.0))
                     .text_color(hsla(palette.mute))
                     .child(ago(ev.ts, now_secs)),
             );

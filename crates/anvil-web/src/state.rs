@@ -1,5 +1,3 @@
-//! Reactive application context, preferences persistence, session drafts, and lazy repo helpers.
-
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -7,9 +5,10 @@ use anvil_client::{
     AnvilClient, Capabilities, ClientConfig, CommitSummary, ConnectionState, DEFAULT_ACTOR,
     DEFAULT_COLLAPSE_LINES, DEFAULT_IDLE_PAUSE_MINS, DEFAULT_SEARCH_DELAY_MS, DiffFile, DiffMode,
     GoTarget, KeyAction, MAX_COLLAPSE_LINES, MAX_IDLE_PAUSE_MINS, MAX_SEARCH_DELAY_MS,
-    MIN_COLLAPSE_LINES, MdContext, Palette, PrDiffCache, RepoInfo, Route, SchemeChoice, WebRoute,
-    clamp_collapse_lines, clamp_idle_pause_mins, clamp_search_delay_ms, decode_pref_string,
-    decode_pref_u64, encode_pref_string, hash_id, parse_url, validate_actor,
+    MIN_COLLAPSE_LINES, MdContext, Palette, PrDiffCache, RepoInfo, Route, SchemeChoice,
+    SearchTarget, WebRoute, clamp_collapse_lines, clamp_idle_pause_mins, clamp_search_delay_ms,
+    decode_pref_string, decode_pref_u64, encode_pref_string, hash_id, parse_url, search_target,
+    validate_actor,
 };
 use leptos::prelude::*;
 
@@ -21,13 +20,11 @@ const KEY_DIFF: &str = "anvil.diff";
 const KEY_COLLAPSE: &str = "anvil.collapse";
 const KEY_IDLE: &str = "anvil.idle";
 const KEY_SEARCH_DELAY: &str = "anvil.searchDelay";
+/// Query field rendered by the full Search page (`views/search.rs` `SearchView`).
+pub const PAGE_SEARCH_INPUT: &str = "main input[data-search=\"page\"]";
 const DRAFT_PREFIX: &str = "anvil.draft.";
 
 /// Pure state machine for pending deep-link fragment scrolls (`#c42`, `#L12`, `#f-...`).
-///
-/// Retries until the target element exists in the DOM, consumes the pending anchor once scrolled
-/// so subsequent background updates never hijack user scroll position, and cancels cleanly on
-/// user scroll or route navigation.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PendingAnchor {
     target: Option<String>,
@@ -51,9 +48,6 @@ impl PendingAnchor {
     }
 
     /// Attempts to scroll to the pending target via `scroll_fn`.
-    ///
-    /// Returns `true` and clears the pending target once `scroll_fn` succeeds; keeps the target
-    /// queued when `scroll_fn` returns `false` because asynchronous content has not rendered yet.
     pub fn try_consume(&mut self, scroll_fn: impl FnOnce(&str) -> bool) -> bool {
         let Some(id) = self.target.as_deref() else {
             return false;
@@ -67,10 +61,7 @@ impl PendingAnchor {
     }
 }
 
-/// User preferences persisted in `localStorage`.
-///
-/// Intentionally has no `allow_main` field: protected-branch merges always require typed
-/// confirmation per merge.
+/// User preferences persisted in `localStorage`.  Intentionally has no `allow_main` field: protected-branch merges always require typed confirmation per merge.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WebPrefs {
     pub actor: String,
@@ -97,8 +88,7 @@ impl Default for WebPrefs {
 }
 
 impl WebPrefs {
-    /// Loads preferences from browser `localStorage`, supporting both legacy `JSON.stringify`
-    /// values and plain raw strings, and falling back cleanly to defaults on corrupt values.
+    /// Loads preferences from browser `localStorage`, supporting both legacy `JSON.stringify` values and plain raw strings, and falling back cleanly to defaults on corrupt values.
     #[must_use]
     pub fn load() -> Self {
         Self::load_from(|key| browser::storage_get(true, key))
@@ -131,7 +121,7 @@ impl WebPrefs {
             .unwrap_or(DEFAULT_SEARCH_DELAY_MS);
         Self {
             actor,
-            scheme,
+            scheme: scheme.appearance(),
             diff,
             collapse_lines,
             idle_pause_mins,
@@ -139,8 +129,7 @@ impl WebPrefs {
         }
     }
 
-    /// Persists all preference keys to browser `localStorage` in JSON format compatible with
-    /// both legacy and current decoders.
+    /// Persists all preference keys to browser `localStorage` in JSON format compatible with both legacy and current decoders.
     pub fn save(&self) {
         self.save_to(|k, v| browser::storage_set(true, k, v));
     }
@@ -156,26 +145,20 @@ impl WebPrefs {
     }
 }
 
-/// Returns `true` when `current` still equals the `submitted` snapshot, meaning no newer edits
-/// arrived while a submit request was in flight and the draft/input may safely be cleared.
+/// Returns `true` when `current` still equals the `submitted` snapshot, meaning no newer edits arrived while a submit request was in flight and the draft/input may safely be cleared.
 #[must_use]
 pub fn should_clear_after_submit(current: &str, submitted: &str) -> bool {
     current == submitted
 }
 
 /// Session draft store backed by an in-memory map plus a persistence backend (`sessionStorage`).
-///
-/// Distinguishes an absent or cleared draft (`None`) from a deliberately emptied draft (`Some("")`)
-/// so edit forms preserve cleared descriptions or labels across reloads and fall back to server
-/// values only when no draft exists.
 #[derive(Debug, Default)]
 pub struct DraftStore {
     entries: HashMap<String, Option<String>>,
 }
 
 impl DraftStore {
-    /// Reads a draft if present (including `Some("")` for deliberately emptied fields), falling
-    /// back to `read_storage` when not yet cached in memory.
+    /// Reads a draft if present (including `Some("")` for deliberately emptied fields), falling back to `read_storage` when not yet cached in memory.
     #[must_use]
     pub fn get_opt(
         &self,
@@ -194,8 +177,7 @@ impl DraftStore {
         self.get_opt(key, read_storage).unwrap_or_default()
     }
 
-    /// Persists a draft value — including an empty string `""` — so deliberate clearing survives
-    /// reloads until [`Self::clear`] is called.
+    /// Persists a draft value — including an empty string `""` — so deliberate clearing survives reloads until [`Self::clear`] is called.
     pub fn set(&mut self, key: &str, val: &str, write_storage: impl FnOnce(&str, &str)) {
         self.entries.insert(key.to_owned(), Some(val.to_owned()));
         write_storage(&format!("{DRAFT_PREFIX}{key}"), val);
@@ -207,8 +189,7 @@ impl DraftStore {
         remove_storage(&format!("{DRAFT_PREFIX}{key}"));
     }
 
-    /// Clears a draft only when its current value still equals `submitted`, preserving newer
-    /// typing entered while a request was in flight.
+    /// Clears a draft only when its current value still equals `submitted`, preserving newer typing entered while a request was in flight.
     pub fn clear_if_unchanged(
         &mut self,
         key: &str,
@@ -232,15 +213,17 @@ pub enum ActiveSheet {
     Help,
     Settings,
     Search,
+    NewPull {
+        repo: String,
+    },
     Merge {
         repo: String,
         pr_number: u64,
         base_branch: String,
         head_branch: String,
         pr_title: String,
-        checks_fail: u64,
-        checks_pending: u64,
-        checks_error: Option<String>,
+        checks_note: String,
+        checks_warn: bool,
     },
     Promote {
         repo: String,
@@ -275,6 +258,7 @@ pub struct AppCtx {
     pub prefers_dark: RwSignal<bool>,
     pub prefs: RwSignal<WebPrefs>,
     pub sheet: RwSignal<Option<ActiveSheet>>,
+    pub(crate) sheet_guard: StoredValue<Option<Callback<(), bool>>>,
     pub repos_cache: RwSignal<Option<Vec<RepoInfo>>>,
     pub filter_text: RwSignal<String>,
     pub pr_merge_trigger: RwSignal<u64>,
@@ -282,22 +266,18 @@ pub struct AppCtx {
 
 impl AppCtx {
     /// Initializes reactive state from browser `window.location`, `localStorage`, and media queries.
-    ///
-    /// # Panics
-    ///
-    /// Never panics in practice; falls back to the validated loopback URL if `window.location` is malformed.
     #[must_use]
+    #[allow(clippy::missing_panics_doc, reason = "see public-contracts.md")]
     pub fn init() -> Self {
         let prefs = WebPrefs::load();
         let mut cfg = ClientConfig::new(browser::origin());
         cfg.actor.clone_from(&prefs.actor);
         let client = AnvilClient::new(cfg).unwrap_or_else(|_| {
-            // Fallback only reachable if origin is somehow malformed on native tests.
             #[allow(
                 clippy::unwrap_used,
                 reason = "constant loopback URL is validated by unit tests"
             )]
-            AnvilClient::new(ClientConfig::new("http://127.0.0.1:7781")).unwrap()
+            AnvilClient::new(ClientConfig::new(browser::FALLBACK_ORIGIN)).unwrap()
         });
         let (path, search, hash) = browser::current_location();
         let web_route = parse_url(&path, &search, &hash);
@@ -321,6 +301,7 @@ impl AppCtx {
             prefers_dark: RwSignal::new(browser::prefers_dark()),
             prefs: RwSignal::new(prefs),
             sheet: RwSignal::new(None),
+            sheet_guard: StoredValue::new(None),
             repos_cache: RwSignal::new(None),
             filter_text: RwSignal::new(String::new()),
             pr_merge_trigger: RwSignal::new(0),
@@ -372,8 +353,7 @@ impl AppCtx {
         }
     }
 
-    /// Signals that asynchronous content has finished rendering so any pending deep-link scroll
-    /// can retry once the target element exists in the DOM.
+    /// Signals that asynchronous content has finished rendering so any pending deep-link scroll can retry once the target element exists in the DOM.
     pub fn notify_anchor_ready(&self) {
         if self.target_hash.get_untracked().is_some() {
             self.scroll_retry().update(|n| *n = n.wrapping_add(1));
@@ -408,8 +388,7 @@ impl AppCtx {
         self.tick.update(|n| *n = n.wrapping_add(1));
     }
 
-    /// Navigates to a relative URL path (`pushState`), closes any open sheet, resets list filter,
-    /// and scrolls to top unless a hash anchor is present.
+    /// Navigates to a relative URL path (`pushState`), closes any open sheet, resets list filter, and scrolls to top unless a hash anchor is present.
     pub fn navigate_href(&self, href: &str) {
         self.apply_href(href, false);
     }
@@ -424,7 +403,29 @@ impl AppCtx {
         self.apply_href(&route.to_href(), true);
     }
 
+    fn may_leave_sheet(&self) -> bool {
+        self.sheet.get_untracked().is_none()
+            || self
+                .sheet_guard
+                .get_value()
+                .is_none_or(|guard| guard.run(()))
+    }
+
+    pub(crate) fn dismiss_sheet(&self) {
+        if self.may_leave_sheet() {
+            self.sheet.set(None);
+        }
+    }
+
+    pub(crate) fn guard_sheet(&self, guard: impl Fn() -> bool + Send + Sync + 'static) {
+        self.sheet_guard
+            .set_value(Some(Callback::new(move |()| guard())));
+    }
+
     fn apply_href(&self, href: &str, replace: bool) {
+        if !self.may_leave_sheet() {
+            return;
+        }
         browser::set_url(href, replace);
         let (before_hash, hash) = href.split_once('#').unwrap_or((href, ""));
         let (path, search) = before_hash.split_once('?').unwrap_or((before_hash, ""));
@@ -443,6 +444,13 @@ impl AppCtx {
     pub fn sync_location(&self, path: &str, search: &str, hash: &str) {
         let next = parse_url(path, search, hash);
         let next_hash = hash_id(hash);
+        let unchanged =
+            next == self.web_route.get_untracked() && next_hash == self.target_hash.get_untracked();
+        let accepted = unchanged || self.may_leave_sheet();
+        browser::settle_history_move(accepted);
+        if unchanged || !accepted {
+            return;
+        }
         self.sheet.set(None);
         self.filter_text.set(String::new());
         self.target_hash.set(next_hash);
@@ -457,8 +465,7 @@ impl AppCtx {
             .and_then(|list| list.into_iter().find(|r| r.name == name))
     }
 
-    /// Resolves a repository's default branch lazily (preserving `anvil-ui#52`):
-    /// checks `repos_cache` -> `list_branches(repo)` -> `list_repos()` -> `"main"`.
+    /// Resolves a repository's default branch lazily (preserving `anvil-ui#52`): checks `repos_cache` -> `list_branches(repo)` -> `list_repos()` -> `"main"`.
     pub async fn resolve_default_branch(&self, repo: &str) -> String {
         if let Some(info) = self
             .repos_cache
@@ -535,8 +542,7 @@ impl AppCtx {
         self.update_prefs(|p| p.diff = p.diff.toggled());
     }
 
-    /// Reads a draft from `DraftStore` / `sessionStorage`, distinguishing absent (`None`) from a
-    /// deliberately emptied field (`Some("")`).
+    /// Reads a draft from `DraftStore` / `sessionStorage`, distinguishing absent (`None`) from a deliberately emptied field (`Some("")`).
     #[must_use]
     pub fn read_draft_opt(&self, key: &str) -> Option<String> {
         let store = self.shared.with_value(|s| Arc::clone(&s.drafts));
@@ -552,8 +558,7 @@ impl AppCtx {
         self.read_draft_opt(key).unwrap_or_default()
     }
 
-    /// Persists a draft in `DraftStore` and `sessionStorage`, preserving deliberately emptied
-    /// strings until [`Self::clear_draft`] is called.
+    /// Persists a draft in `DraftStore` and `sessionStorage`, preserving deliberately emptied strings until [`Self::clear_draft`] is called.
     pub fn write_draft(&self, key: &str, val: &str) {
         let store = self.shared.with_value(|s| Arc::clone(&s.drafts));
         store
@@ -571,8 +576,7 @@ impl AppCtx {
             .clear(key, |full| browser::storage_remove(false, full));
     }
 
-    /// Clears a draft only if its current stored value still matches `submitted`, returning `true`
-    /// when cleared and `false` when newer typing was preserved.
+    /// Clears a draft only if its current stored value still matches `submitted`, returning `true` when cleared and `false` when newer typing was preserved.
     pub fn clear_draft_if_unchanged(&self, key: &str, submitted: &str) -> bool {
         let store = self.shared.with_value(|s| Arc::clone(&s.drafts));
         store
@@ -586,11 +590,7 @@ impl AppCtx {
             )
     }
 
-    /// Clears the persistent draft and (if still mounted) `text` signal only when the persistent
-    /// draft still equals `submitted`.
-    ///
-    /// Uses the persistent [`DraftStore`] for snapshot comparison and fallible signal writes so
-    /// detached async completions never panic when a composer unmounts or the user navigates away.
+    /// Clears the persistent draft and (if still mounted) `text` signal only when the persistent draft still equals `submitted`.
     pub fn clear_composer_if_unchanged(
         &self,
         key: &str,
@@ -604,12 +604,36 @@ impl AppCtx {
         cleared
     }
 
+    /// Runs the Search action (header button, `/`, `⌘k`). On the full Search page this focuses the existing query field instead of stacking a redundant search sheet on top of it.
+    pub fn trigger_search(&self) {
+        let has_browse = self.caps.get_untracked().supports_browse();
+        let route = self.web_route.get_untracked().resolve(has_browse);
+        match search_target(route.as_ref(), has_browse) {
+            SearchTarget::Unavailable => {}
+            SearchTarget::FocusPage => {
+                self.sheet.set(None);
+                browser::focus_selector(PAGE_SEARCH_INPUT);
+            }
+            SearchTarget::OpenSheet => self.sheet.set(Some(ActiveSheet::Search)),
+        }
+    }
+
     /// Dispatches a global keyboard shortcut produced by `anvil_client::keys::step`.
     pub fn handle_key_action(&self, action: KeyAction) {
+        if self.sheet.get_untracked().is_some()
+            && !matches!(action, KeyAction::Escape | KeyAction::Submit)
+        {
+            if matches!(action, KeyAction::Help)
+                && matches!(self.sheet.get_untracked(), Some(ActiveSheet::Help))
+            {
+                self.dismiss_sheet();
+            }
+            return;
+        }
         match action {
             KeyAction::Escape => {
                 if self.sheet.get_untracked().is_some() {
-                    self.sheet.set(None);
+                    self.dismiss_sheet();
                 } else {
                     browser::blur_active();
                 }
@@ -623,12 +647,7 @@ impl AppCtx {
                 };
                 self.sheet.set(next);
             }
-            KeyAction::Search => {
-                let caps = self.caps.get_untracked();
-                if caps.supports_browse() {
-                    self.sheet.set(Some(ActiveSheet::Search));
-                }
-            }
+            KeyAction::Search => self.trigger_search(),
             KeyAction::Filter => {
                 browser::focus_selector("main input.filter");
             }
@@ -727,7 +746,6 @@ mod tests {
 
     #[test]
     fn web_prefs_decodes_legacy_json_and_raw_storage_with_actor_validation_and_idle_zero() {
-        // Legacy SPA stored values with JSON.stringify (including quotes around strings).
         let legacy: HashMap<&str, &str> = HashMap::from([
             (KEY_ACTOR, "\"alice\""),
             (KEY_SCHEME, "\"github-dark\""),
@@ -738,13 +756,12 @@ mod tests {
         ]);
         let prefs = WebPrefs::load_from(|k| legacy.get(k).map(|v| (*v).to_owned()));
         assert_eq!(prefs.actor, "alice");
-        assert_eq!(prefs.scheme, SchemeChoice::GithubDark);
+        assert_eq!(prefs.scheme, SchemeChoice::CleanDark);
         assert_eq!(prefs.diff, DiffMode::Split);
         assert_eq!(prefs.collapse_lines, 120);
         assert_eq!(prefs.idle_pause_mins, 0);
         assert_eq!(prefs.search_delay_ms, 350);
 
-        // Plain unquoted values also decode cleanly.
         let raw: HashMap<&str, &str> = HashMap::from([
             (KEY_ACTOR, "bob.dev@team/1"),
             (KEY_SCHEME, "paper"),
@@ -754,13 +771,12 @@ mod tests {
         ]);
         let raw_prefs = WebPrefs::load_from(|k| raw.get(k).map(|v| (*v).to_owned()));
         assert_eq!(raw_prefs.actor, "bob.dev@team/1");
-        assert_eq!(raw_prefs.scheme, SchemeChoice::Paper);
+        assert_eq!(raw_prefs.scheme, SchemeChoice::CleanLight);
         assert_eq!(raw_prefs.diff, DiffMode::Split);
         assert_eq!(raw_prefs.collapse_lines, 250);
         assert_eq!(raw_prefs.idle_pause_mins, 15);
         assert_eq!(raw_prefs.search_delay_ms, DEFAULT_SEARCH_DELAY_MS);
 
-        // Invalid actor / corrupt JSON fall back cleanly to defaults.
         let corrupt: HashMap<&str, &str> = HashMap::from([
             (KEY_ACTOR, "\"bad<script>\""),
             (KEY_SCHEME, "null"),
@@ -771,7 +787,6 @@ mod tests {
         let fallback = WebPrefs::load_from(|k| corrupt.get(k).map(|v| (*v).to_owned()));
         assert_eq!(fallback, WebPrefs::default());
 
-        // Round-trip save_to -> load_from preserves all fields including idle=0.
         let mut saved = HashMap::<String, String>::new();
         prefs.save_to(|k, v| {
             saved.insert(k.to_owned(), v.to_owned());
@@ -783,23 +798,28 @@ mod tests {
     }
 
     #[test]
+    fn fallback_origin_builds_a_client_and_init_succeeds() {
+        assert!(AnvilClient::new(ClientConfig::new(browser::FALLBACK_ORIGIN)).is_ok());
+        Owner::new().with(|| {
+            let ctx = AppCtx::init();
+            assert_eq!(ctx.client().base_url(), browser::FALLBACK_ORIGIN);
+        });
+    }
+
+    #[test]
     fn clear_composer_if_unchanged_is_safe_after_signal_disposal() {
         let root_owner = Owner::new();
         root_owner.with(|| {
             let ctx = AppCtx::init();
             ctx.write_draft("inline-1", "ship it");
 
-            // Mount a child scope owning the inline composer signal, then dispose it before completion.
             let child_owner = Owner::new();
             let disposed_text = child_owner.with(|| RwSignal::new("ship it".to_owned()));
             child_owner.cleanup();
 
-            // Must not panic when signal is disposed; clears persistent draft when unchanged.
             assert!(ctx.clear_composer_if_unchanged("inline-1", disposed_text, "ship it"));
             assert_eq!(ctx.read_draft_opt("inline-1"), None);
 
-            // If newer edits were typed in a newly mounted composer before the old request finished,
-            // the persistent draft must be preserved.
             ctx.write_draft("inline-2", "updated text");
             let child2 = Owner::new();
             let disposed_text2 = child2.with(|| RwSignal::new("first text".to_owned()));
@@ -814,11 +834,9 @@ mod tests {
         let mut pending = PendingAnchor::default();
         pending.set(Some("c42".into()));
 
-        // Before async comments render, target is not found and stays queued.
         assert!(!pending.try_consume(|_| false));
         assert_eq!(pending.target(), Some("c42"));
 
-        // Once rendered, scroll succeeds and consumes the anchor.
         let mut scrolled_to = Vec::new();
         assert!(pending.try_consume(|id| {
             scrolled_to.push(id.to_owned());
@@ -827,14 +845,12 @@ mod tests {
         assert_eq!(scrolled_to, vec!["c42"]);
         assert_eq!(pending.target(), None);
 
-        // Subsequent refreshes do not re-scroll after consumption.
         assert!(!pending.try_consume(|id| {
             scrolled_to.push(id.to_owned());
             true
         }));
         assert_eq!(scrolled_to, vec!["c42"]);
 
-        // Manual user scroll cancels pending anchor before async render completes.
         pending.set(Some("L99".into()));
         pending.cancel();
         assert_eq!(pending.target(), None);
@@ -846,13 +862,11 @@ mod tests {
         let mut storage = HashMap::<String, String>::new();
         let mut store = DraftStore::default();
 
-        // Initially absent -> falls back to server value.
         assert_eq!(
             store.get_opt("eb:demo#1", |k| storage.get(k).cloned()),
             None
         );
 
-        // User clears description to "" -> persisted as Some("") in storage.
         store.set("eb:demo#1", "", |k, v| {
             storage.insert(k.to_owned(), v.to_owned());
         });
@@ -861,7 +875,6 @@ mod tests {
             Some(String::new())
         );
 
-        // Simulate page reload with a fresh in-memory DraftStore backed by the same storage.
         let reloaded = DraftStore::default();
         assert_eq!(
             reloaded.get_opt("eb:demo#1", |k| storage.get(k).cloned()),
@@ -869,7 +882,6 @@ mod tests {
             "deliberately emptied draft must survive reload instead of reverting to server value"
         );
 
-        // Explicit save or cancel clears the draft from memory and storage.
         store.clear("eb:demo#1", |k| {
             storage.remove(k);
         });
@@ -891,7 +903,6 @@ mod tests {
         store.set("c:demo#7", "first comment", |k, v| {
             storage.borrow_mut().insert(k.to_owned(), v.to_owned());
         });
-        // While submit is in flight, user keeps typing.
         store.set("c:demo#7", "first comment + follow-up", |k, v| {
             storage.borrow_mut().insert(k.to_owned(), v.to_owned());
         });
@@ -913,7 +924,6 @@ mod tests {
             "first comment + follow-up"
         );
 
-        // Submitting the latest text clears cleanly when unchanged.
         let cleared2 = store.clear_if_unchanged(
             "c:demo#7",
             "first comment + follow-up",

@@ -1,7 +1,3 @@
-//! Typed wire and domain models for Anvil's `/api/v1` REST API.
-//!
-//! Field names and types match Anvil's `crates/core/src/{model,browse,search,stats}.rs`.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
@@ -228,6 +224,9 @@ impl IssueComment {
 /// A pull request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullRequest {
+    /// Older Anvil hosts omit this flag.
+    #[serde(default)]
+    pub draft: bool,
     pub repo: String,
     pub number: u64,
     #[serde(default)]
@@ -346,9 +345,7 @@ pub struct UpdateProtectionRequest {
     pub reject_co_authored_by: Option<bool>,
 }
 
-/// Request to mirror-push a single branch (`POST /api/v1/repos/{repo}/mirror`).
-///
-/// The client always enforces `leak_check: true` on the wire.
+/// Request to mirror-push a single branch (`POST /api/v1/repos/{repo}/mirror`).  The client always enforces `leak_check: true` on the wire.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirrorPushRequest {
     pub remote_url: String,
