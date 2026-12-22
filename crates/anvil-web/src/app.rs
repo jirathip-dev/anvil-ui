@@ -1,6 +1,3 @@
-//! Top-level `<App/>` shell: sticky header, section nav, SSE live indicator, capability boot,
-//! and route dispatch.
-
 use std::sync::{Arc, Mutex, PoisonError};
 
 use anvil_client::{
@@ -152,7 +149,6 @@ fn apply_visibility_change(
     idle_timer: StoredValue<Option<browser::TimeoutHandle>, LocalStorage>,
     hidden: bool,
 ) {
-    // Always cancel any pending pause timer first.
     idle_timer.set_value(None);
     let paused = sse_cancel.get_value().is_none();
     let idle_mins = ctx.prefs.get_untracked().idle_pause_mins;

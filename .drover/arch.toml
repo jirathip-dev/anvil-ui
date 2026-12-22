@@ -25,3 +25,6 @@ may_use = ["client"]
 name = "apple"    # thin SwiftUI (@Observable) iPhone & iPad app over AnvilFFI
 paths = ["apple/**"]
 may_use = ["ffi"]
+
+[comments]
+policy = "strict"

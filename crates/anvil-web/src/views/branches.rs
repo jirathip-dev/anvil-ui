@@ -1,6 +1,3 @@
-//! Branches view (`/:repo/branches`) with promotion shortcut, ahead/behind compare links, and
-//! legacy `RepoInfo.branches` fallback when the server does not advertise `browse`.
-
 use crate::components::{Icon, icon};
 use anvil_client::{
     Branch, DEFAULT_PROMOTE_FROM, RepoInfo, Route, ago, is_protected_base, promotion_pair,

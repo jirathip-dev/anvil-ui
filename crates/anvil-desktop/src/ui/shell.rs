@@ -1,5 +1,3 @@
-//! Top chrome: sticky header, breadcrumb, live SSE status dot, section tab bar, and stats strip.
-
 use anvil_client::{AppState, ConnectionState, StatsReport};
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Div, FontWeight, SharedString, div, px};
@@ -12,7 +10,6 @@ use crate::model::theme::Palette;
 use super::AnvilApp;
 use super::style::{Icon, bracket_btn, glyph, hsla, pill, proportional_bar, tool};
 
-/// Renders the sticky top bar (`anvil / {repo}`, back/forward, live dot, search, help, settings).
 #[must_use]
 pub(crate) fn render_header(
     app: &AnvilApp,
@@ -161,7 +158,6 @@ fn render_header_controls(
         )
 }
 
-/// The global switcher stays available above the repository sections.
 #[must_use]
 pub(crate) fn render_tabs(
     app: &AnvilApp,
@@ -261,7 +257,6 @@ fn repo_tab_route(repo: &str, section: Section) -> Route {
     }
 }
 
-/// Renders the thin language stats strip under the tab bar on repo pages (except Stats itself).
 #[must_use]
 pub(crate) fn render_stats_strip(
     app: &AnvilApp,
@@ -425,7 +420,6 @@ fn f32_pct(v: f64) -> f32 {
         return 0.0;
     }
     let clamped = v.min(100.0);
-    // Avoid `as` casts by formatting with fixed precision and parsing as f32.
     format!("{clamped:.2}").parse::<f32>().unwrap_or(0.0)
 }
 

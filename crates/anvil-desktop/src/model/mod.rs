@@ -1,9 +1,3 @@
-//! Platform-independent domain models, routing, keyboard reducer, syntax highlighting,
-//! theme palettes, and async `AnvilStore` backend controller.
-//!
-//! Pure domain modules (`fmt`, `highlight`, `keys`, `route`, `theme`) live in
-//! `anvil_client` and are re-exported here as a single source of truth shared with Web and iOS.
-
 pub(crate) use anvil_client::{fmt, highlight, keys, route, theme};
 
 pub(crate) mod backend;

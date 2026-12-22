@@ -1,5 +1,3 @@
-//! Modal sheets: Help (`?`), Settings (`⚙`), Search (`/` / `⌘K`), Merge (`m`), and Promote.
-
 use anvil_client::{
     AppState, CheckRun, PromotionStep, SearchKey, SearchResult, classify_check_state,
     is_protected_base, open_promotion_pr, promotion_pair, sort_checks,
@@ -19,7 +17,6 @@ use super::input::{InputTarget, text_field_box};
 use super::meta::render_search_hits;
 use super::style::{MONO_FONT, bracket_btn, card, check_color, empty_line, error_line, hsla, pill};
 
-/// Renders the currently open modal sheet on top of a dimmed clickable scrim.
 #[must_use]
 pub(crate) fn render_sheet(
     app: &AnvilApp,

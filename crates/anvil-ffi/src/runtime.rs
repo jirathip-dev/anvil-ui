@@ -1,13 +1,3 @@
-//! Dedicated tokio runtime for `anvil-ffi` so Swift's `async` calls await Rust work without
-//! requiring a Rust executor on the caller thread.
-//!
-//! Dropping a Rust future returned by [`run`] aborts its spawned tokio task at the next `.await`.
-//! Note that `UniFFI` 0.33's generated Swift bindings do not wire Swift `Task` cancellation to
-//! Rust future cancellation, so cancelling a Swift `Task` awaiting an `async` FFI call lets the
-//! underlying Rust request run to completion (bounded by the client's HTTP timeout). Use
-//! [`crate::StreamSubscription::cancel`] for explicit Swift-initiated cancellation of long-lived
-//! streams and state observers.
-
 use std::future::Future;
 use std::sync::OnceLock;
 
@@ -33,7 +23,6 @@ fn runtime() -> Result<&'static Runtime, FfiError> {
         })
 }
 
-/// Spawns `work` onto the bridge's tokio runtime.
 pub(crate) fn spawn<F>(work: F) -> Result<JoinHandle<F::Output>, FfiError>
 where
     F: Future + Send + 'static,
@@ -50,11 +39,6 @@ impl Drop for AbortOnDrop {
     }
 }
 
-/// Runs `work` on the bridge runtime and awaits it from any Rust executor.
-///
-/// Dropping the returned Rust future aborts `work` at its next `.await`. When called across
-/// `UniFFI` 0.33 Swift bindings, cancelling the awaiting Swift `Task` does not drop this future,
-/// so `work` runs until it finishes or hits the configured HTTP timeout.
 pub(crate) async fn run<T, F>(work: F) -> Result<T, FfiError>
 where
     F: Future<Output = Result<T, FfiError>> + Send + 'static,
@@ -67,8 +51,6 @@ where
     })?
 }
 
-/// Runs a potentially blocking foreign listener callback via `block_in_place` so other bridge tasks
-/// keep making progress on the worker pool.
 pub(crate) fn blocking<R>(f: impl FnOnce() -> R) -> R {
     tokio::task::block_in_place(f)
 }

@@ -1,5 +1,3 @@
-//! Pull Requests list and PR detail views (Conversation, Files + inline diff, Checks).
-
 use anvil_client::{
     AppState, CheckRun, IssueComment, MdContext, PrDetailState, PrTimelineKind, PullRequest,
     classify_check_state, group_inline_comments, is_protected_base, sort_checks, summarize_checks,
@@ -22,7 +20,6 @@ use super::style::{
     hsla, label_pills, list_row, load_gate, pill, section_heading, signal, state_color,
 };
 
-/// Renders the repository Pull Requests list with `[open]`/`[all]` toggle and filter bar.
 #[must_use]
 pub(crate) fn render_prs(
     app: &AnvilApp,
@@ -205,7 +202,6 @@ fn render_pr_row(
         .child(right)
 }
 
-/// Renders Pull Request detail with Conversation, Files (syntax-highlighted diff), and Checks tabs.
 #[must_use]
 #[allow(
     clippy::too_many_arguments,

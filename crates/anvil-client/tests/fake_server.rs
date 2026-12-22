@@ -1,5 +1,3 @@
-//! In-process fake Anvil `/api/v1` HTTP + SSE server for integration tests.
-
 use std::collections::{BTreeMap, VecDeque};
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex};

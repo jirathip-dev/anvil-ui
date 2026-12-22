@@ -1,5 +1,3 @@
-//! Issues list view (`/:repo/issues`).
-
 use crate::components::{Icon, icon};
 use anvil_client::{Issue, Route, ago, filter_matches};
 use leptos::prelude::*;

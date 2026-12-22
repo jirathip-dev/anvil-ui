@@ -1,5 +1,3 @@
-//! Modal sheets: Help (`?`), Settings/Prefs (`⚙`), Search (`.sheet.find`), Merge, and Promote.
-
 use crate::components::{Icon, icon};
 use anvil_client::{
     CheckClass, CheckRun, ClientError, CommitSummary, DiffMode, HELP_ENTRIES, MergeConfirmation,
@@ -38,16 +36,12 @@ pub enum HeadChecksSummary {
     Unavailable(String),
     Empty,
     Runs {
-        /// `(is_failing, check_name, state)` pairs for non-passing checks, sorted worst-first.
         non_ok: Vec<(bool, String, String)>,
         ok_count: u64,
     },
 }
 
-/// Returns `true` when `typed` authorizes merging into `base_branch`.
-///
-/// Protected branches (`main`, `master`) require an exact verbatim match — leading or trailing
-/// whitespace is rejected rather than trimmed.
+/// Returns `true` when `typed` authorizes merging into `base_branch`.  Protected branches (`main`, `master`) require an exact verbatim match — leading or trailing whitespace is rejected rather than trimmed.
 #[must_use]
 pub fn confirmation_matches(base_branch: &str, typed: &str) -> bool {
     !is_protected_base(base_branch) || typed == base_branch
@@ -73,8 +67,7 @@ pub fn promote_commit_count_text(ahead_by: u64) -> String {
     plural(ahead_by, "commit")
 }
 
-/// Summarizes head-commit checks for the promotion confirmation sheet while preserving request
-/// errors as an explicit unavailable state.
+/// Summarizes head-commit checks for the promotion confirmation sheet while preserving request errors as an explicit unavailable state.
 #[must_use]
 pub fn summarize_head_checks(checks: &Result<Vec<CheckRun>, ClientError>) -> HeadChecksSummary {
     let runs = match checks {
@@ -641,7 +634,6 @@ mod tests {
             }
         }
 
-        // Unprotected bases do not require typed confirmation.
         assert!(confirmation_matches("staging", ""));
         let conf = build_merge_confirmation("staging", "", Some("ui".into())).ok();
         assert_eq!(

@@ -1,6 +1,3 @@
-//! Commits log (`/:repo/commits[/*ref]`), Commit detail (`/:repo/commit/:sha`), and
-//! Compare & Promote (`/:repo/compare/:base...:head`) views.
-
 use crate::components::{Icon, StateTag, icon};
 use anvil_client::{
     Branch, CommitDetail, CommitLog, CommitSummary, Compare, PrTab, PromotionPair, PullRequest,
@@ -233,8 +230,7 @@ fn render_commit_detail_body(repo: &str, detail: CommitDetail, now: i64) -> AnyV
     .into_any()
 }
 
-/// Returns the validated [`PromotionPair`] only when `(base, head)` is a supported promotion
-/// pair (`staging` → `main`/`master`) and `ahead_by > 0`.
+/// Returns the validated [`PromotionPair`] only when `(base, head)` is a supported promotion pair (`staging` → `main`/`master`) and `ahead_by > 0`.
 #[must_use]
 pub fn eligible_promotion_pair(base: &str, head: &str, ahead_by: u64) -> Option<PromotionPair> {
     if ahead_by == 0 {
@@ -265,8 +261,7 @@ async fn fetch_compare_data(
     Ok((cmp_res?, open_pr))
 }
 
-/// Renders `/:repo/compare/:base...:head` with swap, linked PR, one-click Promote sheet, commits,
-/// and diff.
+/// Renders `/:repo/compare/:base...:head` with swap, linked PR, one-click Promote sheet, commits, and diff.
 #[component]
 pub fn CompareView(repo: String, base: String, head: String, three_dot: bool) -> impl IntoView {
     let Some(ctx) = use_context::<AppCtx>() else {
@@ -460,9 +455,7 @@ mod tests {
             })
         );
 
-        // Zero commits ahead cannot be promoted even for staging -> main.
         assert_eq!(eligible_promotion_pair("main", "staging", 0), None);
-        // Arbitrary branch pairs must never expose one-click promotion.
         assert_eq!(eligible_promotion_pair("staging", "feat/x", 4), None);
         assert_eq!(eligible_promotion_pair("main", "feat/x", 4), None);
         assert_eq!(eligible_promotion_pair("staging", "main", 4), None);

@@ -1,5 +1,3 @@
-//! End-to-end tests exercising `anvil-ffi`'s exported `UniFFI` surface.
-
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -353,14 +351,12 @@ async fn ffi_client_async_actions_observer_sse_and_promote_work_end_to_end() {
     assert_eq!((diff.total_additions, diff.total_deletions), (1, 1));
     assert_eq!(diff.files.len(), 1);
 
-    // Protected base merge refuses without matching typed confirmation before hitting HTTP.
     let refused = client
         .merge_pr("demo".into(), 4, "main".into(), "wrong".into())
         .await
         .unwrap_err();
     assert!(matches!(refused, FfiError::InvalidInput { .. }));
 
-    // One-click promote invokes PromoteListener and succeeds with exact typed confirmation.
     let promo_listener = Arc::new(TestPromoteListener {
         steps: Mutex::new(Vec::new()),
     });
@@ -414,7 +410,6 @@ async fn ffi_merge_pr_verifies_base_branch_and_events_keep_global_snapshot_isola
     let (url, _tick_tx, server_task) = start_mini_server().await;
     let client = AnvilFfiClient::new(url, "ios-app".into(), None).unwrap();
 
-    // PR #4 targets "main", so claiming base_branch="staging" with empty confirmation fails.
     let mismatch = client
         .merge_pr("demo".into(), 4, "staging".into(), String::new())
         .await
@@ -425,7 +420,6 @@ async fn ffi_merge_pr_verifies_base_branch_and_events_keep_global_snapshot_isola
     assert_eq!(global.first().map(|e| e.seq), Some(42));
     assert_eq!(client.snapshot().events.first().map(|e| e.seq), Some(42));
 
-    // Loading a repo-scoped event feed must not clobber the global snapshot's event feed.
     let scoped = client.list_events(Some("demo".into()), 25).await.unwrap();
     assert_eq!(scoped.first().map(|e| e.seq), Some(99));
     assert_eq!(client.snapshot().events.first().map(|e| e.seq), Some(42));
@@ -469,7 +463,6 @@ async fn ffi_promote_propagates_compare_error_and_cancel_releases_observer() {
 
     let client = AnvilFfiClient::new(format!("http://{addr}"), "ios-app".into(), None).unwrap();
 
-    // 1. promote must propagate /compare failure rather than opening a PR with empty commits.
     let err = client
         .promote(
             "demo".into(),
@@ -483,8 +476,6 @@ async fn ffi_promote_propagates_compare_error_and_cancel_releases_observer() {
     assert!(matches!(err, FfiError::Http { status: 500, .. }));
     assert_eq!(pr_creates.load(Ordering::SeqCst), 0);
 
-    // 2. StreamSubscription::cancel() immediately releases Rust's strong reference to StateObserver
-    //    even while the subscription handle itself is still retained.
     let observer = Arc::new(TestObserver {
         snapshots: Mutex::new(Vec::new()),
         notify: Notify::new(),

@@ -1,11 +1,3 @@
-//! Pure-Rust Zed-style in-app updater targeting GitHub Releases (`jirathip-dev/anvil-ui`).
-//!
-//! Checks the latest published GitHub Release, compares the running build version/SHA,
-//! downloads `Anvil-<tag>-aarch64.app.tar.gz` and `SHA256SUMS`, verifies the SHA-256 digest
-//! with our pure-Rust FIPS 180-4 hasher, validates tar entries against path traversal,
-//! atomically swaps the `.app` bundle with rollback on failure, and relaunches via `/usr/bin/open`.
-//! Zero Sparkle or Objective-C dependencies.
-
 use std::cmp::Ordering;
 use std::fs;
 use std::io::{self, BufWriter, Write};
@@ -21,15 +13,10 @@ use super::sha256::sha256_file;
 #[cfg(test)]
 use super::sha256::sha256_hex;
 
-/// Default GitHub REST API base URL.
 pub(crate) const DEFAULT_GITHUB_API_BASE: &str = "https://api.github.com";
-/// Default GitHub repository hosting `anvil-ui` releases.
 pub(crate) const DEFAULT_GITHUB_REPO: &str = "jirathip-dev/anvil-ui";
-/// Checksum manifest filename attached to every release.
 pub(crate) const SHA256SUMS_ASSET: &str = "SHA256SUMS";
-/// Top-level macOS application bundle directory inside release tarballs.
 pub(crate) const APP_BUNDLE_NAME: &str = "Anvil.app";
-/// Executable filename inside `Anvil.app/Contents/MacOS/`.
 pub(crate) const APP_EXECUTABLE_NAME: &str = "anvil-desktop";
 
 const CHECK_TIMEOUT: Duration = Duration::from_secs(15);
@@ -53,7 +40,6 @@ pub struct BuildInfo {
 }
 
 impl BuildInfo {
-    /// Reads build identity from compile-time Cargo and release environment variables.
     #[must_use]
     pub(crate) fn current() -> Self {
         let commit_sha = option_env!("ANVIL_BUILD_SHA")
@@ -71,7 +57,6 @@ impl BuildInfo {
         }
     }
 
-    /// Short human-readable build stamp (e.g. `"0.1.0 (abc1234)"` or `"0.1.0 (dev)"`).
     #[must_use]
     pub(crate) fn display_version(&self) -> String {
         let stamp = self
@@ -82,7 +67,6 @@ impl BuildInfo {
     }
 }
 
-/// Parsed semantic version (`major.minor.patch` with optional pre-release suffix).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SemVer {
     pub major: u64,
@@ -112,7 +96,6 @@ impl PartialOrd for SemVer {
     }
 }
 
-/// Parses a `vX.Y.Z` or `X.Y.Z` tag (optionally with `-prerelease` and `+build` metadata).
 #[must_use]
 pub(crate) fn parse_semver(raw: &str) -> Option<SemVer> {
     let trimmed = raw.trim();
@@ -138,19 +121,16 @@ pub(crate) fn parse_semver(raw: &str) -> Option<SemVer> {
     })
 }
 
-/// Returns `true` if `s` is a valid git hex SHA prefix of at least 7 characters (up to 40).
 #[must_use]
 pub(crate) fn is_hex_sha(s: &str) -> bool {
     (MIN_SHA_PREFIX..=40).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-/// Extracts `<sha>` from a `build-<sha>` release tag (ignoring staging prerelease tags).
 #[must_use]
 pub(crate) fn extract_build_sha(tag: &str) -> Option<&str> {
     tag.strip_prefix("build-").filter(|s| is_hex_sha(s))
 }
 
-/// Returns `true` when two git commit SHAs share the same lowercase prefix (at least 7 hex chars).
 #[must_use]
 pub(crate) fn shas_match(a: &str, b: &str) -> bool {
     let a = a.trim();
@@ -172,7 +152,6 @@ pub enum UpdateComparison {
     UpdateAvailable,
 }
 
-/// Compares the running [`BuildInfo`] against a candidate GitHub Release tag and commit SHA.
 #[must_use]
 pub(crate) fn compare_release(
     current: &BuildInfo,
@@ -208,7 +187,6 @@ pub(crate) fn compare_release(
     UpdateComparison::UpdateAvailable
 }
 
-/// Expected macOS `.app.tar.gz` asset filename for `tag`.
 #[must_use]
 pub(crate) fn macos_app_asset_name(tag: &str) -> String {
     format!("Anvil-{tag}-aarch64.app.tar.gz")
@@ -248,8 +226,6 @@ pub struct AvailableUpdate {
     pub html_url: String,
 }
 
-/// Selects the newest non-draft, non-prerelease GitHub Release that includes both
-/// `Anvil-<tag>-aarch64.app.tar.gz` and `SHA256SUMS`.
 #[must_use]
 pub(crate) fn select_latest_desktop_release(releases: &[GitHubRelease]) -> Option<AvailableUpdate> {
     for rel in releases {
@@ -277,7 +253,6 @@ pub(crate) fn select_latest_desktop_release(releases: &[GitHubRelease]) -> Optio
     None
 }
 
-/// Parses `SHA256SUMS` lines (`<64-hex>  <name>` or `<64-hex> *<name>`) into `(hex_lower, name)`.
 #[must_use]
 pub(crate) fn parse_sha256sums(text: &str) -> Vec<(String, String)> {
     text.lines()
@@ -299,7 +274,6 @@ fn expected_sha256(sums_text: &str, asset_name: &str) -> Result<String, String> 
         .ok_or_else(|| format!("{SHA256SUMS_ASSET} has no entry for {normalized}"))
 }
 
-/// Verifies in-memory `data` against `asset_name`'s digest in `SHA256SUMS`.
 #[cfg(test)]
 pub(crate) fn verify_sha256sums_bytes(
     sums_text: &str,
@@ -316,7 +290,6 @@ pub(crate) fn verify_sha256sums_bytes(
     Ok(())
 }
 
-/// Verifies a downloaded file at `path` against `asset_name`'s digest in `SHA256SUMS`.
 pub(crate) fn verify_sha256sums_file(
     sums_text: &str,
     asset_name: &str,
@@ -332,7 +305,6 @@ pub(crate) fn verify_sha256sums_file(
     Ok(())
 }
 
-/// Validates every entry listed by `tar -tzf` to prevent path traversal or stray files outside `Anvil.app`.
 pub(crate) fn validate_tar_entries(listing: &str) -> Result<(), String> {
     let mut count = 0usize;
     for raw in listing.lines() {
@@ -370,7 +342,6 @@ pub(crate) fn validate_tar_entries(listing: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Resolves the enclosing `*.app` bundle path when `exe_path` is `.../Anvil.app/Contents/MacOS/<bin>`.
 #[must_use]
 pub(crate) fn current_app_bundle_path(exe_path: &Path) -> Option<PathBuf> {
     let macos_dir = exe_path.parent()?;
@@ -388,7 +359,6 @@ pub(crate) fn current_app_bundle_path(exe_path: &Path) -> Option<PathBuf> {
     is_app.then(|| app_dir.to_path_buf())
 }
 
-/// Resolves the enclosing `.app` bundle path for the currently running executable, if any.
 #[must_use]
 pub(crate) fn running_app_bundle_path() -> Option<PathBuf> {
     std::env::current_exe()
@@ -397,9 +367,6 @@ pub(crate) fn running_app_bundle_path() -> Option<PathBuf> {
         .and_then(|exe| current_app_bundle_path(&exe))
 }
 
-/// Returns `true` when the silent startup update check should run:
-/// not disabled via `ANVIL_NO_UPDATE_CHECK`, built with a release commit SHA,
-/// and running from inside a macOS `.app` bundle.
 #[must_use]
 pub(crate) fn should_run_startup_update_check(
     current: &BuildInfo,
@@ -409,7 +376,6 @@ pub(crate) fn should_run_startup_update_check(
     !disabled_by_env && current.commit_sha.is_some() && app_bundle.is_some()
 }
 
-/// Atomically swaps `staged_app` into `live_app` via `backup_app`, rolling back on failure.
 pub(crate) fn swap_app_bundle_with<F>(
     staged_app: &Path,
     live_app: &Path,
@@ -457,7 +423,6 @@ pub enum InstallStage {
 }
 
 impl InstallStage {
-    /// Concise status label for Settings / header UI.
     #[must_use]
     pub(crate) const fn label(self) -> &'static str {
         match self {
@@ -491,7 +456,6 @@ pub enum UpdateState {
 }
 
 impl UpdateState {
-    /// Synchronously enters [`Self::Checking`] unless a check or install is already running.
     pub(crate) fn begin_check(&mut self) -> bool {
         if matches!(
             self,
@@ -503,8 +467,6 @@ impl UpdateState {
         true
     }
 
-    /// Synchronously enters [`Self::Installing`] to prevent double-click races before
-    /// the background task emits its first progress event.
     pub(crate) fn begin_install(&mut self, tag: &str) -> bool {
         if matches!(self, Self::Installing { .. } | Self::Restarting { .. }) {
             return false;
@@ -516,8 +478,6 @@ impl UpdateState {
         true
     }
 
-    /// Applies an async backend state transition without letting an older background check
-    /// clobber an active install, relaunch, or non-idle manual check result.
     pub(crate) fn apply_backend_state(&mut self, next: Self) -> bool {
         let active_install = matches!(self, Self::Installing { .. } | Self::Restarting { .. });
         let from_check = matches!(
@@ -535,7 +495,6 @@ impl UpdateState {
     }
 }
 
-/// Configuration for checking updates against GitHub Releases (overridable in tests).
 #[derive(Debug, Clone)]
 pub(crate) struct UpdaterConfig {
     pub api_base: String,
@@ -544,7 +503,6 @@ pub(crate) struct UpdaterConfig {
 }
 
 impl UpdaterConfig {
-    /// Production config targeting `jirathip-dev/anvil-ui` on `api.github.com`.
     #[must_use]
     pub(crate) fn production() -> Self {
         Self {
@@ -555,18 +513,12 @@ impl UpdaterConfig {
     }
 }
 
-/// Result of a single update check against GitHub Releases.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum CheckOutcome {
     UpToDate { latest_tag: Option<String> },
     Available(AvailableUpdate),
 }
 
-/// Maps a completed update check result into a UI state update.
-///
-/// Silent startup checks only emit [`UpdateState::Available`]; up-to-date and network-error
-/// outcomes return `None` so they stay quiet and cannot clobber a concurrent or completed
-/// manual check.
 #[must_use]
 pub(crate) fn map_check_outcome(
     outcome: Result<CheckOutcome, String>,
@@ -614,8 +566,6 @@ fn has_next_page_link(headers: &reqwest::header::HeaderMap) -> bool {
         })
 }
 
-/// Queries GitHub Releases (paging until a match is found) and compares the newest macOS
-/// desktop release against `cfg.current`.
 pub(crate) async fn check_for_update(cfg: &UpdaterConfig) -> Result<CheckOutcome, String> {
     let client = build_check_client()?;
     let base = cfg.api_base.trim_end_matches('/');
@@ -723,8 +673,6 @@ async fn download_to_file(
     Ok(())
 }
 
-/// Extracts a non-empty Apple `TeamIdentifier` from `codesign -dvv` output,
-/// returning `None` for unsigned, ad-hoc, or `not set` bundles.
 #[must_use]
 pub(crate) fn parse_team_identifier(codesign_output: &str) -> Option<String> {
     codesign_output.lines().find_map(|line| {
@@ -733,7 +681,6 @@ pub(crate) fn parse_team_identifier(codesign_output: &str) -> Option<String> {
     })
 }
 
-/// Verifies that `staged_team` matches the `expected_team` of the running signed `.app`.
 pub(crate) fn check_team_id_match(
     expected_team: &str,
     staged_team: Option<&str>,
@@ -759,14 +706,12 @@ fn codesign_team_id(app_path: &Path) -> Option<String> {
     if !out.status.success() {
         return None;
     }
-    // `codesign -dvv` writes signature metadata to stderr.
     parse_team_identifier(&String::from_utf8_lossy(&out.stderr))
 }
 
 #[cfg(target_os = "macos")]
 fn verify_staged_code_signature(live_app: &Path, staged_app: &Path) -> Result<(), String> {
     let Some(expected_team) = codesign_team_id(live_app) else {
-        // Unsigned or ad-hoc local/fork build: skip Team ID enforcement.
         return Ok(());
     };
     let verify = Command::new("/usr/bin/codesign")
@@ -829,9 +774,6 @@ fn extract_verified_app(archive_path: &Path, stage_dir: &Path) -> Result<PathBuf
     Ok(staged_app)
 }
 
-/// Downloads `SHA256SUMS` + `.app.tar.gz`, verifies SHA-256, extracts into a sibling staging
-/// directory on the same filesystem as `live_app`, verifies macOS code signature when signed,
-/// and atomically swaps `live_app`.
 pub(crate) async fn download_verify_and_swap(
     update: &AvailableUpdate,
     live_app: &Path,
@@ -895,7 +837,6 @@ async fn run_staged_install(
     Ok(())
 }
 
-/// Spawns a fresh instance of the updated macOS `.app` bundle.
 #[cfg(target_os = "macos")]
 pub(crate) fn relaunch_app_bundle(live_app: &Path) -> Result<(), String> {
     Command::new("/usr/bin/open")
@@ -906,7 +847,6 @@ pub(crate) fn relaunch_app_bundle(live_app: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Non-macOS stub so cross-platform Linux CI compiles cleanly.
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn relaunch_app_bundle(_live_app: &Path) -> Result<(), String> {
     Err("relaunching .app bundles is only supported on macOS".to_owned())

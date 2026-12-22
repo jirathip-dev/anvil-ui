@@ -1,5 +1,3 @@
-//! Issues list, new issue creation form, and issue detail view with inline editing and comments.
-
 use anvil_client::{AppState, Issue, IssueDetailState, MdContext};
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Div, FontWeight, div, px};
@@ -21,7 +19,6 @@ use super::style::{
     pill, section_heading, state_color,
 };
 
-/// Renders the Issues list with `[open]`/`[all]` toggle, `[new]` button, and filter input.
 #[must_use]
 pub(crate) fn render_issues(
     app: &AnvilApp,
@@ -216,7 +213,6 @@ pub(super) fn issue_md_ctx(state: &AppState, repo: &str) -> MdContext {
     }
 }
 
-/// Renders the New Issue form (title, markdown body composer, comma-separated labels, submit).
 #[must_use]
 pub(crate) fn render_issue_new(
     app: &AnvilApp,
@@ -305,7 +301,6 @@ fn render_issue_new_actions(
         )
 }
 
-/// Renders an Issue detail view with inline edit form, close/reopen toggle, and comment thread.
 #[must_use]
 pub(crate) fn render_issue_detail(
     app: &AnvilApp,

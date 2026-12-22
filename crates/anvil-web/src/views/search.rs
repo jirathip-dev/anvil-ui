@@ -1,5 +1,3 @@
-//! Code search results view (`/:repo/search?q=`, `/?view=search&q=`) and Search modal (`.sheet.find`).
-
 use crate::components::{Icon, icon};
 use std::collections::BTreeMap;
 
@@ -33,9 +31,7 @@ impl SearchPayload {
     }
 }
 
-/// Resolves the Git ref used for a search result link in `repo`:
-/// prefers the search response's explicit ref (single-repo search), then the repository's
-/// default branch from `repo_refs`, and finally `"HEAD"` (never hardcoding `"main"`).
+/// Resolves the Git ref used for a search result link in `repo`: prefers the search response's explicit ref (single-repo search), then the repository's default branch from `repo_refs`, and finally `"HEAD"` (never hardcoding `"main"`).
 #[must_use]
 pub fn resolve_search_ref<'a>(
     repo: &str,
@@ -600,12 +596,10 @@ mod tests {
         assert_eq!(resolve_search_ref("empty_branch", None, &refs), "HEAD");
         assert_eq!(resolve_search_ref("unknown", None, &refs), "HEAD");
 
-        // Explicit ref from single-repo search takes precedence over repo default branch.
         assert_eq!(
             resolve_search_ref("legacy", Some("release/v2"), &refs),
             "release/v2"
         );
-        // Empty explicit ref falls back to repo default branch, then HEAD.
         assert_eq!(resolve_search_ref("legacy", Some(""), &refs), "master");
         assert_eq!(resolve_search_ref("unknown", Some(""), &refs), "HEAD");
     }
@@ -618,21 +612,18 @@ mod tests {
                 StoredValue::new_local(None);
             let fired = RwSignal::new(0_u32);
 
-            // Non-zero delay with qualifying input does not fire synchronously.
             schedule_debounced(200, timer, false, move || {
                 fired.update(|n| *n += 1);
             });
             assert_eq!(fired.get_untracked(), 0);
             assert!(timer.with_value(Option::is_some));
 
-            // Short/cleared input (`immediate = true`) cancels pending timer and applies now.
             schedule_debounced(200, timer, true, move || {
                 fired.update(|n| *n += 1);
             });
             assert_eq!(fired.get_untracked(), 1);
             assert!(timer.with_value(Option::is_none));
 
-            // Zero configured delay applies immediately.
             schedule_debounced(0, timer, false, move || {
                 fired.update(|n| *n += 1);
             });
@@ -659,12 +650,10 @@ mod tests {
             resolve_search_enter("lib", "lib", loaded_with_hit.0, loaded_with_hit.1),
             SearchEnterAction::OpenFirstHit
         );
-        // Typing while debounce is still pending (live != active) opens full search instead of stale hit.
         assert_eq!(
             resolve_search_enter("lib.rs", "lib", loaded_with_hit.0, loaded_with_hit.1),
             SearchEnterAction::OpenFullSearch
         );
-        // Arrow navigation cycles between input and hit rows cleanly.
         assert_eq!(
             step_search_focus(None, 3, true),
             Some(SearchFocusTarget::Hit(0))

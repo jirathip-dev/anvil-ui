@@ -1,7 +1,3 @@
-//! Typed navigation routes, canonical URL parser/formatter, and browser-style history.
-//!
-//! Shared across Web WASM (`crates/anvil-web`), macOS GPUI (`crates/anvil-desktop`), and iOS.
-
 use crate::http::{encode_path, encode_segment};
 
 /// Active sub-tab on a Pull Request detail view (`1`, `2`, `3` shortcuts).
@@ -96,11 +92,8 @@ pub enum Route {
 /// Result of parsing a browser URL pathname + query string + hash fragment.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WebRoute {
-    /// A concrete application route.
     Known(Route),
-    /// Bare `/:repo` URL that resolves to `Tree` when `browse` is supported, else `Prs`.
     RepoRoot { repo: String },
-    /// Unrecognized URL path.
     NotFound { path: String },
 }
 
@@ -115,8 +108,7 @@ impl WebRoute {
         }
     }
 
-    /// True if rendering this route depends on knowing server capabilities (`browse` / `stats` /
-    /// `protection`) before choosing its view or redirect target.
+    /// True if rendering this route depends on knowing server capabilities (`browse` / `stats` / `protection`) before choosing its view or redirect target.
     #[must_use]
     pub const fn needs_caps(&self) -> bool {
         match self {
@@ -165,8 +157,7 @@ impl Route {
         }
     }
 
-    /// Maps an internal [`crate::markdown::MdLinkTarget`] to a [`Route`].
-    /// Returns `None` for external URLs and in-page fragments.
+    /// Maps an internal [`crate::markdown::MdLinkTarget`] to a [`Route`]. Returns `None` for external URLs and in-page fragments.
     #[must_use]
     pub fn from_md_link(target: &crate::markdown::MdLinkTarget) -> Option<Self> {
         match target {
@@ -422,8 +413,7 @@ pub fn hash_id(hash: &str) -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
-/// Parses a URL pathname, query string (with or without leading `?`), and hash fragment into a
-/// [`WebRoute`].
+/// Parses a URL pathname, query string (with or without leading `?`), and hash fragment into a [`WebRoute`].
 #[must_use]
 pub fn parse_url(pathname: &str, search: &str, hash: &str) -> WebRoute {
     let trimmed = pathname.trim_matches('/');

@@ -1,5 +1,3 @@
-//! Desktop PR state: sheet draft keys and lifecycle, and head-commit check evidence.
-//! Validation and presentation text stay in `anvil_client`.
 use anvil_client::{
     AppState, CheckRun, ClientError, CreatePrRequest, Loadable, PR_TIMELINE_EVENT_LIMIT,
     PrTimelineEntry, PullRequest, UpdatePrRequest,
@@ -8,7 +6,6 @@ use anvil_client::{
 use super::controller::UiState;
 use super::route::Route;
 
-/// Draft keys for one PR sheet, scoped by server, repo and PR so drafts never cross servers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PrDraftKeys {
     pub server: String,
@@ -44,7 +41,6 @@ impl PrDraftKeys {
         }
     }
 
-    /// Keys for the PR list or detail route on the active server.
     pub(crate) fn current(ui: &UiState) -> Option<Self> {
         let (repo, number) = match ui.route() {
             Route::Prs { repo, .. } => (repo, None),
@@ -61,7 +57,6 @@ impl PrDraftKeys {
         ]
     }
 
-    /// Every key the sheet may submit, so a successful save can clear what it sent.
     pub(crate) fn submitted(&self) -> [&String; 7] {
         [
             &self.title,
@@ -82,7 +77,6 @@ impl UiState {
             .is_some_and(|value| self.drafts.get(opened) != Some(value))
     }
 
-    /// Show the PR's current title and body, keeping only fields the operator changed.
     pub(crate) fn open_pr_edit(&mut self, keys: &PrDraftKeys, title: &str, body: &str) {
         for ((draft, opened), value) in keys.edit_fields().into_iter().zip([title, body]) {
             if !self.edited(draft, opened) {
@@ -94,7 +88,6 @@ impl UiState {
         }
     }
 
-    /// Drop prefilled values the operator never changed, so a later open shows fresh data.
     pub(crate) fn discard_unchanged_pr_edit(&mut self, keys: &PrDraftKeys) {
         for (draft, opened) in keys.edit_fields() {
             if !self.edited(draft, opened) {
@@ -104,7 +97,6 @@ impl UiState {
         }
     }
 
-    /// The shared client decides validity and which fields changed.
     pub(crate) fn pr_edit_request(
         &self,
         keys: &PrDraftKeys,
@@ -131,7 +123,6 @@ impl UiState {
     }
 }
 
-/// Check evidence for a head commit. Failed or stale requests are never shown as "no checks".
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ChecksView<'a> {
     Loading,
@@ -159,7 +150,6 @@ impl<'a> ChecksView<'a> {
     }
 }
 
-/// Timeline entries from the same events cache key the PR detail fetch fills.
 pub(crate) fn pr_timeline_entries(state: &AppState, pr: &PullRequest) -> Vec<PrTimelineEntry> {
     state
         .events_for(Some(&pr.repo), PR_TIMELINE_EVENT_LIMIT)

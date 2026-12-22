@@ -1,5 +1,3 @@
-//! Commits log, Commit detail, Compare (+ 1-click Promote), and Branches views.
-
 use anvil_client::{
     AppState, CommitLogKey, CommitSummary, is_protected_base, parse_diff, promotion_pair,
 };
@@ -21,7 +19,6 @@ use super::style::{
 
 const COMMITS_PAGE_SIZE: usize = 50;
 
-/// Renders paginated commit history grouped by day (`/{repo}/commits/{ref}`).
 #[allow(
     clippy::too_many_arguments,
     reason = "commits view requires repo, optional ref, skip offset, palette, and clock"
@@ -123,7 +120,6 @@ fn render_commits_header(
         )
 }
 
-/// Renders one commit detail with metadata, parent links, body, and syntax-highlighted diff.
 #[must_use]
 pub(crate) fn render_commit(
     app: &AnvilApp,
@@ -225,7 +221,6 @@ fn render_commit_meta(
     )
 }
 
-/// Renders branch comparison (`/{repo}/compare/{base}...{head}`) with 1-click Promote banner.
 #[allow(
     clippy::too_many_arguments,
     reason = "compare view requires base, head, three_dot, palette, clock"
@@ -411,7 +406,6 @@ fn render_compare_promote(
     )
 }
 
-/// Renders the Branches view (`/{repo}/branches`) with promotion shortcut and protected marks.
 #[must_use]
 pub(crate) fn render_branches(
     app: &AnvilApp,

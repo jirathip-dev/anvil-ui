@@ -1,5 +1,3 @@
-//! Pure-Rust Markdown parser unit and regression tests.
-
 use anvil_client::{
     MdBlock, MdContext, MdLinkTarget, MdListItem, MdSpan, parse_inlines, parse_markdown,
 };
@@ -86,7 +84,6 @@ fn markdown_rejects_unsafe_schemes() {
 }
 
 fn assert_bug_50_link_bracket_boundaries(ctx: &MdContext) {
-    // 1. Greedy `[...](...)` matching must not span unescaped `]` / `[` boundaries.
     assert_eq!(
         parse_markdown("[tag] see [docs](https://example.com)", ctx),
         vec![MdBlock::Paragraph(vec![
@@ -119,7 +116,6 @@ fn assert_bug_50_link_bracket_boundaries(ctx: &MdContext) {
         );
     }
 
-    // Escaped brackets inside a label stay valid; an escaped closing bracket does not close a link.
     assert_eq!(
         parse_markdown("[a \\[b\\]](https://example.com)", ctx),
         vec![MdBlock::Paragraph(vec![MdSpan::Link {
@@ -223,7 +219,6 @@ fn assert_bug_50_list_followed_by_rule(ctx: &MdContext) {
 }
 
 fn assert_bug_50_horizontal_rule_markers(ctx: &MdContext) {
-    // 2. Horizontal rules require >= 3 marker occurrences, not >= 3 total bytes.
     assert_eq!(
         parse_markdown("- -", ctx),
         vec![MdBlock::List {
@@ -331,7 +326,6 @@ fn assert_bug_50_unsafe_url_chars(ctx: &MdContext) {
 }
 
 fn assert_bug_50_safe_url_validation(ctx: &MdContext) {
-    // 3. URLs containing control chars, whitespace, backslashes, or exceeding 2048 bytes are rejected.
     for counterexample in [
         "[bad](https://example.com/a b)",
         "[bad](https://example.com/a\\b)",
@@ -354,7 +348,6 @@ fn assert_bug_50_safe_url_validation(ctx: &MdContext) {
     let oversized = format!("[too-long](https://example.com/{})", "a".repeat(2048));
     assert!(!md_has_any_link(&oversized, ctx));
 
-    // Safe URLs (including surrounding ASCII spaces/tabs inside parens) remain clickable.
     assert_eq!(
         parse_markdown("[ok]( https://example.com/path?q=1#frag )", ctx),
         vec![MdBlock::Paragraph(vec![MdSpan::Link {
@@ -1464,7 +1457,6 @@ fn assert_bug_50_balanced_bracket_backtick_nested(ctx: &MdContext, one: MdSpan, 
 }
 
 fn assert_bug_50_balanced_paren_urls(ctx: &MdContext) {
-    // Balanced-paren destinations must be validated in full rather than truncated at the first `)`.
     let oversized = format!("[bad](https://example.com/a(b)c{})", "a".repeat(2048));
     for counterexample in [
         "[bad](https://example.com/a(b)c\\d)",
@@ -1938,7 +1930,6 @@ fn assert_bug_50_emphasis_link_boundaries(ctx: &MdContext) {
 }
 
 fn assert_bug_50_link_linear_time(ctx: &MdContext) {
-    // Adversarial inputs that triggered O(n^2) scanning before memoized `LinkIndex`.
     for prefix in [
         "[".repeat(80_000),
         format!("{}{}", "[".repeat(30_000), "]".repeat(30_000)),
@@ -1978,7 +1969,6 @@ fn assert_bug_50_link_linear_time(ctx: &MdContext) {
 }
 
 fn assert_bug_50_mixed_backtick_linear_time(ctx: &MdContext) {
-    // Varying backtick-run lengths inside bold spans after unclosed `[` must stay O(n).
     let mut mixed_ticks = String::new();
     for len in 1..=150 {
         mixed_ticks.push_str("[**");

@@ -1,7 +1,3 @@
-//! Language color slot assignment and stacked SVG bar geometry for code stats.
-//!
-//! Shared across Web WASM (`crates/anvil-web`), macOS GPUI (`crates/anvil-desktop`), and iOS.
-
 use std::collections::HashSet;
 
 use crate::fmt::format_stats_pct;
@@ -22,8 +18,7 @@ fn preferred_slot(name: &str) -> Option<&'static str> {
     }
 }
 
-/// Assigns a deterministic CSS slot (`a`, `link`, `g`, `p`, `c`, `r`, or `o` for overflow)
-/// to each language name in order.
+/// Assigns a deterministic CSS slot (`a`, `link`, `g`, `p`, `c`, `r`, or `o` for overflow) to each language name in order.
 #[must_use]
 pub fn language_slots(names: &[&str]) -> Vec<&'static str> {
     let mut used = HashSet::new();
@@ -142,8 +137,7 @@ pub fn normalize_loc_split(loc: &LocSummary) -> (Vec<SplitPart>, Option<f64>) {
     (parts, test_pct)
 }
 
-/// Converts `(name, pct, cls)` parts into stacked `0..100` SVG segments, collapsing overflow `"o"`
-/// parts into one trailing `"other"` segment.
+/// Converts `(name, pct, cls)` parts into stacked `0..100` SVG segments, collapsing overflow `"o"` parts into one trailing `"other"` segment.
 #[must_use]
 pub fn bar_segments<'a>(
     parts: impl Iterator<Item = (&'a str, f64, &'static str)>,

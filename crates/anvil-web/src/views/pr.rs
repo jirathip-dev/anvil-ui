@@ -1,5 +1,3 @@
-//! Pull Request detail view (`/:repo/pulls/:n`, `/files`, `/checks`).
-
 use crate::components::{Icon, icon};
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -47,8 +45,6 @@ impl PrEditKeys {
         ctx.clear_draft(&self.body);
     }
 
-    /// Clears each draft that still holds the value that was saved, returning `false` when typing
-    /// entered during the save survives in either field.
     fn clear_if_unchanged(&self, ctx: AppCtx, title: &str, body: &str) -> bool {
         [(&self.title, title), (&self.body, body)].into_iter().fold(
             true,
@@ -71,7 +67,6 @@ struct PrEditSignals {
     hydrated: RwSignal<bool>,
     title: RwSignal<String>,
     body: RwSignal<String>,
-    /// Title and body as the PR stood when the editor opened; only changed fields are sent.
     opened: StoredValue<(String, String)>,
     busy: RwSignal<bool>,
     err: RwSignal<Option<String>>,
@@ -106,8 +101,7 @@ pub fn pr_checks_tab_label(checks: &Result<Vec<CheckRun>, ClientError>) -> Strin
     }
 }
 
-/// Computes `(warn_style, message)` describing head-commit check evidence with every class counted
-/// (failed, pending and unclassified), shared by the merge card and the merge confirmation sheet.
+/// Computes `(warn_style, message)` describing head-commit check evidence.
 #[must_use]
 pub fn pr_checks_evidence(checks: &Result<Vec<CheckRun>, ClientError>) -> (bool, String) {
     let runs = checks.as_deref().ok();
@@ -134,8 +128,7 @@ pub fn pr_merge_card_banner(
     (warn, note)
 }
 
-/// Loads a PR diff only when `tab == PrTab::Files`, reusing `cache` when `(repo, number, head_sha)`
-/// already exists and storing newly fetched diffs by `head_sha`.
+/// Loads a PR diff only when `tab == PrTab::Files`, reusing `cache` when `(repo, number, head_sha)` already exists and storing newly fetched diffs by `head_sha`.
 pub async fn load_pr_diff_if_needed<F, Fut>(
     tab: PrTab,
     cache: &Mutex<PrDiffCache>,
@@ -199,8 +192,7 @@ fn init_pr_composer_signals(ctx: AppCtx, repo: &str, number: u64) -> PrComposerS
     }
 }
 
-/// Renders `/:repo/pulls/:number[/files|/checks]` with zero eager `/api/v1/repos` calls and
-/// lazy, head-SHA-cached diff loading on the Files tab only.
+/// Renders `/:repo/pulls/:number[/files|/checks]` with zero eager `/api/v1/repos` calls and lazy, head-SHA-cached diff loading on the Files tab only.
 #[component]
 pub fn PrDetailView(
     repo: String,
@@ -260,8 +252,6 @@ pub fn PrDetailView(
     .into_any()
 }
 
-/// Evaluates both `read_pr` and `read_diff` unconditionally (avoiding short-circuit `||`
-/// untrack bugs) and notifies pending hash-anchor scrolling whenever either resource resolves.
 fn check_pr_anchor_ready(
     ctx: AppCtx,
     read_pr: impl FnOnce() -> bool,
@@ -959,23 +949,19 @@ mod tests {
             "diff --git a/src/lib.rs b/src/lib.rs\n--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1 +1 @@\n-a\n+b\n",
         );
 
-        // Conversation & Checks tabs never fetch the diff.
         for tab in [PrTab::Conversation, PrTab::Checks] {
             assert!(run_diff_load(tab, &cache, "sha1", &fetch_count, &sample).is_none());
         }
         assert_eq!(fetch_count.get(), 0);
 
-        // First Files tab open fetches once and caches by head SHA.
         let first = run_diff_load(PrTab::Files, &cache, "sha1", &fetch_count, &sample);
         assert_eq!(fetch_count.get(), 1);
         assert_eq!(first.and_then(Result::ok).map(|f| f.len()), Some(1));
 
-        // Revisiting Files tab at the same head SHA hits cache without refetching.
         let second = run_diff_load(PrTab::Files, &cache, "sha1", &fetch_count, &sample);
         assert_eq!(fetch_count.get(), 1);
         assert_eq!(second.and_then(Result::ok).map(|f| f.len()), Some(1));
 
-        // Advancing head SHA invalidates cache and fetches the new diff.
         let third = run_diff_load(PrTab::Files, &cache, "sha2", &fetch_count, &sample);
         assert_eq!(fetch_count.get(), 2);
         assert_eq!(third.and_then(Result::ok).map(|f| f.len()), Some(1));
@@ -988,7 +974,6 @@ mod tests {
             let ctx = AppCtx::init();
             let keys = PrEditKeys::new("anvil-ui", 69);
 
-            // Title saved as typed; the body changed again while the PATCH was in flight.
             ctx.write_draft(&keys.title, "Fix cache");
             ctx.write_draft(&keys.body, "body v2");
             assert!(!keys.clear_if_unchanged(ctx, "Fix cache", "body v1"));
@@ -1014,7 +999,6 @@ mod tests {
             );
             assert!(!lifecycle.busy.get_untracked());
 
-            // Untouched fields (no draft) and drafts matching the save are settled.
             assert!(keys.clear_if_unchanged(ctx, "Fix cache", "body v2"));
             assert!(!keys.has_any(ctx));
             lifecycle.finish_save(ctx, Ok::<(), ClientError>(()), || true);
@@ -1061,7 +1045,6 @@ mod tests {
         assert!(msg_err.contains("Checks unavailable"));
         assert!(!msg_err.contains("ready to merge"));
 
-        // The merge confirmation counts unclassified runs too, never only failed and pending.
         let mixed: Result<Vec<CheckRun>, ClientError> = Ok(["failure", "pending", "neutral"]
             .into_iter()
             .map(|state| CheckRun {
@@ -1108,19 +1091,15 @@ mod tests {
                 check_pr_anchor_ready(ctx, || pr_ready.get(), || diff_ready.get())
             });
 
-            // Neither resource ready yet.
             assert!(!anchor_watch.get_untracked());
             assert_eq!(ctx.scroll_retry().get_untracked(), 0);
 
-            // 1. PR metadata resolves first; diff is still in flight so #c42 is not in DOM yet.
             pr_ready.set(true);
             assert!(anchor_watch.get_untracked());
             assert_eq!(ctx.scroll_retry().get_untracked(), 1);
             assert!(!ctx.try_consume_anchor(|_| false));
             assert_eq!(ctx.target_hash.get_untracked().as_deref(), Some("c42"));
 
-            // 2. Delayed diff response arrives; reactive subscriber must still track diff_ready
-            // (not short-circuited by pr_ready == true) and retrigger anchor scrolling for #c42.
             diff_ready.set(true);
             assert!(anchor_watch.get_untracked());
             assert_eq!(ctx.scroll_retry().get_untracked(), 2);

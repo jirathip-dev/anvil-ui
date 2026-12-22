@@ -1,5 +1,3 @@
-//! Stale-while-revalidate `Loadable` container, typed cache keys, and bounded LRU cache.
-
 use std::borrow::Borrow;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
@@ -14,11 +12,6 @@ pub const DEFAULT_CACHE_CAP: usize = 200;
 pub const DEFAULT_PR_DIFF_CACHE_CAP: usize = 16;
 
 /// Stale-while-revalidate container for one fetched slice of forge state.
-///
-/// Mirrors `dist/@/store/cache.js`: each fetch start and each invalidation bumps `version`;
-/// `active_version` tracks the latest in-flight request so superseded or cancelled replies never
-/// overwrite newer data or clear `loading` prematurely, while a response that started before a
-/// concurrent invalidation (`mark_stale`) still populates `data` with `stale = true`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Loadable<T> {
     pub data: Option<T>,
@@ -54,15 +47,13 @@ impl<T> Loadable<T> {
         }
     }
 
-    /// Marks the entry as loading, bumps `version`, and records the active in-flight token so an
-    /// older overlapping fetch cannot overwrite a newer one.
+    /// Marks the entry as loading, bumps `version`, and records the active in-flight token so an older overlapping fetch cannot overwrite a newer one.
     pub fn begin_load(&mut self) -> u64 {
         let next = self.version.saturating_add(1);
         self.begin_load_with(next)
     }
 
-    /// Marks the entry as loading using a strictly monotonic version at least `next_version`,
-    /// preventing version reuse when a cache entry is evicted and later re-created.
+    /// Marks the entry as loading using a strictly monotonic version at least `next_version`, preventing version reuse when a cache entry is evicted and later re-created.
     pub fn begin_load_with(&mut self, next_version: u64) -> u64 {
         self.version = self.version.saturating_add(1).max(next_version);
         self.loading = true;
@@ -71,9 +62,6 @@ impl<T> Loadable<T> {
     }
 
     /// Applies a completed fetch result started at `started_version`.
-    ///
-    /// Returns `true` if the result belonged to the active fetch (or initialized an untouched slot
-    /// directly at version 0 without `begin_load`), and `false` if it was superseded or cancelled.
     pub fn apply_result(&mut self, started_version: u64, result: Result<T, String>) -> bool {
         let matches = match self.active_version {
             Some(active) => active == started_version,
@@ -103,9 +91,7 @@ impl<T> Loadable<T> {
         true
     }
 
-    /// Clears `loading` when an in-flight fetch started at `started_version` is dropped/cancelled.
-    ///
-    /// No-op if a newer fetch has already superseded `started_version`.
+    /// Clears `loading` when an in-flight fetch started at `started_version` is dropped/cancelled.  No-op if a newer fetch has already superseded `started_version`.
     pub fn cancel_load(&mut self, started_version: u64) -> bool {
         if self.active_version != Some(started_version) {
             return false;
@@ -217,11 +203,6 @@ impl<V: Clone> Clone for CacheEntry<V> {
 }
 
 /// Bounded LRU cache backed by a `BTreeMap` for deterministic iteration order.
-///
-/// Entries currently pinned (e.g. in-flight loads) are skipped during eviction and trimmed as
-/// soon as they finish. Reading via [`Self::get`] marks the entry most-recently used, and
-/// [`Self::next_version`] allocates strictly increasing fetch versions that never reset after
-/// eviction.
 #[derive(Debug)]
 pub struct BoundedCache<K, V> {
     cap: usize,
@@ -317,9 +298,7 @@ impl<K, V> BoundedCache<K, V> {
         self.entries.values_mut().map(|e| &mut e.value)
     }
 
-    /// Allocates a strictly monotonic fetch version greater than both every prior version handed
-    /// out by this cache and `current_slot_version`, so re-creating an evicted key never collides
-    /// with an older in-flight reply.
+    /// Allocates a strictly monotonic fetch version greater than both every prior version handed out by this cache and `current_slot_version`, so re-creating an evicted key never collides with an older in-flight reply.
     pub fn next_version(&mut self, current_slot_version: u64) -> u64 {
         self.version_seq = self.version_seq.max(current_slot_version).saturating_add(1);
         self.version_seq
@@ -397,7 +376,6 @@ impl<K: Ord, V> BoundedCache<K, V> {
         })
     }
 
-    /// Evicts least-recently-used unpinned entries until `len() <= target_len`.
     fn evict_to(&mut self, target_len: usize, is_pinned: impl Fn(&V) -> bool)
     where
         K: Clone,
@@ -455,10 +433,7 @@ struct PrDiffEntry {
     files: Arc<Vec<DiffFile>>,
 }
 
-/// Bounded cache of parsed pull-request diffs keyed by `(repo, number, head_sha)`.
-///
-/// Reuses parsed diffs when switching tabs or revisiting a PR at the same head SHA, and
-/// automatically invalidates whenever `head_sha` advances.
+/// Bounded cache of parsed pull-request diffs keyed by `(repo, number, head_sha)`.  Reuses parsed diffs when switching tabs or revisiting a PR at the same head SHA, and automatically invalidates whenever `head_sha` advances.
 #[derive(Debug, Clone)]
 pub struct PrDiffCache {
     cap: usize,
@@ -505,8 +480,7 @@ impl PrDiffCache {
             .map(|e| Arc::clone(&e.files))
     }
 
-    /// Stores parsed diff files for `(repo, number, head_sha)`, replacing any older SHA for the
-    /// same PR and evicting the oldest entry if the cache is full.
+    /// Stores parsed diff files for `(repo, number, head_sha)`, replacing any older SHA for the same PR and evicting the oldest entry if the cache is full.
     pub fn insert(
         &mut self,
         repo: String,
@@ -546,7 +520,6 @@ mod tests {
             "diff --git a/b.rs b/b.rs\n--- a/b.rs\n+++ b/b.rs\n@@ -1 +1 @@\n-x\n+y\n",
         ));
 
-        // Empty head_sha is never cached or matched.
         cache.insert("demo".into(), 1, String::new(), Arc::clone(&diff_a));
         assert!(cache.is_empty());
         assert!(cache.get("demo", 1, "").is_none());
@@ -556,7 +529,6 @@ mod tests {
         assert!(cache.get("demo", 1, "sha1").is_some());
         assert!(cache.get("demo", 1, "sha2").is_none());
 
-        // Updating head SHA for the same PR replaces the previous SHA entry.
         cache.insert("demo".into(), 1, "sha2".into(), Arc::clone(&diff_b));
         assert_eq!(cache.len(), 1);
         assert!(cache.get("demo", 1, "sha1").is_none());
@@ -565,7 +537,6 @@ mod tests {
             Some(diff_b.len())
         );
 
-        // Filling past capacity evicts the oldest entry.
         cache.insert("demo".into(), 2, "shaA".into(), Arc::clone(&diff_a));
         cache.insert("demo".into(), 3, "shaB".into(), Arc::clone(&diff_a));
         assert_eq!(cache.len(), 2);
@@ -582,13 +553,11 @@ mod tests {
         assert_ne!(v1, v2);
         assert!(slot.loading);
 
-        // Newer response finishes first -> fresh.
         assert!(slot.apply_result(v2, Ok("foobar")));
         assert!(!slot.loading);
         assert!(!slot.stale);
         assert_eq!(slot.data, Some("foobar"));
 
-        // Older response arrives late -> ignored, does not overwrite data or error.
         assert!(!slot.apply_result(v1, Ok("foo")));
         assert!(!slot.apply_result(v1, Err("late error".into())));
         assert_eq!(slot.data, Some("foobar"));
@@ -620,7 +589,6 @@ mod tests {
         assert!(slot.stale);
         assert!(!slot.apply_result(v1, Ok("zombie")));
 
-        // Supersede v2 with v3; cancelling v2 must not clear v3's loading state.
         let v2 = slot.begin_load();
         let v3 = slot.begin_load();
         assert!(!slot.cancel_load(v2));
@@ -640,7 +608,6 @@ mod tests {
             let v = entry.begin_load_with(ver);
             let _ = entry.apply_result(v, Ok(idx));
         }
-        // Immutable read via `get` marks k0 as recently used so k1 becomes the LRU victim.
         assert_eq!(cache.get("k0").and_then(|s| s.data), Some(0));
         let ver = cache.next_version(0);
         let entry = cache.get_or_insert_with("k3".into(), Loadable::default, pinned);
@@ -653,7 +620,6 @@ mod tests {
         assert!(cache.contains_key("k2"));
         assert!(cache.contains_key("k3"));
 
-        // Pin all 3 entries as loading, insert a 4th, then finish one and trim back to cap.
         for key in ["k0", "k2", "k3"] {
             let cur = cache.peek(key).map_or(0, |s| s.version);
             let ver = cache.next_version(cur);

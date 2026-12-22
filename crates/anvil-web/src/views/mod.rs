@@ -1,5 +1,3 @@
-//! Page views and modal sheets for `anvil-web`.
-
 pub mod branches;
 pub mod code;
 pub mod commits;

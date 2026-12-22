@@ -1,4 +1,3 @@
-//! Small line icons drawn on a 24-unit grid. Text carries the accessible name.
 #[must_use]
 pub const fn named(key: Icon) -> &'static str {
     match key {

@@ -1,5 +1,3 @@
-//! Pull Requests list view (`/:repo/pulls`).
-
 use crate::components::{Icon, icon};
 use std::collections::BTreeMap;
 

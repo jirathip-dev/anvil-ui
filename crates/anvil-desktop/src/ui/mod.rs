@@ -1,5 +1,3 @@
-//! macOS GPUI desktop application shell, event loop, keyboard shortcuts, and route dispatcher.
-
 mod code;
 mod commits;
 mod diffview;
@@ -63,7 +61,6 @@ fn build_client_config(url: String, token: Option<String>, actor: String) -> Cli
     cfg
 }
 
-/// Launches the native macOS GPUI Anvil desktop window.
 pub(crate) fn launch(config: LaunchConfig) -> Result<(), String> {
     let client_cfg = build_client_config(
         config.effective_server_url().to_owned(),
@@ -285,8 +282,6 @@ impl AnvilApp {
         cx.notify();
     }
 
-    /// Runs the Search action (header `/` button, `/`, `⌘k`). On the full Search page this
-    /// focuses the existing query field instead of stacking the search sheet on top of it.
     pub(crate) fn trigger_search(&mut self, cx: &mut Context<Self>) {
         let has_browse = self
             .backend

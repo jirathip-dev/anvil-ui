@@ -1,4 +1,3 @@
-//! The PR sheet reuses the issue composer and the shared client request checks.
 use anvil_client::{AppState, PullRequest};
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Div, div, px};

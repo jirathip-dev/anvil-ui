@@ -1,5 +1,3 @@
-//! Repos dashboard and global live Events feed views.
-
 use anvil_client::{AppState, EventDescription, ForgeEvent};
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Div, FontWeight, Hsla, div, px};
@@ -36,7 +34,6 @@ fn sorted_repos(
     (sorted, activity)
 }
 
-/// Renders the Repos dashboard (`/`), sorted by latest activity with live filter input.
 #[must_use]
 pub(crate) fn render_repos(
     app: &AnvilApp,
@@ -158,7 +155,6 @@ fn render_repo_row(
         )
 }
 
-/// Renders one event's `repo kind detail sha` line; the short SHA stays monospace.
 fn render_event_summary(
     ev: &ForgeEvent,
     desc: &EventDescription,
@@ -184,7 +180,6 @@ fn render_event_summary(
         })
 }
 
-/// Renders the live global Events feed (`/?view=events`).
 #[must_use]
 pub(crate) fn render_events(
     app: &AnvilApp,

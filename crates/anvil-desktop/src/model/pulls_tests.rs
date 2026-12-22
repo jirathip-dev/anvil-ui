@@ -1,5 +1,3 @@
-//! Desktop PR sheet: server-scoped drafts, runtime dispatch, timeline cache key, check evidence.
-
 use std::future::Future;
 use std::pin::pin;
 use std::sync::Arc;
@@ -23,7 +21,6 @@ impl Wake for Unpark {
     }
 }
 
-/// Polls the way GPUI's foreground executor does: no Tokio runtime is entered on this thread.
 fn poll_outside_tokio<F: Future>(fut: F) -> Option<F::Output> {
     if tokio::runtime::Handle::try_current().is_ok() {
         return None;
@@ -63,13 +60,11 @@ fn pr_drafts_are_server_scoped_refresh_unchanged_fields_and_send_only_edits()
     ui.open_sheet(ActiveSheet::PullEditor);
     ui.set_draft(keys.title.clone(), "My title".into());
 
-    // Another server never sees this draft.
     ui.set_persisted_server_url("http://two".into());
     let other = PrDraftKeys::current(&ui).ok_or("PR route must give keys")?;
     assert_eq!(ui.draft(&other.title), "");
     ui.set_persisted_server_url("http://one".into());
 
-    // Reopening refreshes the untouched body and keeps the edited title.
     ui.open_pr_edit(&keys, "Server title", "Newer body");
     assert_eq!(ui.draft(&keys.title), "My title");
     assert_eq!(ui.draft(&keys.body), "Newer body");
@@ -82,7 +77,6 @@ fn pr_drafts_are_server_scoped_refresh_unchanged_fields_and_send_only_edits()
         "unchanged body must not overwrite the server"
     );
 
-    // Cancelling drops prefilled values and keeps only the operator's edit.
     ui.close_sheet();
     assert_eq!(ui.draft(&keys.title), "My title");
     assert_eq!(ui.draft(&keys.body), "");

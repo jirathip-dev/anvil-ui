@@ -1,0 +1,389 @@
+# Public API contracts
+
+## Client state and reconnects
+
+- Keep merge eligibility, check classification and settings parsing in the
+  shared client. Swift receives these decisions through UniFFI so a change to
+  protection applies to every native view.
+- The first stream initialization follows the initial page load. On reconnect
+  invalidate cached state even if the server sends no tick. Changes can occur
+  during the gap.
+- Use the server URL chosen for this session without rewriting the saved
+  preference. Changes to the saved server require an explicit settings action.
+
+## [`crates/anvil-client/src/error.rs`](../crates/anvil-client/src/error.rs)
+
+- `ClientError::BadUrl` — The configured server base URL is invalid or includes forbidden components (userinfo, query, fragment).
+
+- `ClientError::Http` — Anvil (or a proxy in front of it) answered with a non-2xx HTTP status.
+
+- `ClientError::Network` — Transport failure before a response was received (DNS, connect refused, reset, timeout).
+
+- `ClientError::Decode` — Response body exceeded the safety cap or was not valid JSON for the expected schema.
+
+- `ClientError::InvalidInput` — Client-side precondition failed before sending a request (e.g. protected merge confirmation mismatch).
+
+- `ClientError::Local` — Internal/runtime error on the local client side.
+
+## [`crates/anvil-client/src/fmt.rs`](../crates/anvil-client/src/fmt.rs)
+
+**`pr_timeline`**
+
+Filters and chronologically sorts repository events relevant to `pr`'s conversation timeline.
+
+Includes `pr.opened`, `pr.synchronize`, and `pr.merged` matching `pr.number`, plus
+`check.updated` matching `pr.head_sha` (when non-empty), ordered by `(ts, seq)`.
+
+**`PR_TIMELINE_EVENT_LIMIT`**
+
+Part of the events cache key, so every surface must fetch and read the PR timeline with
+this same value.
+
+## [`crates/anvil-client/src/highlight.rs`](../crates/anvil-client/src/highlight.rs)
+
+**`CodeRun`**
+
+Slicing happens once, on Rust UTF-8 boundaries. Native UTF-16 and grapheme indexing can
+otherwise shift inline diff emphasis.
+
+## [`crates/anvil-client/src/presentation.rs`](../crates/anvil-client/src/presentation.rs)
+
+**`UpdatePrRequest::from_edits`**
+
+Only changed fields are sent, so an untouched field never overwrites a newer server value.
+The server receives a trimmed, non-empty title or no title at all.
+
+## [`crates/anvil-client/src/helpers.rs`](../crates/anvil-client/src/helpers.rs)
+
+- `SearchFocusTarget::Input` — Focus the search query input box.
+
+- `SearchFocusTarget::Hit` — Focus the result hit at zero-based index.
+
+- `SearchEnterAction::OpenFirstHit` — Rendered hits match the live input and at least one hit is available: activate first hit.
+
+- `SearchEnterAction::OpenFullSearch` — Open or refresh full search results for the live input query.
+
+- `SearchEnterAction::None` — Empty or whitespace-only query: do nothing.
+
+## [`crates/anvil-client/src/http.rs`](../crates/anvil-client/src/http.rs)
+
+**`merge_pr`**
+
+`POST /api/v1/repos/{repo}/prs/{number}/merge`.
+
+Fetches the PR to verify `confirmation.base_branch()` matches the PR's actual base branch
+so `MergeConfirmation` stays bound to the target branch on direct merges as well as promotes.
+
+**`encode_path`**
+
+Percent-encodes each slash-delimited segment of a git ref/path tail while preserving `/`.
+
+Drops empty segments (matching `dist/@/lib/route.js`'s `encPath`), rejects `.` / `..` segments
+so URL normalization can never traverse out of the target API route, and rejects paths with no
+non-empty segments.
+
+## [`crates/anvil-client/src/keys.rs`](../crates/anvil-client/src/keys.rs)
+
+- `SearchTarget::Unavailable` — Code search is unavailable on this server. Do nothing.
+
+**`SearchTarget::FocusPage`**
+
+Already on the full Search page: focus its existing query field instead of opening a
+redundant search sheet on top of it.
+
+- `SearchTarget::OpenSheet` — Open the quick-search sheet.
+
+## [`crates/anvil-client/src/route.rs`](../crates/anvil-client/src/route.rs)
+
+- `WebRoute::Known` — A concrete application route.
+
+- `WebRoute::RepoRoot` — Bare `/:repo` URL that resolves to `Tree` when `browse` is supported, else `Prs`.
+
+- `WebRoute::NotFound` — Unrecognized URL path.
+
+## [`crates/anvil-client/src/sse.rs`](../crates/anvil-client/src/sse.rs)
+
+- `StreamUpdate::Init` — Initial frame sent right after connecting (`event: update`, `data: init`).
+
+- `StreamUpdate::Tick` — Server-side mutation occurred (`event: update`, `data: tick`).
+
+- `StreamUpdate::Unknown` — Unrecognized SSE event kept for forward-compatibility.
+
+- `VisibilityStreamAction::KeepAlive` — Cancel any pending idle pause timer and leave the live stream as-is.
+
+- `VisibilityStreamAction::SchedulePause` — Schedule pausing the live stream after `delay_ms` milliseconds.
+
+- `VisibilityStreamAction::Resume` — Cancel any pending idle pause timer and reconnect the paused stream.
+
+## [`crates/anvil-client/src/state.rs`](../crates/anvil-client/src/state.rs)
+
+**`Effect`**
+
+Advisory follow-up refresh hints returned by `reduce` and `AnvilStore::dispatch`.
+
+`AnvilStore`'s high-level async mutation and stream methods (and `anvil-ffi`) intentionally do
+**not** auto-execute these effects in the background — they mark affected cached entries stale,
+bump `AppState::revision`, and notify subscribers so the host shell (GPUI / `SwiftUI`) decides
+which active views to refetch. Shells driving `reduce` or `AnvilStore::dispatch` directly
+can inspect the returned `Vec<Effect>` to schedule targeted reloads.
+
+**`reduce`**
+
+Pure deterministic state transition function.
+
+Only bumps `AppState::revision` when the action actually mutates state (no-op actions such as
+rejected late replies, unknown SSE events, or redundant cancels leave `revision` unchanged).
+
+## [`crates/anvil-client/src/state/cache.rs`](../crates/anvil-client/src/state/cache.rs)
+
+**`Loadable`**
+
+Stale-while-revalidate container for one fetched slice of forge state.
+
+Mirrors `dist/@/store/cache.js`: each fetch start and each invalidation bumps `version`. `active_version` tracks the latest in-flight request so superseded or cancelled replies never
+overwrite newer data or clear `loading` prematurely, while a response that started before a
+concurrent invalidation (`mark_stale`) still populates `data` with `stale = true`.
+
+**`apply_result`**
+
+Applies a completed fetch result started at `started_version`.
+
+Returns `true` if the result belonged to the active fetch (or initialized an untouched slot
+directly at version 0 without `begin_load`), and `false` if it was superseded or cancelled.
+
+**`BoundedCache`**
+
+Bounded LRU cache backed by a `BTreeMap` for deterministic iteration order.
+
+Entries currently pinned (e.g. in-flight loads) are skipped during eviction and trimmed as
+soon as they finish. Reading via `Self::get` marks the entry most-recently used, and
+`Self::next_version` allocates strictly increasing fetch versions that never reset after
+eviction.
+
+## [`crates/anvil-client/src/state/store.rs`](../crates/anvil-client/src/state/store.rs)
+
+**`AnvilStore`**
+
+Async stateful controller wiring `AnvilClient`, `AppState`, and live state notifications.
+
+Refresh contract: `Self::dispatch` returns the advisory `Effect`s produced by `reduce`,
+while high-level async mutation methods and `Self::run_stream` intentionally do **not**
+auto-spawn follow-up HTTP refetches. Instead, they mark affected cached entries stale, bump
+`AppState.revision`, and notify `Self::subscribe` / stream callbacks so the host UI shell
+refetches only what is currently visible.
+
+**`run_stream`**
+
+Runs the live `/api/v1/stream` SSE loop, feeding every state transition and update through
+the reducer while forwarding them to optional callbacks.
+
+Updates mark mutable cached entries stale and invoke `on_update`. Follow-up HTTP refetches
+are left to the caller/host UI shell rather than spawned automatically.
+
+## [`crates/anvil-desktop/src/model/updater.rs`](../crates/anvil-desktop/src/model/updater.rs)
+
+**`parse_team_identifier`**
+
+Extracts a non-empty Apple `TeamIdentifier` from `codesign -dvv` output (which `codesign`
+writes to stderr). Returns `None` for unsigned, ad-hoc, or `not set` bundles.
+
+**`check_team_id_match`**
+
+Verifies that the staged bundle's `TeamIdentifier` matches the `expected_team` of the
+running signed `.app`. A missing or different staged Team ID is an error.
+
+**`verify_staged_code_signature`**
+
+Enforcement depends on reading the running `.app`'s Team ID with `codesign -dvv`. When that
+succeeds, a downloaded update is only installed if `codesign --verify --deep --strict` accepts
+the staged bundle and its Team ID matches the running app's.
+
+Verification is skipped entirely, and the staged bundle is installed unchecked, whenever the
+running app's Team ID cannot be obtained: the running `.app` is unsigned or ad-hoc signed
+(local or fork builds), `/usr/bin/codesign` cannot be launched or exits non-zero, or its output
+has no parsable `TeamIdentifier`. The guarantee against swapping in another team's bundle
+therefore holds only when the running app's Team ID was retrieved successfully.
+
+## [`crates/anvil-ffi/src/client.rs`](../crates/anvil-ffi/src/client.rs)
+
+**`AnvilFfiClient`**
+
+Stateful `UniFFI` client exposing typed Anvil `/api/v1` actions, unified diffs, one-click
+promotion, live SSE streaming, and reducer state snapshots to Swift 6.
+
+Refresh contract: mutations and live SSE updates mark affected cached entries stale, bump
+`FfiAppSnapshot.revision`, and notify registered observers (`StateObserver::on_snapshot` and
+`AnvilEventListener::on_update`), but do **not** automatically spawn follow-up HTTP refetches.
+`SwiftUI` views decide which active screens to refetch in response to `on_update` / `on_snapshot`.
+
+Cancellation contract: every `async` method is run on the bridge's tokio runtime. Dropping the
+Rust future aborts the request at its next `.await`, but `UniFFI` 0.33's generated Swift
+bindings do not wire Swift `Task` cancellation to Rust future cancellation. Cancelling a Swift
+`Task` that awaits any `async` FFI call therefore does not stop the underlying request: it runs
+to completion (bounded by the client's HTTP timeout), and mutations such as creating or updating
+issues, PRs and comments, branch protection updates, mirror pushes, merges and promotions may
+still take effect after the Swift `Task` was cancelled. Use
+`StreamSubscription::cancel` for explicit Swift-initiated cancellation of long-lived streams and
+state observers.
+
+**`subscribe_state`**
+
+Subscribes `observer` to state snapshots (immediately delivers the current snapshot, then
+every subsequent revision change until cancelled).
+
+Ownership note: the returned `StreamSubscription` holds a strong reference to `observer`
+until `StreamSubscription::cancel` is called. Call `cancel()` on teardown or forward
+through a weak Swift proxy if the same object stores the subscription.
+
+**`start_stream`**
+
+Starts a reconnecting live SSE subscription against `/api/v1/stream`, feeding every
+connection state transition and `init`/`tick` through both the reducer and `listener`.
+
+Live updates mark cached reducer entries stale and invoke `listener.on_update`, leaving
+follow-up HTTP refetches to the Swift UI shell so only currently visible views reload.
+
+Ownership note: the returned `StreamSubscription` holds a strong reference to `listener`
+until `StreamSubscription::cancel` is called or the stream terminates. Call `cancel()` on
+teardown or forward through a weak Swift proxy if the same object stores the subscription.
+
+**`merge_pr`**
+
+`POST /api/v1/repos/{repo}/prs/{number}/merge`.
+
+Protected base branches (`main` / `master`) require `typed_confirmation == base_branch`.
+Cancelling the awaiting Swift `Task` does not abort an in-flight merge request across
+`UniFFI` 0.33.
+
+**`promote`**
+
+One-click promotion (`head_branch` -> `base_branch`, typically `staging` -> `main`):
+compares branches, reuses or creates the promotion PR, and merges it after verifying
+`typed_confirmation == base_branch`.
+
+Propagates compare failures rather than opening a PR with an empty summary. Cancelling the
+awaiting Swift `Task` does not abort an in-flight promotion across `UniFFI` 0.33.
+
+## [`crates/anvil-ffi/src/error.rs`](../crates/anvil-ffi/src/error.rs)
+
+- `FfiError::BadUrl` — Server base URL is invalid or contains forbidden components (userinfo, query, fragment).
+
+- `FfiError::Http` — Non-2xx HTTP response from Anvil.
+
+- `FfiError::Network` — Transport failure before a response arrived.
+
+- `FfiError::Decode` — Body exceeded safety limit or failed JSON decoding.
+
+- `FfiError::InvalidInput` — Client-side precondition failed (e.g. protected branch merge confirmation mismatch).
+
+- `FfiError::Local` — Internal bridge or runtime error.
+
+## [`crates/anvil-ffi/src/stream.rs`](../crates/anvil-ffi/src/stream.rs)
+
+**`AnvilEventListener`**
+
+Callback implemented by Swift to receive live `/api/v1/stream` connection states and ticks.
+
+Ownership note: the returned `StreamSubscription` retains a strong reference to this
+listener until `StreamSubscription::cancel` is called or the stream terminates. If the same
+Swift object both implements this protocol and stores the `StreamSubscription`, either call
+`cancel()` explicitly on teardown or forward callbacks through a weak Swift proxy to avoid a
+retain cycle.
+
+- `AnvilEventListener::on_state_change` — Called whenever the SSE connection state changes.
+
+- `AnvilEventListener::on_update` — Called whenever an SSE update (`init` or `tick`) arrives.
+
+- `AnvilEventListener::on_end` — Called once if the stream terminates permanently (terminal HTTP error or unexpected panic).
+
+**`StateObserver`**
+
+Callback implemented by Swift (`@Observable` store) to receive updated top-level state snapshots.
+
+Ownership note: the returned `StreamSubscription` retains a strong reference to this
+observer until `StreamSubscription::cancel` is called. If the same Swift object both
+implements this protocol and stores the `StreamSubscription`, either call `cancel()`
+explicitly on teardown or forward callbacks through a weak Swift proxy to avoid a retain cycle.
+
+- `StateObserver::on_snapshot` — Called with the initial snapshot and after every reducer revision bump.
+
+- `PromoteListener::on_step` — Called as promotion transitions through each step.
+
+**`StreamSubscription`**
+
+Handle to a running background SSE stream or state observer subscription.
+
+Cancelling is non-blocking, safe to call from inside a listener callback, and immediately
+releases Rust's strong reference to the foreign listener/observer. Dropping the handle also
+cancels the subscription.
+
+Ownership note: if a Swift object both implements `StateObserver` or `AnvilEventListener`
+and holds this `StreamSubscription`, neither will be deallocated until `cancel()` is called
+unless the callback is forwarded through a weak Swift proxy.
+
+## [`crates/anvil-web/src/components.rs`](../crates/anvil-web/src/components.rs)
+
+**`finish_save`**
+
+Applies the outcome of saving an edit form: on success runs `clear_drafts` and exits edit
+mode, unless it returns `false` because newer typing survived the save. Then the editor
+stays open and rehydrates from the saved record plus those drafts. On failure it surfaces
+the error and clears `busy`.
+
+Uses fallible signal writes so a detached save completing after navigation never panics.
+
+## [`crates/anvil-web/src/state.rs`](../crates/anvil-web/src/state.rs)
+
+**`AppCtx::init`**
+
+Initializes reactive state from browser `window.location`, `localStorage`, and media queries.
+Returns `Self` and never fails for callers.
+
+Panics: never in practice. If `window.location` yields an origin the client rejects, it
+falls back to the loopback origin `browser::FALLBACK_ORIGIN` (`http://127.0.0.1:7781`), which
+unit tests validate. It panics only if that constant loopback client cannot be built.
+
+**`PendingAnchor`**
+
+Pure state machine for pending deep-link fragment scrolls (`#c42`, `#L12`, `#f-...`).
+
+Retries until the target element exists in the DOM, consumes the pending anchor once scrolled
+so subsequent background updates never hijack user scroll position, and cancels cleanly on
+user scroll or route navigation.
+
+**`try_consume`**
+
+Attempts to scroll to the pending target via `scroll_fn`.
+
+Returns `true` and clears the pending target once `scroll_fn` succeeds. Keeps the target
+queued when `scroll_fn` returns `false` because asynchronous content has not rendered yet.
+
+**`DraftStore`**
+
+Session draft store backed by an in-memory map plus a persistence backend (`sessionStorage`).
+
+Distinguishes an absent or cleared draft (`None`) from a deliberately emptied draft (`Some("")`)
+so edit forms preserve cleared descriptions or labels across reloads and fall back to server
+values only when no draft exists.
+
+**`clear_composer_if_unchanged`**
+
+Clears the persistent draft and (if still mounted) `text` signal only when the persistent
+draft still equals `submitted`.
+
+Uses the persistent `DraftStore` for snapshot comparison and fallible signal writes so
+detached async completions never panic when a composer unmounts or the user navigates away.
+
+## [`crates/anvil-web/src/views/issue.rs`](../crates/anvil-web/src/views/issue.rs)
+
+**`execute_comment_and_toggle`**
+
+Executes optional comment creation followed by optional issue state toggle.
+
+Clears the submitted draft via `clear_draft` immediately after comment creation succeeds —
+before attempting the state toggle — so retrying after a toggle failure never posts a
+duplicate comment.
+
+## [`crates/anvil-web/src/views/sheets.rs`](../crates/anvil-web/src/views/sheets.rs)
+
+- `HeadChecksSummary::Runs::non_ok` — `(is_failing, check_name)` pairs for non-passing checks, sorted worst-first.

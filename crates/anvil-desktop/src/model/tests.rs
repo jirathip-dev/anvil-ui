@@ -1,5 +1,3 @@
-//! Unit and in-process HTTP integration tests for the platform-independent `model` layer.
-
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -115,7 +113,6 @@ fn config_temporary_overrides_are_not_persisted() -> Result<(), &'static str> {
     assert_eq!(ui.effective_server_url(), "http://other.local:9000");
     assert_eq!(ui.effective_actor(), "env-actor");
 
-    // Changing theme/diff must persist theme/diff without saving temporary CLI/env overrides.
     ui.prefs.scheme = SchemeChoice::Paper;
     ui.prefs.diff = DiffMode::Split;
     assert!(save_prefs(&path, &ui.prefs).is_ok());
@@ -125,7 +122,6 @@ fn config_temporary_overrides_are_not_persisted() -> Result<(), &'static str> {
     assert_eq!(reloaded.scheme, SchemeChoice::CleanLight);
     assert_eq!(reloaded.diff, DiffMode::Split);
 
-    // Explicitly saving a new URL persists URL while keeping untouched actor override temporary.
     ui.set_persisted_server_url("http://explicit.local:4200".into());
     assert_eq!(ui.effective_server_url(), "http://explicit.local:4200");
     assert_eq!(ui.effective_actor(), "env-actor");
@@ -219,12 +215,10 @@ fn keyboard_shortcuts_match_web_ui_and_merge_invariant() {
     assert_eq!(act, None);
     let (ks, act) = step(ks, &mk("p", 500), GO_CHORD_TIMEOUT_MS);
     assert_eq!(act, Some(KeyAction::Go(GoTarget::Prs)));
-    // Expired g-chord (> 1200ms) falls through to single-key binding (`p` -> FileStep(-1)).
     let (ks, act) = step(ks, &mk("g", 1000), GO_CHORD_TIMEOUT_MS);
     assert_eq!(act, None);
     let (ks, act) = step(ks, &mk("p", 3000), GO_CHORD_TIMEOUT_MS);
     assert_eq!(act, Some(KeyAction::FileStep(-1)));
-    // `m` strictly opens the merge sheet, never executes a merge.
     let (ks, act) = step(ks, &mk("m", 3100), GO_CHORD_TIMEOUT_MS);
     assert_eq!(act, Some(KeyAction::OpenMergeSheet));
     assert_eq!(
@@ -239,7 +233,6 @@ fn keyboard_shortcuts_match_web_ui_and_merge_invariant() {
         step(ks, &mk("3", 3400), GO_CHORD_TIMEOUT_MS).1,
         Some(KeyAction::Tab(PrTab::Checks))
     );
-    // Typing suppresses single-key shortcuts, but Escape still fires.
     let typing_m = KeyInput {
         typing: true,
         ..mk("m", 3500)
@@ -376,7 +369,6 @@ fn ui_state_sheet_guard_and_mirror_push_validation() {
     assert!(!ui.close_sheet_if(ActiveSheet::Settings));
     assert_eq!(ui.sheet, Some(ActiveSheet::Merge));
     ui.open_sheet(ActiveSheet::Settings);
-    // Late merge completion must not close an unrelated active sheet.
     assert!(!ui.close_sheet_if(ActiveSheet::Merge));
     assert_eq!(ui.sheet, Some(ActiveSheet::Settings));
     assert!(ui.close_sheet_if(ActiveSheet::Settings));
@@ -854,7 +846,6 @@ async fn mock_pr_diff() -> Json<Value> {
     }))
 }
 
-/// Echoes sent fields; an omitted field keeps a server-side marker so tests can tell.
 async fn mock_patch_pr(Json(patch): Json<Value>) -> Json<Value> {
     let mut pr = sample_pr_json();
     if let Some(fields) = pr.as_object_mut() {
@@ -1318,7 +1309,6 @@ fn backend_reconnect_repopulates_capability_gated_routes() -> Result<(), &'stati
         assert_reconnect_loads_route(&backend, &mut events, modern.addr, &route)?;
     }
 
-    // Legacy servers without `/health` `features` must also probe capabilities and populate Tree.
     assert_reconnect_loads_route(
         &backend,
         &mut events,
@@ -1355,7 +1345,6 @@ fn backend_search_debounce_coalesces_rapid_keystrokes() -> Result<(), &'static s
     assert_eq!(first_query.as_deref(), Some("hello"));
     assert_eq!(server.search_calls.load(Ordering::SeqCst), 1);
 
-    // Clearing the query cancels any pending debounced search.
     backend.schedule_search_after(Some("demo".into()), "cancelled", delay);
     backend.schedule_search_after(Some("demo".into()), "   ", delay);
     backend.schedule_search_after(Some("demo".into()), "final", delay);
@@ -1525,7 +1514,6 @@ const DESKTOP_MONO_TARGETS: &[(&str, &str, &str)] = &[
         include_str!("../ui/sheets.rs"),
         "fn render_promote_progress(",
     ),
-    // Event feeds render `describe_event(..).sha` as a separate monospace element.
     (
         "repos.rs",
         include_str!("../ui/repos.rs"),

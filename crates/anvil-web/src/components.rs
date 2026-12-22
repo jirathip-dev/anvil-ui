@@ -1,5 +1,3 @@
-//! Shared Leptos UI components matching `dist/@/app.css` exact classes and semantics.
-
 use std::collections::{BTreeMap, HashSet};
 
 use anvil_client::{
@@ -426,12 +424,7 @@ pub struct EditLifecycle {
 }
 
 impl EditLifecycle {
-    /// Applies the outcome of saving an edit form: on success runs `clear_drafts` and exits edit
-    /// mode, unless it returns `false` because newer typing survived the save — then the editor
-    /// stays open and rehydrates from the saved record plus those drafts. On failure surfaces the
-    /// error and clears `busy`.
-    ///
-    /// Uses fallible signal writes so a detached save completing after navigation never panics.
+    /// Applies the outcome of saving an edit form.
     pub fn finish_save<T>(
         self,
         ctx: AppCtx,
@@ -505,7 +498,6 @@ pub fn MdComposer(
     }
 }
 
-/// Renders the `write` / `preview` toggle bar shared by Markdown composers.
 pub(crate) fn render_write_preview_tabs(preview: RwSignal<bool>) -> AnyView {
     view! {
         <div class="bar tight">
@@ -516,7 +508,6 @@ pub(crate) fn render_write_preview_tabs(preview: RwSignal<bool>) -> AnyView {
     .into_any()
 }
 
-/// Renders either the rendered Markdown preview or the draft-backed `<textarea>`.
 pub(crate) fn render_composer_body(
     ctx: Option<AppCtx>,
     text: RwSignal<String>,
@@ -565,8 +556,7 @@ struct FileDiffContext<'a> {
     active_anchor: RwSignal<Option<LineAnchor>>,
 }
 
-/// Unified + Split diff viewer with auto-collapse, intra-line `<em>` emphasis, and inline PR
-/// comments.
+/// Unified + Split diff viewer with auto-collapse, intra-line `<em>` emphasis, and inline PR comments.
 #[component]
 pub fn DiffView(
     files: Vec<DiffFile>,
@@ -867,11 +857,7 @@ pub struct SplitRowPlan {
     pub right_anchor: Option<LineAnchor>,
 }
 
-/// Computes split-diff line numbers and inline-comment anchors for `pair`.
-///
-/// - The left side always displays `old_line`, and the right side always displays `new_line`.
-/// - Context rows attach comment buttons, threads, and composers only on the right (`DiffSide::New`)
-///   so unchanged context lines never render duplicate comments or composers.
+/// Computes split-diff line numbers and inline-comment anchors for `pair`.  - The left side always displays `old_line`, and the right side always displays `new_line`. - Context rows attach comment buttons, threads, and composers only on the right (`DiffSide::New`) so unchanged context lines never render duplicate comments or composers.
 #[must_use]
 pub fn plan_split_row(file_path: &str, pair: &anvil_client::SplitRow) -> SplitRowPlan {
     let left_line_num = pair.left.as_ref().and_then(|l| l.old_line);
@@ -1253,7 +1239,6 @@ pub fn render_comment_card(comment: &IssueComment, now_secs: i64, md_ctx: &MdCon
     .into_any()
 }
 
-/// Keep code text in escaped text nodes. Byte boundaries and diff emphasis come from Rust.
 pub(crate) fn render_source(
     lang: anvil_client::SyntaxLang,
     text: &str,
@@ -1321,7 +1306,6 @@ mod tests {
     -> Result<(), &'static str> {
         let [before, pair, added, after] = sample_split_plans()?;
 
-        // Context lines show old on left, new on right, and attach comments/composers only on right.
         assert_eq!(
             before,
             SplitRowPlan {
@@ -1341,7 +1325,6 @@ mod tests {
             }
         );
 
-        // Paired Del+Add keep distinct Old/New anchors; Add-only keeps right anchor only.
         assert_eq!(
             pair,
             SplitRowPlan {
@@ -1372,7 +1355,6 @@ mod tests {
             let other_anchor = anchor(DiffSide::New, 42);
             let active_anchor = RwSignal::new(Some(other_anchor.clone()));
 
-            // 1. User cancels inline composer (disposing its signals) while submit is in flight.
             let dk1 = "pr-demo-62-src/lib.rs-new-20";
             ctx.write_draft(dk1, "looks good");
             let composer_owner = Owner::new();
@@ -1389,11 +1371,8 @@ mod tests {
             finish_inline_comment_submit(ctx, dk1, "looks good", &target_anchor, sig1, Ok(()));
             assert_eq!(ctx.read_draft_opt(dk1), None);
             assert_eq!(ctx.tick.get_untracked(), tick_before + 1);
-            // Switching to another anchor before completion must not close the new anchor.
             assert_eq!(active_anchor.get_untracked(), Some(other_anchor));
 
-            // 2. User navigates away completely (disposing both composer and PR view signals)
-            // before an error response arrives.
             let dk2 = "pr-demo-62-src/lib.rs-new-21";
             ctx.write_draft(dk2, "nit");
             let view_owner = Owner::new();

@@ -1,6 +1,3 @@
-//! Integration tests for `AnvilStore` wiring HTTP mutations, parsed diffs, cancellation guards,
-//! race protection, keyed caches, and live SSE ticks into the deterministic `AppState` reducer.
-
 use std::time::Duration;
 
 use anvil_client::{
@@ -204,7 +201,6 @@ async fn out_of_order_search_replies_keep_latest_query_active_and_fresh() {
         .await
         .unwrap();
 
-    // Faster "foobar" query starts and completes while "foo" is still in flight.
     let _ = store
         .search_repo("anvil-ui", "foobar", None, None)
         .await
@@ -237,7 +233,6 @@ async fn overlapping_same_slot_fetches_ignore_stale_reply() {
     let client = AnvilClient::new(ClientConfig::new(&server.url)).unwrap();
     let store = AnvilStore::new(client);
 
-    // First call gets open_issues = 1 and blocks at gate.
     let first = tokio::spawn({
         let store = store.clone();
         async move { store.refresh_repos().await }
@@ -246,11 +241,9 @@ async fn overlapping_same_slot_fetches_ignore_stale_reply() {
         .await
         .unwrap();
 
-    // Second call gets open_issues = 2 and finishes immediately.
     let second = store.refresh_repos().await.unwrap();
     assert_eq!(second.first().map(|r| r.open_issues), Some(2));
 
-    // Release first call (open_issues = 1): must NOT overwrite second's fresh data.
     first_release.send(()).unwrap();
     let first_res = first.await.unwrap().unwrap();
     assert_eq!(first_res.first().map(|r| r.open_issues), Some(1));
@@ -606,7 +599,6 @@ fn cancel_cached_evicts_over_cap_entries_without_promoting_cancelled_key() {
         .unwrap()
         .version;
 
-    // Cancelling t0 unpins it and triggers `evict_unpinned`, trimming back to cap = 2.
     let _ = reduce(
         &mut state,
         Action::FetchCancelled {
@@ -632,7 +624,6 @@ async fn store_subscribe_is_monotonic_and_skips_no_op_dispatches() {
     let mut rev_rx = store.subscribe();
     assert_eq!(*rev_rx.borrow_and_update(), 0);
 
-    // No-op dispatches must neither bump revision nor wake subscribers.
     let _ = store.dispatch(Action::StreamUpdateReceived(StreamUpdate::Unknown {
         event: "noop".into(),
         data: String::new(),
@@ -642,7 +633,6 @@ async fn store_subscribe_is_monotonic_and_skips_no_op_dispatches() {
     assert!(!rev_rx.has_changed().unwrap());
     assert_eq!(store.read_state(|s| s.revision), 0);
 
-    // Concurrent mutating dispatches must yield strictly non-decreasing revisions.
     let watch_task = tokio::spawn(async move {
         let mut seen = Vec::new();
         let mut last = 0u64;

@@ -1,5 +1,3 @@
-//! Global live event stream view (`/?view=events`).
-
 use crate::components::{Icon, icon};
 use anvil_client::{CheckClass, ago, describe_event};
 use leptos::prelude::*;

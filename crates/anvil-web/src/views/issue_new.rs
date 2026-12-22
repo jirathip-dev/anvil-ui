@@ -1,5 +1,3 @@
-//! New Issue creation view (`/:repo/issues/new`).
-
 use crate::components::{Icon, icon};
 use std::collections::BTreeSet;
 

@@ -1,6 +1,3 @@
-//! Deterministic stale-while-revalidate state reducer (`AppState`, `Action`, `Effect`, `reduce`)
-//! and async [`AnvilStore`] coordinator shared by native GPUI and `SwiftUI` clients.
-
 mod cache;
 mod store;
 
@@ -218,9 +215,7 @@ impl AppState {
             .and_then(|key| self.events.get(key))
     }
 
-    /// Returns the cached event feed for `(repo, limit)` if present.
-    ///
-    /// Empty `repo` (`Some("")`) is normalized to `None` to match [`AnvilStore::refresh_events`].
+    /// Returns the cached event feed for `(repo, limit)` if present.  Empty `repo` (`Some("")`) is normalized to `None` to match [`AnvilStore::refresh_events`].
     #[must_use]
     pub fn events_for(
         &self,
@@ -433,12 +428,6 @@ pub enum Action {
 }
 
 /// Advisory follow-up refresh hints returned by [`reduce`] and [`AnvilStore::dispatch`].
-///
-/// [`AnvilStore`]'s high-level async mutation and stream methods (and `anvil-ffi`) intentionally do
-/// **not** auto-execute these effects in the background — they mark affected cached entries stale,
-/// bump [`AppState::revision`], and notify subscribers so the host shell (GPUI / `SwiftUI`) decides
-/// which active views to refetch. Shells driving [`reduce`] or [`AnvilStore::dispatch`] directly
-/// can inspect the returned `Vec<Effect>` to schedule targeted reloads.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Effect {
     RefreshActive,
@@ -449,9 +438,6 @@ pub enum Effect {
 }
 
 /// Pure deterministic state transition function.
-///
-/// Only bumps [`AppState::revision`] when the action actually mutates state (no-op actions such as
-/// rejected late replies, unknown SSE events, or redundant cancels leave `revision` unchanged).
 pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
     let mut effects = Vec::new();
     if apply_action(state, action, &mut effects) {
@@ -689,8 +675,6 @@ fn reduce_protection_updated(
 fn reduce_stream_update(state: &mut AppState, update: &StreamUpdate, fx: &mut Vec<Effect>) -> bool {
     match update {
         StreamUpdate::Init => {
-            // First `init` on startup does not force an invalidation; a reconnect `init` does
-            // because ticks may have been missed while disconnected (matches docs/architecture.md §5).
             if state.has_connected_stream {
                 state.mark_all_mutable_stale();
                 fx.push(Effect::RefreshActive);
@@ -1415,7 +1399,6 @@ mod tests {
         );
         assert!(!state.repos.loading);
 
-        // Overlapping fetches: v2 superseded by v3; late v2 error must not set last_error.
         let v2 = begin_fetch(&mut state, &FetchTarget::Repos);
         let v3 = begin_fetch(&mut state, &FetchTarget::Repos);
         let _ = reduce(
@@ -1548,7 +1531,6 @@ mod tests {
 
         for i in 0..DEFAULT_CACHE_CAP {
             if i == DEFAULT_CACHE_CAP - 1 {
-                // Reading via immutable `get` refreshes recency before the cap overflows.
                 assert!(
                     state
                         .repo("demo")
@@ -1696,7 +1678,6 @@ mod tests {
         let v_screen = start_blob(&mut state, "on-screen");
         finish_blob(&mut state, "on-screen", v_screen, "visible");
 
-        // Rejected late reply for "old" must not bump revision or promote "old" over "on-screen".
         let rev_before = state.revision;
         finish_blob(&mut state, "old", v1_old, "late");
         assert_eq!(state.revision, rev_before);
@@ -1708,7 +1689,6 @@ mod tests {
         assert!(repo.is_some_and(|r| r.blobs.contains_key("on-screen")));
         assert!(repo.is_some_and(|r| r.blobs.contains_key("third")));
 
-        // Cancel on an older entry must not promote it ahead of a newer entry either.
         let mut cancel_state = AppState::default();
         repo_mut(&mut cancel_state, "demo".into()).blobs = BoundedCache::with_cap(2);
         let v_cancel = start_blob(&mut cancel_state, "cancelled");

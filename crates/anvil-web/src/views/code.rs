@@ -1,5 +1,3 @@
-//! Code tree (`/:repo/tree[/*rest]`) and file blob (`/:repo/blob/*rest`) views.
-
 use crate::components::{Icon, icon};
 use std::collections::BTreeSet;
 
@@ -223,8 +221,7 @@ fn render_tree_entry(repo: &str, current_ref: &str, entry: TreeEntry) -> AnyView
     .into_any()
 }
 
-/// Renders `/:repo/blob/*rest` with line anchors, `#L{n}` highlight, and Markdown source/rendered
-/// toggle.
+/// Renders `/:repo/blob/*rest` with line anchors, `#L{n}` highlight, and Markdown source/rendered toggle.
 #[component]
 pub fn BlobView(repo: String, rest: String, line: Option<u64>) -> impl IntoView {
     let ctx = match require_browse_ctx() {

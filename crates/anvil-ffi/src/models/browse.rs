@@ -1,5 +1,3 @@
-//! UniFFI-exported git browse, search, code stats, and unified diff models.
-
 use anvil_client::{
     Baseline, Blob, Branch, ChecksSummary, CommitDetail, CommitLog, CommitSummary, Compare,
     DiffFile, DiffFileStatus, DiffHunk, DiffLine, DiffLineKind, DiffStats, EmphasisSpan, FileHit,

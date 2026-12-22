@@ -1,5 +1,3 @@
-//! Repositories landing view (`/`).
-
 use crate::components::{Icon, icon};
 use std::collections::BTreeMap;
 

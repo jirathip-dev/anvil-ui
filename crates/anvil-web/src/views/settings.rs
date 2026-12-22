@@ -1,5 +1,3 @@
-//! Repository Settings view (`/:repo/settings`): branch protection and mirror push.
-
 use crate::components::{Icon, icon};
 use anvil_client::{
     MirrorPushRequest, MirrorPushResult, UpdateProtectionRequest, parse_leak_hits,
@@ -219,7 +217,6 @@ fn spawn_mirror_push(ctx: AppCtx, repo: String, mirror: MirrorState) {
     mirror.busy.set(true);
     mirror.result.set(None);
     spawn_local(async move {
-        // AnvilClient::mirror_push unconditionally enforces `leak_check: true`.
         let req = MirrorPushRequest { remote_url, branch };
         match client.mirror_push(&repo, &req).await {
             Ok(res) => {

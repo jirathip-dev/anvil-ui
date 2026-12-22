@@ -1,5 +1,3 @@
-//! Typed errors for HTTP requests, SSE streaming, response decoding, and client-side guards.
-
 #[cfg(not(target_arch = "wasm32"))]
 use std::error::Error as StdError;
 
@@ -8,22 +6,16 @@ use crate::helpers::parse_leak_hits;
 /// Every failure the Anvil client can produce.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ClientError {
-    /// The configured server base URL is invalid or includes forbidden components (userinfo, query, fragment).
     #[error("invalid Anvil server URL `{url}`")]
     BadUrl { url: String },
-    /// Anvil (or a proxy in front of it) answered with a non-2xx HTTP status.
     #[error("HTTP {status}: {message}")]
     Http { status: u16, message: String },
-    /// Transport failure before a response was received (DNS, connect refused, reset, timeout).
     #[error("network error: {message}")]
     Network { message: String, offline: bool },
-    /// Response body exceeded the safety cap or was not valid JSON for the expected schema.
     #[error("decode error: {message}")]
     Decode { message: String },
-    /// Client-side precondition failed before sending a request (e.g. protected merge confirmation mismatch).
     #[error("invalid input: {message}")]
     InvalidInput { message: String },
-    /// Internal/runtime error on the local client side.
     #[error("local error: {message}")]
     Local { message: String },
 }
@@ -86,7 +78,6 @@ impl From<reqwest::Error> for ClientError {
     }
 }
 
-/// Heuristic classification for "this device appears offline" (DNS failure / network unreachable / host down).
 #[cfg(not(target_arch = "wasm32"))]
 fn looks_offline(err: &reqwest::Error) -> bool {
     if err.is_timeout() {

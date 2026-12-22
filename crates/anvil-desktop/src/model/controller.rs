@@ -1,5 +1,3 @@
-//! Pure desktop UI state: navigation, active sheets, drafts, filters, diff toggles, and feedback.
-
 use std::collections::BTreeMap;
 
 use anvil_client::{LineAnchor, PromotionStep, RepoInfo};
@@ -86,7 +84,6 @@ pub struct UiState {
 }
 
 impl UiState {
-    /// Creates initial UI state from persisted preferences and session-only overrides.
     #[must_use]
     pub(crate) fn new(prefs: Prefs, overrides: LaunchOverrides) -> Self {
         Self {
@@ -115,7 +112,6 @@ impl UiState {
         }
     }
 
-    /// Effective server URL for this session (launch override if active, else saved preference).
     #[must_use]
     pub(crate) fn effective_server_url(&self) -> &str {
         self.overrides
@@ -124,31 +120,26 @@ impl UiState {
             .unwrap_or(&self.prefs.server_url)
     }
 
-    /// Effective actor name for this session (launch override if active, else saved preference).
     #[must_use]
     pub(crate) fn effective_actor(&self) -> &str {
         self.overrides.actor.as_deref().unwrap_or(&self.prefs.actor)
     }
 
-    /// Persists an explicit user-chosen server URL and clears any launch override for it.
     pub(crate) fn set_persisted_server_url(&mut self, url: String) {
         self.prefs.server_url = url;
         self.overrides.server_url = None;
     }
 
-    /// Persists an explicit user-chosen actor name and clears any launch override for it.
     pub(crate) fn set_persisted_actor(&mut self, actor: String) {
         self.prefs.actor = actor;
         self.overrides.actor = None;
     }
 
-    /// Current route shorthand.
     #[must_use]
     pub(crate) const fn route(&self) -> &Route {
         self.history.current()
     }
 
-    /// Navigates to `next` and resets route-local transient state.
     pub(crate) fn navigate(&mut self, next: Route) -> bool {
         if !self.history.push(next) {
             return false;
@@ -157,7 +148,6 @@ impl UiState {
         true
     }
 
-    /// Navigates backward in history.
     pub(crate) fn go_back(&mut self) -> bool {
         if !self.history.go_back() {
             return false;
@@ -166,7 +156,6 @@ impl UiState {
         true
     }
 
-    /// Navigates forward in history.
     pub(crate) fn go_forward(&mut self) -> bool {
         if !self.history.go_forward() {
             return false;
@@ -190,7 +179,6 @@ impl UiState {
         self.protect_reject_co_authored = None;
     }
 
-    /// Opens a modal sheet and clears stale confirmation/error state.
     pub(crate) fn open_sheet(&mut self, sheet: ActiveSheet) {
         self.sheet = Some(sheet);
         if matches!(sheet, ActiveSheet::Merge | ActiveSheet::Promote) {
@@ -200,7 +188,6 @@ impl UiState {
         }
     }
 
-    /// Closes any open modal sheet and clears its confirmation text.
     pub(crate) fn close_sheet(&mut self) {
         if self.sheet == Some(ActiveSheet::PullEditor)
             && let Some(keys) = super::pulls::PrDraftKeys::current(self)
@@ -212,7 +199,6 @@ impl UiState {
         self.promote = None;
     }
 
-    /// Closes the modal sheet only if `expected` is currently open.
     pub(crate) fn close_sheet_if(&mut self, expected: ActiveSheet) -> bool {
         if self.sheet == Some(expected) {
             self.close_sheet();
@@ -222,7 +208,6 @@ impl UiState {
         }
     }
 
-    /// Resolves whether a diff file is expanded, honoring explicit user toggles and threshold.
     #[must_use]
     pub(crate) fn is_diff_file_open(&self, path: &str, line_count: u64, force_open: bool) -> bool {
         self.diff_file_open
@@ -231,47 +216,38 @@ impl UiState {
             .unwrap_or(force_open || line_count <= self.prefs.collapse_lines)
     }
 
-    /// Toggles collapsed/expanded state for one diff file.
     pub(crate) fn toggle_diff_file(&mut self, path: &str, line_count: u64) {
         let currently_open = self.is_diff_file_open(path, line_count, false);
         self.diff_file_open.insert(path.to_owned(), !currently_open);
     }
 
-    /// Reads a draft string (empty if absent).
     #[must_use]
     pub(crate) fn draft(&self, key: &str) -> &str {
         self.drafts.get(key).map_or("", String::as_str)
     }
 
-    /// Updates a draft string.
     pub(crate) fn set_draft(&mut self, key: impl Into<String>, value: String) {
         self.drafts.insert(key.into(), value);
     }
 
-    /// Clears a draft key.
     pub(crate) fn clear_draft(&mut self, key: &str) {
         self.drafts.remove(key);
     }
 
-    /// True if markdown preview mode is enabled for composer `key`.
     #[must_use]
     pub(crate) fn is_preview(&self, key: &str) -> bool {
         self.md_preview.get(key).copied().unwrap_or(false)
     }
 
-    /// Toggles write/preview mode for composer `key`.
     pub(crate) fn set_preview(&mut self, key: impl Into<String>, preview: bool) {
         self.md_preview.insert(key.into(), preview);
     }
 
-    /// Resolves the Search action for the active route: on the full Search page it focuses the
-    /// existing query field instead of opening a redundant search sheet.
     #[must_use]
     pub(crate) fn search_target(&self, has_browse: bool) -> SearchTarget {
         search_target(Some(self.route()), has_browse)
     }
 
-    /// Resolves a `g <x>` shortcut target against the active route and capabilities.
     #[must_use]
     pub(crate) fn resolve_go(
         &self,
@@ -311,7 +287,6 @@ impl UiState {
         }
     }
 
-    /// Switches tabs when currently viewing a Pull Request detail route.
     pub(crate) fn switch_pr_tab(&mut self, tab: PrTab) -> bool {
         if let Route::PrDetail {
             repo,
@@ -335,19 +310,16 @@ impl UiState {
     }
 }
 
-/// Stable draft keys for forms and composers (matching Web UI `views/{issue,issuenew,settings}.js`).
 #[must_use]
 pub(crate) fn issue_comment_draft_key(repo: &str, number: u64) -> String {
     format!("c:{repo}#{number}")
 }
 
-/// Stable draft key for inline PR diff comments.
 #[must_use]
 pub(crate) fn inline_comment_draft_key(repo: &str, number: u64, anchor: &LineAnchor) -> String {
     format!("lc:{repo}#{number}:{}", anchor.line_key())
 }
 
-/// Stable draft keys for editing an existing issue (`title`, `body`, `labels`).
 #[must_use]
 pub(crate) fn issue_edit_keys(repo: &str, number: u64) -> (String, String, String) {
     (
@@ -357,7 +329,6 @@ pub(crate) fn issue_edit_keys(repo: &str, number: u64) -> (String, String, Strin
     )
 }
 
-/// Stable draft keys for creating a new issue (`title`, `body`, `labels`).
 #[must_use]
 pub(crate) fn issue_new_keys(repo: &str) -> (String, String, String) {
     (
@@ -367,7 +338,6 @@ pub(crate) fn issue_new_keys(repo: &str) -> (String, String, String) {
     )
 }
 
-/// Stable draft keys for repo settings (`branches`, `checks`, `mirror_url`, `mirror_branch`).
 #[must_use]
 pub(crate) fn repo_settings_keys(repo: &str) -> (String, String, String, String) {
     (
@@ -378,7 +348,6 @@ pub(crate) fn repo_settings_keys(repo: &str) -> (String, String, String, String)
     )
 }
 
-/// Resolves the default branch for `repo` from cached repos.
 #[must_use]
 pub(crate) fn default_branch_for(repos: &[RepoInfo], repo: &str) -> Option<String> {
     repos
@@ -387,7 +356,6 @@ pub(crate) fn default_branch_for(repos: &[RepoInfo], repo: &str) -> Option<Strin
         .map(|r| r.default_branch.clone())
 }
 
-/// Loading a Stats route and displaying its cached response must use the same ref.
 #[must_use]
 pub(crate) fn stats_ref<'a>(
     state: &'a anvil_client::AppState,
@@ -416,7 +384,6 @@ pub(crate) fn stats_slot<'a>(
     state.repo(repo)?.stats.get(key)
 }
 
-/// Validates mirror push inputs, returning `(remote_url, branch)` or a user-facing error message.
 pub(crate) fn validate_mirror_push(
     remote_url: &str,
     branch_draft: Option<&str>,

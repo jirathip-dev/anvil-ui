@@ -1,7 +1,3 @@
-//! Pure keyboard shortcut reducer shared across Web WASM and macOS GPUI.
-//!
-//! Safety invariant: no shortcut ever executes a merge. Pressing `m` only opens the merge sheet.
-
 use crate::route::{PrTab, Route};
 
 /// Default timeout window in milliseconds for two-key `g <x>` chords.
@@ -41,12 +37,12 @@ pub enum KeyAction {
     Go(GoTarget),
 }
 
-/// Platform-independent key event fed into [`step`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[allow(
     clippy::struct_excessive_bools,
     reason = "models platform keyboard modifier flags plus typing context"
 )]
+/// Platform-independent key event fed into [`step`].
 pub struct KeyInput<'a> {
     pub key: &'a str,
     pub ctrl: bool,
@@ -89,12 +85,8 @@ pub const HELP_ENTRIES: [(&str, &str); 16] = [
 /// Where the Search action (header `/` button, `/` or `⌘k`) should go for the current route.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SearchTarget {
-    /// Code search is unavailable on this server; do nothing.
     Unavailable,
-    /// Already on the full Search page: focus its existing query field instead of opening a
-    /// redundant search sheet on top of it.
     FocusPage,
-    /// Open the quick-search sheet.
     OpenSheet,
 }
 

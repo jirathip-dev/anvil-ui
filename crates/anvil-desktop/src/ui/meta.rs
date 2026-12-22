@@ -1,5 +1,3 @@
-//! Search results page, repository Stats report, and Repo Settings (protection + mirror push).
-
 use anvil_client::{
     AppState, FileHit, LineMatch, SearchKey, SearchResult, StatsReport, classify_check_state,
     parse_leak_hits,
@@ -19,7 +17,6 @@ use super::style::{
     load_gate, pill, proportional_bar, ratio_f32, section_heading,
 };
 
-/// Renders the full Code Search page (scoped to one repo or all repos).
 #[must_use]
 pub(crate) fn render_search_page(
     app: &AnvilApp,
@@ -92,7 +89,6 @@ pub(crate) fn render_search_page(
         .into_any_element()
 }
 
-/// Shared search results renderer used by both the full Search page and the Search modal sheet.
 #[must_use]
 #[allow(
     clippy::too_many_arguments,
@@ -244,8 +240,6 @@ fn render_line_match(
         .child(text_row)
 }
 
-/// Renders the repository Stats page (languages, LOC breakdown, quality ratchets/baselines,
-/// checks, largest files, and 14-day hotspots).
 #[must_use]
 pub(crate) fn render_stats(
     state: &AppState,
@@ -570,7 +564,6 @@ fn render_stats_files(
         .child(right)
 }
 
-/// Renders the Repo Settings view: branch protection (when supported) + leak-checked mirror push.
 #[must_use]
 pub(crate) fn render_settings(
     app: &AnvilApp,

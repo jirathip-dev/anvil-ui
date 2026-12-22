@@ -25,6 +25,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- Enforce the strict Rust and TypeScript comment policy in source and tests.
+  Document reconnect behavior and the shared client contracts. See [API contracts](docs/public-contracts.md).
+
 - Refresh Light and Dark appearance, navigation and Whisper app icons (#66).
 - Single-repo routes now skip eager `/api/v1/repos` fetches and render immediately in parallel with capability
   detection, and `dist/index.html` loads a single zero-dependency bundle (`dist/@/app.bundle.js`, built by

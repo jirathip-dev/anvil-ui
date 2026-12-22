@@ -1,7 +1,3 @@
-//! Zero-dependency multi-language syntax highlighter with diff emphasis overlay.
-//!
-//! Produces sorted, non-overlapping UTF-8 byte ranges shared across Web, Desktop, and iOS.
-
 use crate::diff::EmphasisSpan;
 
 /// Supported syntax highlighting languages.
@@ -88,8 +84,7 @@ pub struct HighlightSpan {
     pub emphasized: bool,
 }
 
-/// Lossless runs for text renderers. Slicing happens once, on Rust UTF-8 boundaries.
-/// Native UTF-16 and grapheme indexing can otherwise shift inline diff emphasis.
+/// Lossless runs for text renderers, sliced once on Rust UTF-8 boundaries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CodeRun<'a> {
     pub text: &'a str,
@@ -260,7 +255,6 @@ fn overlay_emphasis(
     cuts.dedup();
 
     let mut out = Vec::new();
-    // Both inputs are sorted. A second scan for every token makes long diffs quadratic.
     let mut cursor = base.iter().peekable();
     for pair in cuts.windows(2) {
         let Some(&a) = pair.first() else { continue };

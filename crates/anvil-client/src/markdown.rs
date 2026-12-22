@@ -1,9 +1,3 @@
-//! Safe pure-Rust Markdown subset parser shared across Web, Desktop, and iOS.
-//!
-//! Raw HTML is treated as plain text and only `http://`, `https://`, `mailto:`, `#fragment`, and
-//! safe relative repository links are parsed as clickable links (`javascript:`, `data:`, etc. stay
-//! plain text).
-
 use std::collections::{BTreeSet, HashMap};
 
 /// Context for resolving `#123` issue/PR autolinks, short-SHA commit links, and relative paths.
@@ -13,8 +7,7 @@ pub struct MdContext {
     pub git_ref: Option<String>,
     pub base_dir: String,
     pub commits_enabled: bool,
-    /// Optional set of known directory names/paths in the current tree so relative README links
-    /// without trailing `/` still resolve to `tree` instead of `blob`.
+    /// Optional set of known directory names/paths in the current tree so relative README links without trailing `/` still resolve to `tree` instead of `blob`.
     pub known_dirs: BTreeSet<String>,
 }
 
@@ -884,9 +877,6 @@ impl CodeSpanIndex {
         let mut builder = CodeSpanBuilder::new(text, destinations);
         for (run, prev_end) in runs.into_iter().zip(prev_ends).rev() {
             builder.maybe_record(run.start, run.len, run.line);
-            // Outside a code span, a backslash before `>=2` backticks escapes only the first
-            // backtick, so the label scanner lands on `run.start + 1` with length `run.len - 1`.
-            // Inside a code span, backslashes are literal, so `next_by_len` only stores raw runs.
             if run.len >= 2
                 && run.start.checked_sub(1).and_then(|prev| bytes.get(prev)) == Some(&b'\\')
             {
@@ -1047,8 +1037,6 @@ impl<'a> CodeSpanBuilder<'a> {
             && next.is_none_or(|n| n.start > close_bracket)
     }
 
-    /// Returns true when pairing a label's backtick run with `next.start` stays inside one link
-    /// label rather than swallowing an independent link boundary or stranding an unclosed label.
     fn is_valid_label_code_span(
         &mut self,
         body_start: usize,
@@ -1489,7 +1477,6 @@ fn resolve_link_target(url: &str, ctx: &MdContext) -> Option<MdLinkTarget> {
     if has_allowed_scheme(url) {
         return Some(MdLinkTarget::External(url.to_owned()));
     }
-    // Reject any other scheme (e.g. `javascript:`, `data:`, `vbscript:`).
     if url.contains(':') {
         return None;
     }
@@ -1594,7 +1581,6 @@ fn try_sha_autolink(rest: &str, ctx: &MdContext) -> Option<(MdSpan, usize)> {
         return None;
     }
     let sha = rest.get(..hex_len)?;
-    // Require at least one digit so English words like "decaded" don't become commit links.
     if !sha.bytes().any(|b| b.is_ascii_digit()) {
         return None;
     }

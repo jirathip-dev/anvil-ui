@@ -1,8 +1,3 @@
-//! Leptos CSR WebAssembly frontend for Anvil UI, consuming `anvil-client` directly.
-//!
-//! Zero hand-written JS: routing, Markdown rendering, unified/split diffing, keyboard shortcuts,
-//! scheme CSSOM application, and typed `/api/v1` HTTP + SSE all run in compiled Rust/WASM.
-
 #![allow(
     clippy::must_use_candidate,
     clippy::needless_pass_by_value,
@@ -31,7 +26,6 @@ pub fn start() {
     else {
         return;
     };
-    // Clear any initial loading text before mounting the reactive Leptos tree.
     root.set_text_content(Some(""));
     mount_to(root, app::App).forget();
 }
@@ -65,7 +59,6 @@ mod tests {
         assert_eq!(prefs.scheme, SchemeChoice::Auto);
         assert_eq!(prefs.diff, DiffMode::Unified);
         assert_eq!(prefs.collapse_lines, DEFAULT_COLLAPSE_LINES);
-        // Protected branch merge must fail unless exact branch name is typed.
         assert!(MergeConfirmation::build("main", "", Some(prefs.actor.clone())).is_err());
         assert!(MergeConfirmation::build("main", "main", Some(prefs.actor)).is_ok());
     }

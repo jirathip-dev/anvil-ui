@@ -1,4 +1,3 @@
-//! Shared presentation decisions. The host continues to enforce all merge protections.
 use crate::{CheckClass, CheckRun, ClientError, CreatePrRequest, PullRequest, UpdatePrRequest};
 
 pub const STALE_SECONDS: i64 = 45;
@@ -123,8 +122,7 @@ impl CreatePrRequest {
 }
 
 impl UpdatePrRequest {
-    /// Build a PR edit from the values the editor opened with. Only changed fields are sent,
-    /// so an untouched field never overwrites a newer server value.
+    /// Build a PR edit from the values the editor opened with.
     pub fn from_edits(
         opened_title: &str,
         opened_body: &str,
@@ -142,7 +140,6 @@ impl UpdatePrRequest {
         Ok(request)
     }
 
-    /// The server receives a trimmed, non-empty title or no title at all.
     pub(crate) fn validated(&self) -> Result<Self, ClientError> {
         let title = self.title.as_deref().map(str::trim);
         if title == Some("") {

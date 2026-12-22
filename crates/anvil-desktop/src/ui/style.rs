@@ -1,5 +1,3 @@
-//! Shared GPUI styling primitives for the light and dark appearances.
-
 pub(crate) use anvil_client::icons::Icon;
 use anvil_client::{CheckClass, CheckSummary, Loadable};
 use anvil_client::{icons, presentation};
@@ -11,19 +9,15 @@ use gpui::{
 use crate::model::highlight::{HighlightSpan, TokenKind};
 use crate::model::theme::{Palette, RgbaColor};
 
-/// System sans-serif UI font matching Web UI (`system-ui, -apple-system, sans-serif`).
 pub(crate) const UI_FONT: &str = ".SystemUIFont";
 
-/// Monospace font family matching Web UI (`SF Mono`, `Menlo`, `Consolas`).
 pub(crate) const MONO_FONT: &str = "SF Mono";
 
-/// Converts a platform-independent [`RgbaColor`] into GPUI [`Hsla`].
 #[must_use]
 pub(crate) fn hsla(color: RgbaColor) -> Hsla {
     rgba(color.packed_rgba()).into()
 }
 
-/// Maps a [`TokenKind`] to its foreground color in `palette`.
 #[must_use]
 pub(crate) fn token_color(palette: &Palette, kind: TokenKind) -> Option<Hsla> {
     match kind {
@@ -37,7 +31,6 @@ pub(crate) fn token_color(palette: &Palette, kind: TokenKind) -> Option<Hsla> {
     }
 }
 
-/// Builds a GPUI [`StyledText`] from a source/diff line and precomputed syntax/emphasis spans.
 #[must_use]
 pub(crate) fn styled_code_line(
     text: &str,
@@ -77,7 +70,6 @@ pub(crate) fn styled_code_line(
     StyledText::new(SharedString::from(display.to_owned())).with_highlights(highlights)
 }
 
-/// Maps a [`CheckClass`] to its semantic foreground color.
 #[must_use]
 pub(crate) fn check_color(palette: &Palette, class: CheckClass) -> Hsla {
     match class {
@@ -88,7 +80,6 @@ pub(crate) fn check_color(palette: &Palette, class: CheckClass) -> Hsla {
     }
 }
 
-/// Maps a PR/issue state string (`open`, `merged`, `closed`) to its pill color.
 #[must_use]
 pub(crate) fn state_color(palette: &Palette, state: &str) -> Hsla {
     match state {
@@ -99,7 +90,6 @@ pub(crate) fn state_color(palette: &Palette, state: &str) -> Hsla {
     }
 }
 
-/// Text-only state label matching web and iOS.
 #[must_use]
 pub(crate) fn pill(label: impl Into<SharedString>, color: Hsla) -> Div {
     div()
@@ -109,7 +99,6 @@ pub(crate) fn pill(label: impl Into<SharedString>, color: Hsla) -> Div {
         .child(label.into())
 }
 
-/// The same paths as the web client, tinted by the active native palette.
 pub(crate) fn glyph(icon: Icon, color: Hsla, size: f32) -> gpui::Svg {
     gpui::svg()
         .data(icons::svg(icon).as_bytes())
@@ -118,7 +107,6 @@ pub(crate) fn glyph(icon: Icon, color: Hsla, size: f32) -> gpui::Svg {
         .text_color(color)
 }
 
-/// The activity indicator is a static dot for waits and reduced motion.
 pub(crate) fn signal(id: &str, color: Hsla, moving: bool, cx: &gpui::App) -> Div {
     use gpui::{Animation, AnimationExt};
     let area = div()
@@ -188,7 +176,6 @@ impl gpui::Render for Tip {
     }
 }
 
-/// Compact action control. The active state uses a light tint.
 #[must_use]
 pub(crate) fn bracket_btn(
     id: impl Into<SharedString>,
@@ -244,7 +231,6 @@ pub(crate) fn bracket_btn(
         .child(text)
 }
 
-/// Converts a finite percentage/ratio `f64` into an `f32` without `as` casts.
 #[must_use]
 pub(crate) fn f32_from_pct(pct: f64) -> f32 {
     let clamped = pct.clamp(0.0, 100.0);
@@ -257,7 +243,6 @@ pub(crate) fn f32_from_pct(pct: f64) -> f32 {
     f32::from(fixed) / 100.0
 }
 
-/// Computes `part / total` as a `[0.0, 1.0]` `f32` without `as` casts.
 #[must_use]
 pub(crate) fn ratio_f32(part: u64, total: u64) -> f32 {
     if total == 0 || part == 0 {
@@ -268,7 +253,6 @@ pub(crate) fn ratio_f32(part: u64, total: u64) -> f32 {
     f32::from(clamped) / 10_000.0
 }
 
-/// Section subheader divider (`YYYY-MM-DD` or `languages`, `quality`, etc.).
 #[must_use]
 pub(crate) fn section_heading(title: impl Into<SharedString>, palette: &Palette) -> Div {
     div()
@@ -283,7 +267,6 @@ pub(crate) fn section_heading(title: impl Into<SharedString>, palette: &Palette)
         .child(title.into())
 }
 
-/// Surface card container (`radius 8px`, 1px border).
 #[must_use]
 pub(crate) fn card(palette: &Palette, warn: bool) -> Div {
     let border = if warn { palette.warn } else { palette.edge };
@@ -295,7 +278,6 @@ pub(crate) fn card(palette: &Palette, warn: bool) -> Div {
         .border_color(hsla(border))
 }
 
-/// One-line muted empty-state message matching Web UI `empty()`.
 #[must_use]
 pub(crate) fn empty_line(msg: impl Into<SharedString>, palette: &Palette) -> AnyElement {
     div()
@@ -306,7 +288,6 @@ pub(crate) fn empty_line(msg: impl Into<SharedString>, palette: &Palette) -> Any
         .into_any_element()
 }
 
-/// Inline error line rendered in `--r`.
 #[must_use]
 pub(crate) fn error_line(msg: impl Into<SharedString>, palette: &Palette) -> Div {
     div()
@@ -316,7 +297,6 @@ pub(crate) fn error_line(msg: impl Into<SharedString>, palette: &Palette) -> Div
         .child(msg.into())
 }
 
-/// Standard loading/error/empty gate matching `dist/@/views/parts.js` `gate()`.
 #[must_use]
 pub(crate) fn load_gate<T>(entry: Option<&Loadable<T>>, palette: &Palette) -> Option<AnyElement> {
     let Some(slot) = entry else {
@@ -331,7 +311,6 @@ pub(crate) fn load_gate<T>(entry: Option<&Loadable<T>>, palette: &Palette) -> Op
     Some(empty_line("loading…", palette))
 }
 
-/// Renders compact check dots (`●●○✕`) matching `dist/@/views/prs.js` `checkDots`.
 #[must_use]
 pub(crate) fn check_dots(summary: CheckSummary, palette: &Palette) -> Div {
     let mut row = div().flex().flex_row().items_center().gap(px(2.0));
@@ -362,7 +341,6 @@ pub(crate) fn check_dots(summary: CheckSummary, palette: &Palette) -> Div {
     row
 }
 
-/// Renders a horizontal proportional segmented bar for language/LOC stats.
 #[must_use]
 pub(crate) fn proportional_bar(segments: &[(f32, RgbaColor)], palette: &Palette) -> Div {
     let total: f32 = segments.iter().map(|(w, _)| w.max(0.0)).sum();
@@ -390,7 +368,6 @@ pub(crate) fn proportional_bar(segments: &[(f32, RgbaColor)], palette: &Palette)
     track
 }
 
-/// Renders a standard clickable list row with 1px bottom line and hover highlight.
 #[must_use]
 pub(crate) fn list_row(
     id: impl Into<SharedString>,
@@ -419,7 +396,6 @@ pub(crate) fn list_row(
         .cursor_pointer()
 }
 
-/// Renders a horizontal row of issue/PR labels.
 #[must_use]
 pub(crate) fn label_pills(labels: &[String], palette: &Palette) -> Div {
     let mut row = div().flex().flex_row().flex_wrap().gap(px(4.0));
@@ -429,7 +405,6 @@ pub(crate) fn label_pills(labels: &[String], palette: &Palette) -> Div {
     row
 }
 
-/// A compact, labelled fact. Always preserve the text when a glyph is present.
 pub(crate) fn fact(icon: Icon, label: impl Into<SharedString>, color: Hsla) -> Div {
     div()
         .flex()

@@ -1,5 +1,3 @@
-//! Unit and in-process HTTP integration tests for the pure-Rust GitHub Releases updater.
-
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -103,7 +101,6 @@ fn version_and_sha_comparison_handles_semver_and_build_tags() {
         compare_release(&v010_abc, "v0.2.0", Some("def5678")),
         UpdateComparison::UpdateAvailable
     );
-    // Same commit SHA wins over a higher v* tag so users on build-<sha> do not reinstall the same commit.
     assert_eq!(
         compare_release(&v010_abc, "v0.2.0", Some("abc1234567890abcdef")),
         UpdateComparison::UpToDate
@@ -116,7 +113,6 @@ fn version_and_sha_comparison_handles_semver_and_build_tags() {
         compare_release(&v010_abc, "v0.1.0", Some("abc1234")),
         UpdateComparison::UpToDate
     );
-    // A v* tag at the same semver on a different (e.g. older) commit must not downgrade a newer main build.
     assert_eq!(
         compare_release(&v010_abc, "v0.1.0", Some("def5678")),
         UpdateComparison::UpToDate
@@ -279,7 +275,6 @@ fn atomic_swap_replaces_bundle_and_rolls_back_on_error() {
     assert!(fs::write(live.join("Contents/version.txt"), "old").is_ok());
     assert!(fs::write(staged.join("Contents/version.txt"), "new").is_ok());
 
-    // Simulate a failure moving staged -> live: live must be restored from backup.
     let err = swap_app_bundle_with(&staged, &live, &backup, |from, to| {
         if from == staged {
             return Err(io::Error::other("simulated rename failure"));
@@ -295,7 +290,6 @@ fn atomic_swap_replaces_bundle_and_rolls_back_on_error() {
     );
     assert!(!backup.exists());
 
-    // Happy path swap replaces live and cleans up backup.
     assert!(swap_app_bundle_with(&staged, &live, &backup, |from, to| fs::rename(from, to)).is_ok());
     assert_eq!(
         fs::read_to_string(live.join("Contents/version.txt"))
@@ -534,11 +528,9 @@ fn update_state_guards_block_double_clicks_synchronously() {
             stage: InstallStage::Downloading,
         }
     );
-    // Second fast click on "install & relaunch" or "check" must be ignored immediately.
     assert!(!state.begin_install("build-def5678"));
     assert!(!state.begin_check());
 
-    // A stale background check result cannot clobber an active install, while progress/errors apply.
     assert!(!state.apply_backend_state(UpdateState::Idle));
     assert!(!state.apply_backend_state(UpdateState::UpToDate { latest_tag: None }));
     assert!(state.apply_backend_state(UpdateState::Installing {
@@ -635,7 +627,6 @@ fn check_for_update_pages_past_many_prereleases_to_find_stable_release() {
         };
         let base = format!("http://{addr}");
         let stable_tag = "build-def5678";
-        // 120 prereleases (>20 and >100) force check_for_update to page past page 1.
         let all_releases = Arc::new(build_paginated_releases_fixture(&base, 120, stable_tag));
         let requests = Arc::new(AtomicUsize::new(0));
         let req_count = Arc::clone(&requests);
@@ -749,7 +740,6 @@ fn silent_check_does_not_clobber_manual_check_state() {
         Some(UpdateState::Error("offline".to_owned()))
     );
 
-    // Even if an Idle event arrives late, it must never overwrite non-Idle states.
     for mut state in [
         UpdateState::Checking,
         UpdateState::Available(available),

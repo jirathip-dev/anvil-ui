@@ -1,5 +1,3 @@
-//! Shared formatting and event description helpers across Web, Desktop, and iOS.
-
 use std::collections::{BTreeMap, HashSet};
 
 use crate::helpers::classify_check_state;
@@ -37,7 +35,6 @@ pub fn ago(ts: i64, now_secs: i64) -> String {
 /// Formats a Unix timestamp (seconds) as UTC `YYYY-MM-DD` for commit day grouping.
 #[must_use]
 pub fn day(ts: i64) -> String {
-    // Howard Hinnant's civil-from-days algorithm (pure integer, no chrono dependency).
     let z = ts.div_euclid(86_400) + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z - era * 146_097;
@@ -183,8 +180,7 @@ pub fn last_activity(events: &[ForgeEvent]) -> BTreeMap<String, i64> {
 pub struct EventDescription {
     /// Human-readable detail text. Never contains a commit SHA; see [`Self::sha`].
     pub detail: String,
-    /// Shortened commit SHA shown after `detail`, kept separate so every surface can render it
-    /// in a monospace `.sha` style instead of flattening it into body-font text.
+    /// Shortened commit SHA shown after `detail`, kept separate so every surface can render it in a monospace `.sha` style instead of flattening it into body-font text.
     pub sha: Option<String>,
     pub target: Option<Route>,
     pub check_class: Option<CheckClass>,
@@ -357,14 +353,10 @@ pub struct PrTimelineEntry {
     pub kind: PrTimelineKind,
 }
 
-/// Repository events fetched for a PR conversation timeline. Part of the events cache key,
-/// so every surface must fetch and read with this same value.
+/// Repository events fetched for a PR conversation timeline.
 pub const PR_TIMELINE_EVENT_LIMIT: usize = 200;
 
 /// Filters and chronologically sorts repository events relevant to `pr`'s conversation timeline.
-///
-/// Includes `pr.opened`, `pr.synchronize`, and `pr.merged` matching `pr.number`, plus
-/// `check.updated` matching `pr.head_sha` (when non-empty), ordered by `(ts, seq)`.
 #[must_use]
 pub fn pr_timeline(events: &[ForgeEvent], pr: &PullRequest) -> Vec<PrTimelineEntry> {
     pr_timeline_for_head(events, pr.number, &pr.head_sha)
@@ -609,7 +601,6 @@ mod tests {
             ]
         );
 
-        // Empty head_sha must never match check.updated events with missing/empty sha.
         let empty_head = sample_pr(62, "");
         let only_check = vec![sample_event(
             8,

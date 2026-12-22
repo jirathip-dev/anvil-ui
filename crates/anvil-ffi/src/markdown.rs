@@ -1,5 +1,3 @@
-//! A direct Swift projection of the shared Markdown syntax tree.
-//! Links are typed destinations. Swift never opens an arbitrary Markdown URL.
 use anvil_client::{MdBlock, MdContext, MdLinkTarget, MdSpan, Route, parse_markdown};
 
 #[derive(Clone, Debug, uniffi::Enum)]

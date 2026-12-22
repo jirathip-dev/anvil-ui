@@ -1,9 +1,3 @@
-//! Pure-Rust typed HTTP/SSE client, unified diff parser, Markdown parser, syntax highlighter,
-//! routes, themes, formatting helpers, and deterministic state reducer for Anvil's `/api/v1` API.
-//!
-//! Shared directly by `crates/anvil-web` (Leptos CSR WASM), `crates/anvil-desktop` (GPUI), and
-//! `crates/anvil-ffi` (`UniFFI` 0.33 Swift 6 bridge for Apple platforms).
-
 pub mod diff;
 pub mod error;
 pub mod fmt;

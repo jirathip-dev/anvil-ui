@@ -1,6 +1,3 @@
-//! End-to-end tests for every `AnvilClient` REST endpoint, capability probing, SSE streaming,
-//! protected merge confirmation, one-click promotion, and mirror leak-check enforcement.
-
 use std::time::Duration;
 
 use anvil_client::{
@@ -260,7 +257,6 @@ async fn mirror_push_exposes_secret_leak_hits_on_refusal() {
 
 #[tokio::test]
 async fn capabilities_detects_listed_or_probed_features() {
-    // 1. Server lists features in /health -> no probing needed.
     let listed_server = FakeServer::start_with(Recorded {
         health_features: Some(vec!["browse".into(), "stats".into()]),
         ..Recorded::default()
@@ -274,7 +270,6 @@ async fn capabilities_detects_listed_or_probed_features() {
     assert!(caps.supports_stats());
     assert!(!caps.supports_protection());
 
-    // 2. Server omits features -> probes /branches, /protection, and /stats.
     let probe_server = FakeServer::start_with(Recorded {
         protection_404: true,
         stats_404: true,
@@ -448,7 +443,6 @@ async fn sse_stream_stops_immediately_on_terminal_404() {
 async fn merge_pr_rejects_confirmation_for_wrong_base_branch() {
     let server = FakeServer::start().await;
     let client = AnvilClient::new(ClientConfig::new(&server.url)).unwrap();
-    // PR #10 targets `staging`; a confirmation built for `main` must fail before POST /merge.
     let wrong = MergeConfirmation::build("main", "main", None).unwrap();
     let err = client.merge_pr("anvil-ui", 10, &wrong).await.unwrap_err();
     assert!(matches!(err, ClientError::InvalidInput { .. }));
@@ -648,11 +642,9 @@ async fn sse_reconnect_resets_backoff_after_live_error_and_persists_last_event_i
             .await
     });
 
-    // Wait until attempt 5 goes live and drops with a chunk error (after backoff hit 800ms).
     tokio::time::timeout(Duration::from_secs(5), srv.live_dropped.notified())
         .await
         .unwrap();
-    // Backoff must reset to retry_base (25ms), so attempt 6 arrives well before 400ms.
     tokio::time::timeout(Duration::from_millis(400), srv.reconnected.notified())
         .await
         .unwrap();
@@ -682,7 +674,6 @@ async fn sse_stream_stops_when_cancel_sender_dropped_before_start_or_on_500() {
     cfg.retry_max_ms = 5_000;
     let client = AnvilClient::new(cfg).unwrap();
 
-    // 1. Pre-dropped sender exits immediately with zero HTTP attempts.
     let (pre_tx, pre_rx) = watch::channel(false);
     drop(pre_tx);
     let mut pre_states = Vec::new();
@@ -696,7 +687,6 @@ async fn sse_stream_stops_when_cancel_sender_dropped_before_start_or_on_500() {
     assert_eq!(pre_states.last().copied(), Some(ConnectionState::Off));
     assert_eq!(server.state.rec.lock().unwrap().requests.len(), 0);
 
-    // 2. Dropped sender while connecting to a 500 server exits cleanly with 1 attempt.
     let (entered, release) = server.gate("stream");
     let mut stream = spawn_stream(client);
     tokio::time::timeout(Duration::from_secs(2), entered.notified())
@@ -752,7 +742,6 @@ async fn sse_stream_stops_when_cancel_sender_dropped_during_backoff() {
     cfg.retry_max_ms = 10_000;
     let mut stream = spawn_stream(AnvilClient::new(cfg).unwrap());
 
-    // Wait for Reconnecting -> Live -> Reconnecting (entered 10s backoff after EOF).
     let mut saw_live = false;
     loop {
         let next = tokio::time::timeout(Duration::from_secs(2), stream.state_rx.recv())
@@ -792,7 +781,6 @@ async fn sse_stream_stops_when_cancel_sender_dropped_mid_stream() {
         .unwrap();
     assert_eq!(first, StreamUpdate::Init);
 
-    // Dropping the sender without sending `true` must exit the live chunk loop cleanly.
     drop(stream.cancel_tx);
     let exit = tokio::time::timeout(Duration::from_millis(500), stream.task)
         .await

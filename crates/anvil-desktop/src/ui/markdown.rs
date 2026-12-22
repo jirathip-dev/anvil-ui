@@ -1,5 +1,3 @@
-//! GPUI renderer for parsed [`anvil_client::markdown`] blocks with syntax-highlighted code fences.
-
 use anvil_client::{
     IssueComment, MdBlock, MdContext, MdLinkTarget, MdListItem, MdSpan, parse_markdown,
 };
@@ -17,7 +15,6 @@ use super::style::{
     MONO_FONT, bracket_btn, card, empty_line, error_line, hsla, section_heading, styled_code_line,
 };
 
-/// Parses and renders Markdown into a vertical GPUI element tree.
 #[must_use]
 pub(crate) fn render_markdown(
     input: &str,
@@ -267,7 +264,6 @@ fn render_one_span(
     }
 }
 
-/// Renders one general comment card (author, relative timestamp, rendered markdown body).
 #[must_use]
 pub(crate) fn render_comment_card(
     comment: &IssueComment,
@@ -307,8 +303,6 @@ pub(crate) fn render_comment_card(
     ))
 }
 
-/// Renders a markdown composer with `[write]` / `[preview]` tabs and either an editable multiline
-/// text box or a rendered markdown preview.
 #[must_use]
 pub(crate) fn render_md_composer(
     app: &AnvilApp,
@@ -403,7 +397,6 @@ fn render_md_composer_tabs(
         )
 }
 
-/// Renders the shared `"add a comment"` heading, markdown composer, and optional error line.
 #[must_use]
 pub(crate) fn comment_composer_shell(
     app: &AnvilApp,

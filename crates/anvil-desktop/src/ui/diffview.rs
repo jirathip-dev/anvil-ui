@@ -1,6 +1,3 @@
-//! Syntax-highlighted GPUI diff viewer supporting unified & split modes, word-level emphasis,
-//! collapsible files, and inline PR diff comment threads + composers.
-
 use std::collections::BTreeMap;
 
 use anvil_client::{
@@ -32,7 +29,6 @@ pub struct InlineDiffContext<'a> {
     pub md_ctx: &'a MdContext,
 }
 
-/// Renders the diff summary bar, unified/split switcher, truncation banner, and file cards.
 #[must_use]
 pub(crate) fn render_diff_files(
     app: &AnvilApp,

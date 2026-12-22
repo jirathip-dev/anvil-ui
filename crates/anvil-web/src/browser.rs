@@ -1,8 +1,3 @@
-//! Browser DOM, History API, Storage, CSSOM theme, and keyboard/click listener bridge.
-//!
-//! All browser interop is gated behind `#[cfg(target_arch = "wasm32")]` with inert native stubs
-//! so `crates/anvil-web` compiles and unit-tests cleanly on native hosts too.
-
 use anvil_client::Palette;
 
 #[cfg(target_arch = "wasm32")]
@@ -14,6 +9,9 @@ use wasm_bindgen::JsCast;
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::closure::Closure;
 
+/// Loopback origin used when `window.location` has no usable origin.
+pub const FALLBACK_ORIGIN: &str = "http://127.0.0.1:7781";
+
 /// Current browser origin (e.g. `http://127.0.0.1:7781`).
 #[must_use]
 pub fn origin() -> String {
@@ -22,11 +20,11 @@ pub fn origin() -> String {
         web_sys::window()
             .and_then(|w| w.location().origin().ok())
             .filter(|o| !o.is_empty() && o != "null")
-            .unwrap_or_else(|| "http://127.0.0.1:7781".to_owned())
+            .unwrap_or_else(|| FALLBACK_ORIGIN.to_owned())
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        "http://127.0.0.1:7781".to_owned()
+        FALLBACK_ORIGIN.to_owned()
     }
 }
 
@@ -79,8 +77,7 @@ pub fn set_title(title: &str) {
     }
 }
 
-/// Applies all CSS custom properties for `palette` on `document.documentElement.style` via CSSOM
-/// and updates `<meta name="theme-color">`.
+/// Applies all CSS custom properties for `palette` on `document.documentElement.style` via CSSOM and updates `<meta name="theme-color">`.
 pub fn apply_palette(palette: &Palette) {
     #[cfg(target_arch = "wasm32")]
     {
@@ -151,13 +148,13 @@ pub fn is_hidden() -> bool {
     }
 }
 
-/// Current Unix timestamp in seconds.
 #[must_use]
 #[allow(
     clippy::as_conversions,
     clippy::cast_possible_truncation,
     reason = "Date.now() milliseconds divided by 1000 fits in i64 for billions of years"
 )]
+/// Current Unix timestamp in seconds.
 pub fn now_secs() -> i64 {
     #[cfg(target_arch = "wasm32")]
     {
@@ -171,7 +168,6 @@ pub fn now_secs() -> i64 {
     }
 }
 
-/// Current timestamp in milliseconds for keyboard chord timeouts.
 #[must_use]
 #[allow(
     clippy::as_conversions,
@@ -179,6 +175,7 @@ pub fn now_secs() -> i64 {
     clippy::cast_sign_loss,
     reason = "Date.now() is a non-negative millisecond epoch timestamp"
 )]
+/// Current timestamp in milliseconds for keyboard chord timeouts.
 pub fn now_ms() -> u64 {
     #[cfg(target_arch = "wasm32")]
     {
@@ -257,8 +254,7 @@ pub fn reveal_tab() {
     }
 }
 
-/// Scrolls the element with `id` into view (centered), returning `true` if the target element
-/// existed in the DOM and was scrolled.
+/// Scrolls the element with `id` into view (centered), returning whether it existed.
 pub fn scroll_to_id(id: &str) -> bool {
     #[cfg(target_arch = "wasm32")]
     {
@@ -456,13 +452,12 @@ pub fn submit_focused_form() {
     }
 }
 
-/// Registers persistent top-level browser listeners (`popstate`, `hashchange`, media queries,
-/// `visibilitychange`, SPA link click interception, global keyboard shortcuts, and user scroll).
 #[cfg(target_arch = "wasm32")]
 #[allow(
     clippy::too_many_arguments,
     reason = "single top-level browser listener registration entry point"
 )]
+/// Registers persistent top-level browser listeners (`popstate`, `hashchange`, media queries, `visibilitychange`, SPA link click interception, global keyboard shortcuts, and user scroll).
 pub fn install_listeners(
     on_url_change: impl Fn(String, String, String) + 'static,
     on_dark_change: impl Fn(bool) + 'static,
@@ -668,10 +663,7 @@ pub fn set_interval(ms: i32, cb: impl FnMut() + 'static) {
     }
 }
 
-/// Cancellable one-shot browser timeout handle.
-///
-/// Dropping this handle cancels any pending `setTimeout` and frees the JS closure without leaks.
-/// Never drop this handle from inside its own callback.
+/// Cancellable one-shot browser timeout handle.  Dropping this handle cancels any pending `setTimeout` and frees the JS closure without leaks. Never drop this handle from inside its own callback.
 pub struct TimeoutHandle {
     #[cfg(target_arch = "wasm32")]
     id: Option<i32>,
@@ -738,8 +730,7 @@ pub fn is_search_input_event(ev: &web_sys::KeyboardEvent) -> bool {
     }
 }
 
-/// Steps keyboard focus between `[data-search]` input and `[data-hit]` result rows inside the
-/// nearest `.sheet` or `main` container. Returns `true` when focus moved.
+/// Steps keyboard focus between `[data-search]` input and `[data-hit]` result rows inside the nearest `.sheet` or `main` container. Returns `true` when focus moved.
 pub fn step_search_focus_dom(ev: &web_sys::KeyboardEvent, down: bool) -> bool {
     #[cfg(target_arch = "wasm32")]
     {

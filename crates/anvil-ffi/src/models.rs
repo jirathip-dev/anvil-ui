@@ -1,5 +1,3 @@
-//! UniFFI-exported records and enums representing Anvil's `/api/v1` models and client state snapshots.
-
 mod browse;
 
 pub use browse::{

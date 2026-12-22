@@ -1,6 +1,3 @@
-//! Color schemes, diff presentation mode, and semantic palettes matching
-//! `dist/@/schemes/{clean,github-dark,paper}.json` and `dist/@/app.css`.
-
 use serde::{Deserialize, Serialize};
 
 /// Default diff auto-collapse threshold in lines.

@@ -1,4 +1,3 @@
-//! Create a pull request without inferring a source from branch order.
 use super::issue_new::render_draft_input;
 use crate::components::{Icon, icon, render_composer_body, render_write_preview_tabs};
 use crate::state::AppCtx;
@@ -64,8 +63,6 @@ pub(super) fn new_pull(ctx: AppCtx, repo: String) -> AnyView {
 
 type BranchChoices = (Vec<String>, String);
 
-/// Branch names and the default base for the New PR sheet. Hosts without `/branches` fall back to
-/// the `/repos` listing, fetched on a cache miss so legacy deep links still offer branches.
 async fn branch_choices<F>(
     repo: &str,
     listed: Result<Vec<Branch>, ClientError>,

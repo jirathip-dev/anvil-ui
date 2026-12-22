@@ -1,5 +1,3 @@
-//! Launch arguments and persistent desktop preferences.
-
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -8,15 +6,10 @@ pub(crate) use anvil_client::{
     DEFAULT_COLLAPSE_LINES, DiffMode, SchemeChoice, clamp_collapse_lines,
 };
 
-/// Default local Anvil server URL.
 pub(crate) const DEFAULT_SERVER_URL: &str = "http://127.0.0.1:4100";
-/// Default actor/author name sent on writes.
 pub(crate) const DEFAULT_ACTOR: &str = "ui";
 
-/// Persistent desktop preferences (stored in `~/.config/anvil-desktop/prefs.json`).
-///
-/// Intentionally has no `allow_main` field: protected-branch merges always require explicit
-/// typed confirmation per merge.
+/// Persistent desktop preferences (stored in `~/.config/anvil-desktop/prefs.json`).  Intentionally has no `allow_main` field: protected-branch merges always require explicit typed confirmation per merge.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
@@ -52,7 +45,6 @@ impl std::fmt::Debug for Prefs {
 }
 
 impl Prefs {
-    /// Normalizes out-of-range or blank fields back to safe defaults.
     pub(crate) fn sanitize(&mut self) {
         if self.server_url.trim().is_empty() {
             DEFAULT_SERVER_URL.clone_into(&mut self.server_url);
@@ -83,7 +75,6 @@ pub struct LaunchConfig {
 }
 
 impl LaunchConfig {
-    /// Effective server URL for this session (override if set, otherwise saved preference).
     #[must_use]
     pub(crate) fn effective_server_url(&self) -> &str {
         self.overrides
@@ -92,7 +83,6 @@ impl LaunchConfig {
             .unwrap_or(&self.saved_prefs.server_url)
     }
 
-    /// Effective actor name for this session (override if set, otherwise saved preference).
     #[must_use]
     pub(crate) fn effective_actor(&self) -> &str {
         self.overrides
@@ -121,10 +111,8 @@ pub enum CliOutcome {
     Version(String),
 }
 
-/// CLI usage text.
 pub(crate) const CLI_HELP: &str = "Usage: anvil-desktop [--url <URL>] [--token <TOKEN>] [--actor <NAME>] [--version]\n\nEnvironment:\n  ANVIL_URL    Base URL of the Anvil server (default: http://127.0.0.1:4100)\n  ANVIL_TOKEN  Optional Bearer token for authenticated proxies\n  ANVIL_ACTOR  Author/actor name for writes (default: ui)\n";
 
-/// Default path for persisted preferences (`$HOME/.config/anvil-desktop/prefs.json`).
 #[must_use]
 pub(crate) fn default_prefs_path() -> Option<PathBuf> {
     let home = std::env::var_os("HOME")?;
@@ -139,7 +127,6 @@ pub(crate) fn default_prefs_path() -> Option<PathBuf> {
     )
 }
 
-/// Loads preferences from `path`, falling back to defaults if missing or invalid.
 #[must_use]
 pub(crate) fn load_prefs(path: &std::path::Path) -> Prefs {
     let Ok(bytes) = std::fs::read(path) else {
@@ -151,7 +138,6 @@ pub(crate) fn load_prefs(path: &std::path::Path) -> Prefs {
     prefs
 }
 
-/// Persists preferences to `path`, creating parent directories when needed.
 pub(crate) fn save_prefs(path: &std::path::Path, prefs: &Prefs) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -160,7 +146,6 @@ pub(crate) fn save_prefs(path: &std::path::Path, prefs: &Prefs) -> Result<(), St
     std::fs::write(path, json).map_err(|e| e.to_string())
 }
 
-/// Parses CLI arguments and environment overrides on top of `saved` without mutating `saved`.
 pub(crate) fn parse_launch(
     args: &[String],
     env_url: Option<&str>,

@@ -1,5 +1,3 @@
-//! Code stats strip (`a.strip`) and full Stats view (`/:repo/stats[/:ref]`).
-
 use crate::components::{Icon, icon};
 use anvil_client::{
     Branch, ChecksSummary, FileLoc, GatekeeperBaselines, Hotspot, LocSummary, Route, StatsReport,
@@ -75,8 +73,7 @@ fn render_stats_strip(repo: &str, report: &StatsReport) -> Option<AnyView> {
     )
 }
 
-/// Renders `/:repo/stats[/:ref]` with languages, prod/test/docs/config split, gatekeeper quality
-/// ratchets/baselines, checks summary, largest files, and 14-day hotspots.
+/// Renders `/:repo/stats[/:ref]` with languages, prod/test/docs/config split, gatekeeper quality ratchets/baselines, checks summary, largest files, and 14-day hotspots.
 #[component]
 pub fn StatsView(repo: String, git_ref: Option<String>) -> impl IntoView {
     let Some(ctx) = use_context::<AppCtx>() else {
