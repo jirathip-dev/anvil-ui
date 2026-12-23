@@ -449,7 +449,10 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
 fn apply_action(s: &mut AppState, action: Action, fx: &mut Vec<Effect>) -> bool {
     match action {
         Action::ConnectionChanged(next) => replace_if_changed(&mut s.connection, next),
-        Action::CapabilitiesDetected(caps) => replace_if_changed(&mut s.capabilities, caps),
+        Action::CapabilitiesDetected(caps) => {
+            let next = caps.or_known(&s.capabilities);
+            replace_if_changed(&mut s.capabilities, next)
+        }
         Action::StreamUpdateReceived(u) => reduce_stream_update(s, &u, fx),
         Action::SelectRepo(repo) => replace_if_changed(&mut s.selected_repo, repo),
         Action::SetIssuesFilter { repo, open_only } => set_issues_filter(s, repo, open_only, fx),

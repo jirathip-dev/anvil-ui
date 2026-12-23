@@ -163,7 +163,7 @@ public struct SearchView: View {
         }
         .background(palette.bg)
         .navigationTitle(repo.map { "Search \($0)" } ?? "Search")
-        .task(id: query) {
+        .task(id: "\(store.capabilities.supportsBrowse):\(query)") {
             let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty, store.capabilities.supportsBrowse else {
                 fileHits = []

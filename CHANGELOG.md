@@ -26,6 +26,13 @@ All notable changes to this project are documented here. The format follows
 - CI on every push and PR, and a release workflow that publishes `anvil-ui-dist.tar.gz` with `SHA256SUMS` as
   `build-<sha7>` releases for `anvil self-update --ui-dir` (#4).
 
+### Fixed
+
+- Code, Commits, Stats and Search no longer disappear after a fresh start or a dropped request on iOS, macOS
+  and Web. A failed support check keeps the tabs you had and runs again until the server answers (#78).
+- Screens that were open before support was known now load as soon as the server answers on iOS. Branch protection
+  can be edited and saved only after its current settings have loaded, on iOS, macOS and Web (#78).
+
 ### Changed
 
 - Prioritize repository work on Web, GPUI and iOS. PR and issue rows show the title, state and the most

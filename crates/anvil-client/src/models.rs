@@ -6,6 +6,8 @@ use serde_json::Value;
 /// Base features supported by every Anvil server without probing.
 pub const BASE_CAPABILITIES: [&str; 6] = ["repos", "issues", "prs", "checks", "events", "stream"];
 
+const PROBED_CAPABILITIES: [&str; 3] = ["browse", "protection", "stats"];
+
 /// Response from `GET /api/v1/health`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Health {
@@ -23,6 +25,7 @@ pub struct Health {
 pub struct Capabilities {
     features: BTreeSet<String>,
     listed: bool,
+    undecided: BTreeSet<&'static str>,
 }
 
 impl Default for Capabilities {
@@ -42,7 +45,55 @@ impl Capabilities {
         Self {
             features: features.into_iter().map(Into::into).collect(),
             listed,
+            undecided: BTreeSet::new(),
         }
+    }
+
+    #[must_use]
+    pub(crate) fn undecided() -> Self {
+        Self {
+            undecided: PROBED_CAPABILITIES.into(),
+            ..Self::default()
+        }
+    }
+
+    /// False if the last check left a feature unknown, so it should run again.
+    #[must_use]
+    pub fn is_settled(&self) -> bool {
+        self.undecided.is_empty()
+    }
+
+    #[must_use]
+    pub(crate) fn answer(&self, feature: &str) -> Option<bool> {
+        (!self.undecided.contains(feature)).then(|| self.has(feature))
+    }
+
+    /// Records a probe answer for `feature`; `None` leaves it unknown.
+    pub fn settle(&mut self, feature: &'static str, answer: Option<bool>) {
+        match answer {
+            Some(supported) => {
+                self.undecided.remove(feature);
+                if supported {
+                    self.features.insert(feature.to_owned());
+                } else {
+                    self.features.remove(feature);
+                }
+            }
+            None => {
+                self.undecided.insert(feature);
+            }
+        }
+    }
+
+    /// Keeps the support recorded in `known` for every feature this check left unknown.
+    #[must_use]
+    pub fn or_known(mut self, known: &Self) -> Self {
+        for feature in &self.undecided {
+            if known.has(feature) {
+                self.features.insert((*feature).to_owned());
+            }
+        }
+        self
     }
 
     /// True if the server declared its capabilities directly in `/api/v1/health`.
@@ -79,14 +130,6 @@ impl Capabilities {
     #[must_use]
     pub fn list(&self) -> Vec<String> {
         self.features.iter().cloned().collect()
-    }
-
-    /// Returns a copy with `feature` added.
-    #[must_use]
-    pub fn with(&self, feature: impl Into<String>) -> Self {
-        let mut next = self.clone();
-        next.features.insert(feature.into());
-        next
     }
 }
 

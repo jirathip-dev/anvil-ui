@@ -158,7 +158,7 @@ public struct CommitsLogView: View {
         .background(palette.bg)
         .navigationTitle("Commits")
         .refreshable { await load() }
-        .task(id: "\(repo):\(activeRef ?? ""):\(skip):\(store.liveRefreshToken)") {
+        .task(id: "\(repo):\(activeRef ?? ""):\(skip):\(store.liveRefreshToken):\(store.capabilities.supportsBrowse)") {
             await load()
         }
     }
@@ -268,7 +268,7 @@ public struct CommitDetailView: View {
         }
         .background(palette.bg)
         .navigationTitle(AnvilFormatter.shortSha(sha))
-        .task(id: "\(repo):\(sha)") {
+        .task(id: "\(repo):\(sha):\(store.capabilities.supportsBrowse)") {
             await load()
         }
     }

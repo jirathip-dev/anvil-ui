@@ -110,7 +110,7 @@ public struct CodeTreeView: View {
         }
         .background(palette.bg)
         .refreshable { await load() }
-        .task(id: "\(repo):\(effectiveRefAndPath ?? ""):\(store.liveRefreshToken)") {
+        .task(id: "\(repo):\(effectiveRefAndPath ?? ""):\(store.liveRefreshToken):\(store.capabilities.supportsBrowse)") {
             await load()
         }
     }
@@ -293,7 +293,7 @@ public struct CodeBlobView: View {
                 }
             }
         }
-        .task(id: "\(repo):\(refAndPath)") {
+        .task(id: "\(repo):\(refAndPath):\(store.capabilities.supportsBrowse)") {
             await load()
         }
     }

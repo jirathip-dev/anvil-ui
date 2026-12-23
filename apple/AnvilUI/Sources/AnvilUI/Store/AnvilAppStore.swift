@@ -277,6 +277,8 @@ public final class AnvilAppStore {
         streamRefreshTask = nil
         snapshotRevision = 0
         lastError = nil
+        isLoadingRepos = false
+        isLoadingEvents = false
         liveStreamEnded = false
         isLiveStreamPaused = !startLiveStream
 
@@ -316,6 +318,8 @@ public final class AnvilAppStore {
         streamRefreshTask?.cancel()
         streamRefreshTask = nil
         subscriptions.cancelAll()
+        isLoadingRepos = false
+        isLoadingEvents = false
         isLiveStreamPaused = true
         liveStreamEnded = false
         connectionState = .off
@@ -372,11 +376,14 @@ public final class AnvilAppStore {
 
     public func refreshTopLevel() async {
         guard let client else { return }
+        let generation = connectionGeneration
         isLoadingRepos = true
         isLoadingEvents = true
         defer {
-            isLoadingRepos = false
-            isLoadingEvents = false
+            if generation == connectionGeneration {
+                isLoadingRepos = false
+                isLoadingEvents = false
+            }
         }
 
         do {
@@ -385,13 +392,17 @@ public final class AnvilAppStore {
             async let reposTask = client.listRepos()
             async let eventsTask = client.listEvents(repo: nil, limit: 200)
 
-            let (health, caps, loadedRepos, loadedEvents) = try await (healthTask, capsTask, reposTask, eventsTask)
-            serverVersion = health?.version
+            let caps = try await capsTask
+            guard generation == connectionGeneration else { return }
             capabilities = caps
+            let (health, loadedRepos, loadedEvents) = try await (healthTask, reposTask, eventsTask)
+            guard generation == connectionGeneration else { return }
+            serverVersion = health?.version
             repos = loadedRepos
             events = loadedEvents
             lastError = nil
         } catch {
+            guard generation == connectionGeneration else { return }
             lastError = AnvilFormatter.errorMessage(error)
         }
     }
@@ -518,10 +529,11 @@ public final class AnvilAppStore {
 
     private func refreshReposAndEventsQuietly() async {
         guard let client else { return }
-        if let loadedRepos = try? await client.listRepos() {
+        let generation = connectionGeneration
+        if let loadedRepos = try? await client.listRepos(), generation == connectionGeneration {
             repos = loadedRepos
         }
-        if let loadedEvents = try? await client.listEvents(repo: nil, limit: 200) {
+        if let loadedEvents = try? await client.listEvents(repo: nil, limit: 200), generation == connectionGeneration {
             events = loadedEvents
         }
     }
@@ -545,7 +557,8 @@ public final class AnvilAppStore {
               let def = repoInfo(named: repo)?.defaultBranch,
               let client
         else { return }
-        if let report = try? await client.getStats(repo: repo, gitRef: def) {
+        let generation = connectionGeneration
+        if let report = try? await client.getStats(repo: repo, gitRef: def), generation == connectionGeneration {
             repoStatsStrip[repo] = report
         }
     }
@@ -753,8 +766,9 @@ public final class AnvilAppStore {
     }
 
     public func getStats(repo: String, gitRef: String?) async throws -> FfiStatsReport {
+        let generation = connectionGeneration
         let report = try await requireClient().getStats(repo: repo, gitRef: gitRef)
-        if gitRef == nil || gitRef == repoInfo(named: repo)?.defaultBranch {
+        if generation == connectionGeneration, gitRef == nil || gitRef == repoInfo(named: repo)?.defaultBranch {
             repoStatsStrip[repo] = report
         }
         return report

@@ -90,15 +90,32 @@ fn boot_capabilities(ctx: AppCtx) {
         ctx.caps_ready.set(true);
         if !caps.is_listed() && !caps.supports_stats() {
             let cached = ctx.repos_cache.get_untracked();
-            let has_stats = client
+            let stats = client
                 .detect_stats_for(initial_repo.as_deref(), cached.as_deref(), &caps)
                 .await;
-            if has_stats {
-                caps = caps.with("stats");
-                ctx.caps.set(caps);
-            }
+            caps.settle("stats", stats);
+            ctx.caps.set(caps);
         }
+        recheck_undecided_capabilities(ctx).await;
     });
+}
+
+async fn recheck_undecided_capabilities(ctx: AppCtx) {
+    let mut attempt = 0;
+    while !ctx.caps.get_untracked().is_settled() {
+        let client = ctx.client();
+        client.capability_recheck_pause(attempt).await;
+        attempt = attempt.saturating_add(1);
+        if browser::is_hidden() {
+            continue;
+        }
+        let cached = ctx.repos_cache.get_untracked().unwrap_or_default();
+        let known = ctx.caps.get_untracked();
+        let next = client.recheck_capabilities(&known, &cached).await;
+        if next != known {
+            ctx.caps.set(next);
+        }
+    }
 }
 
 fn stop_sse(ctx: AppCtx, sse_cancel: StoredValue<Option<watch::Sender<bool>>>) {

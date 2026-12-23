@@ -4,9 +4,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use anvil_client::{
-    ClientConfig, CommitLogKey, CommitSummary, CreateIssueRequest, EmphasisSpan, EventsKey,
-    ForgeEvent, MAX_COLLAPSE_LINES, MIN_COLLAPSE_LINES, MergeConfirmation, PromotionPair,
-    SearchKey, UpdateIssueRequest,
+    BranchProtection, ClientConfig, CommitLogKey, CommitSummary, CreateIssueRequest, EmphasisSpan,
+    EventsKey, ForgeEvent, MAX_COLLAPSE_LINES, MIN_COLLAPSE_LINES, MergeConfirmation,
+    PromotionPair, SearchKey, UpdateIssueRequest, UpdateProtectionRequest,
 };
 use axum::extract::Query;
 use axum::routing::{get, post};
@@ -473,6 +473,32 @@ fn ui_state_navigation_collapse_drafts_and_go_targets() {
         issue_edit_keys("anvil", 1),
         issue_new_keys("anvil"),
         repo_settings_keys("anvil"),
+    );
+}
+
+#[test]
+fn protection_saves_only_over_loaded_settings() {
+    let mut ui = UiState::new(Prefs::default(), LaunchOverrides::default());
+    ui.protect_reject_co_authored = Some(true);
+    assert_eq!(ui.protection_patch("demo", None), None);
+
+    let loaded = BranchProtection {
+        repo: "demo".into(),
+        protected_branches: vec!["main".into(), "release/*".into()],
+        require_checks: vec!["ci".into()],
+        owner_token_set: true,
+        reject_co_authored_by: false,
+        updated_at: None,
+    };
+    let (_, checks_key, _, _) = repo_settings_keys("demo");
+    ui.set_draft(checks_key, "ci, lint".into());
+    assert_eq!(
+        ui.protection_patch("demo", Some(&loaded)),
+        Some(UpdateProtectionRequest {
+            protected_branches: Some(loaded.protected_branches.clone()),
+            require_checks: Some(vec!["ci".into(), "lint".into()]),
+            reject_co_authored_by: Some(true),
+        })
     );
 }
 
@@ -1309,6 +1335,40 @@ fn assert_reconnect_loads_route(
         }
         Ok(())
     })
+}
+
+#[test]
+fn backend_reconnect_keeps_known_support_only_for_the_same_server() -> Result<(), &'static str> {
+    let server = spawn_mock_server(false, true).ok_or("mock server failed to start")?;
+    let config = ClientConfig::new(format!("http://{}", server.addr));
+    let backend = DesktopBackend::connect(config.clone()).map_err(|_| "backend failed")?;
+    let mut events = backend
+        .take_event_receiver()
+        .ok_or("event receiver should be available")?;
+    backend.block_on(backend.bootstrap_route(&Route::Repos));
+    assert!(backend.read_state(|s| s.capabilities.supports_browse()));
+    let announced = backend.block_on(async {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while let Some(ev) = events.recv().await {
+                if ev == BackendEvent::CapabilitiesChanged {
+                    return true;
+                }
+            }
+            false
+        })
+        .await
+        .unwrap_or(false)
+    });
+    assert!(announced);
+
+    backend.reconnect(config).map_err(|_| "reconnect failed")?;
+    assert!(backend.read_state(|s| s.capabilities.supports_browse()));
+
+    backend
+        .reconnect(ClientConfig::new("http://127.0.0.1:9"))
+        .map_err(|_| "reconnect failed")?;
+    assert!(!backend.read_state(|s| s.capabilities.supports_browse()));
+    Ok(())
 }
 
 #[test]

@@ -294,6 +294,91 @@ struct AnvilStoreTests {
         #expect(await waitUntil { store.liveRefreshToken > beforeTick })
     }
 
+    private func makeStore(old: MockAnvilClient, new: MockAnvilClient) -> AnvilAppStore {
+        AnvilAppStore(
+            defaults: makeIsolatedDefaults(),
+            secretStore: InMemorySecretStore(),
+            clientFactory: { url, _, _ in url == "http://new:4100" ? new : old }
+        )
+    }
+
+    private func waitForRequests(_ count: Int, at gate: RequestGate) async -> Bool {
+        let deadline = ContinuousClock.now + .seconds(2)
+        while await gate.waiting < count {
+            if ContinuousClock.now >= deadline { return false }
+            await Task.yield()
+        }
+        return true
+    }
+
+    @Test("A refresh of the old server never overwrites the new server after a URL change", arguments: [true, false])
+    func urlChangeDuringRefreshKeepsNewServerState(oldServerIsDead: Bool) async {
+        let gate = RequestGate()
+        let old = MockAnvilClient()
+        old.gate = gate
+        old.version = "0.1.0"
+        old.caps = FfiCapabilities(features: [], source: .probed, supportsBrowse: false, supportsProtection: false, supportsStats: false)
+        old.repos = []
+        old.events = []
+        old.listReposError = oldServerIsDead ? FfiError.Local(message: "connect timed out") : nil
+        let new = MockAnvilClient()
+        let store = makeStore(old: old, new: new)
+
+        let staleConnect = Task { await store.connect(startLiveStream: false) }
+        #expect(await waitForRequests(4, at: gate))
+        #expect(store.isLoadingRepos)
+
+        await store.updatePreferences({ $0.serverURL = "http://new:4100" })
+        #expect(store.capabilities.supportsBrowse)
+
+        await gate.release()
+        await staleConnect.value
+        #expect(store.capabilities == new.caps)
+        #expect(store.repos == new.repos)
+        #expect(store.events == new.events)
+        #expect(store.serverVersion == "0.4.0")
+        #expect(store.lastError == nil)
+        #expect(!store.isLoadingRepos)
+        #expect(!store.isLoadingEvents)
+    }
+
+    @Test("Stats that arrive from the old server after a URL change are not cached")
+    func urlChangeDropsLateStats() async throws {
+        let old = MockAnvilClient()
+        let store = makeStore(old: old, new: MockAnvilClient())
+        await store.connect(startLiveStream: false)
+        let gate = RequestGate()
+        old.gate = gate
+
+        let strip = Task { await store.loadStatsStripIfNeeded(repo: "demo") }
+        let screen = Task { try await store.getStats(repo: "demo", gitRef: nil) }
+        #expect(await waitForRequests(2, at: gate))
+        await store.updatePreferences({ $0.serverURL = "http://new:4100" })
+
+        await gate.release()
+        await strip.value
+        _ = try await screen.value
+        #expect(store.repoStatsStrip.isEmpty)
+    }
+
+    @Test("Disconnecting during a refresh clears the loading flags")
+    func disconnectDuringRefreshStopsLoading() async {
+        let gate = RequestGate()
+        let mock = MockAnvilClient()
+        mock.gate = gate
+        let store = makeStore(old: mock, new: mock)
+
+        let refresh = Task { await store.connect(startLiveStream: false) }
+        #expect(await waitForRequests(4, at: gate))
+        store.disconnect()
+        #expect(!store.isLoadingRepos)
+        #expect(!store.isLoadingEvents)
+
+        await gate.release()
+        await refresh.value
+        #expect(store.serverVersion == nil)
+    }
+
     @Test("Preferences update actor/token in place, drafts survive ticks, and capabilities gate visible sections")
     func prefsDraftsAndSections() async {
         let mock = MockAnvilClient()

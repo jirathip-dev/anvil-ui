@@ -75,6 +75,20 @@ The server receives a trimmed, non-empty title or no title at all.
 
 ## [`crates/anvil-client/src/http.rs`](../crates/anvil-client/src/http.rs)
 
+**`detect_capabilities`**
+
+When `/health` lists no `features`, each optional feature is probed and gets one of three answers.
+A working route means supported. A 404 from a server that otherwise answers means unsupported.
+An empty repository list or a transport or decode failure means unknown. `Capabilities::is_settled`
+is false while any feature is unknown. `Capabilities::or_known` keeps the last known support for
+those features, so a failed check never hides a tab.
+
+**`recheck_capabilities`**
+
+Probes only the features `known` left unknown. Answers that were already decided stay as they are, so
+a recheck never hides a tab that another repository confirmed. A `/health` response that lists
+`features` still replaces everything.
+
 **`merge_pr`**
 
 `POST /api/v1/repos/{repo}/prs/{number}/merge`.
@@ -186,7 +200,9 @@ Runs the live `/api/v1/stream` SSE loop, feeding every state transition and upda
 the reducer while forwarding them to optional callbacks.
 
 Updates mark mutable cached entries stale and invoke `on_update`. Follow-up HTTP refetches
-are left to the caller/host UI shell rather than spawned automatically.
+are left to the caller/host UI shell rather than spawned automatically. The one exception is
+capability detection: while the last check left a feature unknown, the loop repeats it with the
+stream's reconnect backoff and publishes the answer through `AppState.capabilities`.
 
 ## [`crates/anvil-desktop/src/model/updater.rs`](../crates/anvil-desktop/src/model/updater.rs)
 

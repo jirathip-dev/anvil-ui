@@ -19,8 +19,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anvil_client::{
     AppState, ClientConfig, CreateIssueRequest, Issue, LineAnchor, MergeConfirmation,
-    MirrorPushRequest, UpdateIssueRequest, UpdateProtectionRequest, parse_settings_list,
-    promotion_pair,
+    MirrorPushRequest, UpdateIssueRequest, promotion_pair,
 };
 use gpui::prelude::*;
 use gpui::{
@@ -186,6 +185,11 @@ impl AnvilApp {
                 self.bootstrapping = false;
                 self.backend.ensure_route_data(self.ui.route());
                 cx.notify();
+            }
+            BackendEvent::CapabilitiesChanged => {
+                if !self.bootstrapping {
+                    self.backend.ensure_route_data(self.ui.route());
+                }
             }
             BackendEvent::StreamTick => {
                 self.backend.ensure_route_data(self.ui.route());
@@ -746,32 +750,12 @@ impl AnvilApp {
         if self.ui.busy.is_some() {
             return;
         }
-        let (branches_k, checks_k, _, _) = repo_settings_keys(&repo);
-        let existing = self
-            .backend
-            .read_state(|s| s.repo(&repo).and_then(|r| r.protection.data.clone()));
-        let branches_raw = if self.ui.drafts.contains_key(&branches_k) {
-            self.ui.draft(&branches_k).to_owned()
-        } else {
-            existing
-                .as_ref()
-                .map_or_else(String::new, |p| p.protected_branches.join(", "))
-        };
-        let checks_raw = if self.ui.drafts.contains_key(&checks_k) {
-            self.ui.draft(&checks_k).to_owned()
-        } else {
-            existing
-                .as_ref()
-                .map_or_else(String::new, |p| p.require_checks.join(", "))
-        };
-        let reject_co = self
-            .ui
-            .protect_reject_co_authored
-            .or_else(|| existing.as_ref().map(|p| p.reject_co_authored_by));
-        let patch = UpdateProtectionRequest {
-            protected_branches: Some(parse_settings_list(&branches_raw)),
-            require_checks: Some(parse_settings_list(&checks_raw)),
-            reject_co_authored_by: reject_co,
+        let patch = self.backend.read_state(|s| {
+            let loaded = s.repo(&repo).and_then(|r| r.protection.data.as_ref());
+            self.ui.protection_patch(&repo, loaded)
+        });
+        let Some(patch) = patch else {
+            return;
         };
         self.ui.busy = Some(BusyAction::ProtectionSave);
         self.ui.error = None;

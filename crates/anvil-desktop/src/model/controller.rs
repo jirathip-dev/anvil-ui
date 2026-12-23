@@ -1,6 +1,9 @@
 use std::collections::BTreeMap;
 
-use anvil_client::{LineAnchor, PromotionStep, RepoInfo};
+use anvil_client::{
+    BranchProtection, LineAnchor, PromotionStep, RepoInfo, UpdateProtectionRequest,
+    parse_settings_list,
+};
 
 use super::config::{LaunchOverrides, Prefs};
 use super::keys::{GoTarget, KeyState, SearchTarget, search_target};
@@ -298,6 +301,29 @@ impl UiState {
 
     pub(crate) fn clear_draft(&mut self, key: &str) {
         self.drafts.remove(key);
+    }
+
+    #[must_use]
+    pub(crate) fn protection_patch(
+        &self,
+        repo: &str,
+        loaded: Option<&BranchProtection>,
+    ) -> Option<UpdateProtectionRequest> {
+        let loaded = loaded?;
+        let (branches_key, checks_key, _, _) = repo_settings_keys(repo);
+        let list = |key: &str, saved: &[String]| {
+            self.drafts
+                .get(key)
+                .map_or_else(|| saved.to_vec(), |text| parse_settings_list(text))
+        };
+        Some(UpdateProtectionRequest {
+            protected_branches: Some(list(&branches_key, &loaded.protected_branches)),
+            require_checks: Some(list(&checks_key, &loaded.require_checks)),
+            reject_co_authored_by: Some(
+                self.protect_reject_co_authored
+                    .unwrap_or(loaded.reject_co_authored_by),
+            ),
+        })
     }
 
     #[must_use]

@@ -8,15 +8,6 @@ public struct RepoSettingsView: View {
     let store: AnvilAppStore
     let repo: String
 
-    @State private var protection: FfiBranchProtection?
-    @State private var branchesText = ""
-    @State private var checksText = ""
-    @State private var rejectCoAuthoredBy = false
-    @State private var isLoadingProtection = false
-    @State private var isSavingProtection = false
-    @State private var protectionError: String?
-    @State private var protectionSaved = false
-
     @State private var mirrorURL = ""
     @State private var mirrorBranch = ""
     @State private var isPushingMirror = false
@@ -31,71 +22,30 @@ public struct RepoSettingsView: View {
 
     public var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 16) {
                 protectionSection
                 mirrorSection
             }
             .padding(16)
         }
         .background(palette.bg)
-        .task(id: repo) {
+        .onAppear {
             if mirrorBranch.isEmpty {
                 mirrorBranch = store.repoInfo(named: repo)?.defaultBranch ?? "main"
             }
-            await loadProtection()
         }
     }
 
-    @ViewBuilder
     private var protectionSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("BRANCH PROTECTION")
                 .font(.system(size: 11, weight: .bold))
                 .foregroundStyle(palette.mute)
 
-            if !store.capabilities.supportsProtection {
-                AnvilEmptyState("not available on this server")
-            } else if isLoadingProtection && protection == nil {
-                AnvilLoadingView("loading protection…")
+            if store.capabilities.supportsProtection {
+                ProtectionForm(store: store, repo: repo)
             } else {
-                if let p = protection {
-                    let updated = p.updatedAt.map { "updated \(AnvilFormatter.ago($0))" } ?? "defaults"
-                    let owner = p.ownerTokenSet ? "owner token set" : "no owner token"
-                    Text("\(updated) · \(owner)")
-                        .anvilMono(11)
-                        .foregroundStyle(palette.mute)
-                }
-
-                labeledTextField("Protected branches", placeholder: "main, release/*", text: $branchesText)
-                labeledTextField("Required checks", placeholder: "none", text: $checksText)
-
-                Toggle(isOn: $rejectCoAuthoredBy) {
-                    Text("Reject Co-Authored-By trailers")
-                        .font(.system(size: 12))
-                        .foregroundStyle(palette.fg)
-                }
-
-                if let protectionError {
-                    AnvilErrorBanner(protectionError)
-                }
-
-                HStack {
-                    if protectionSaved {
-                        Text("✓ saved")
-                            .anvilMono(12, weight: .semibold)
-                            .foregroundStyle(palette.green)
-                    }
-                    Spacer()
-                    if isSavingProtection {
-                        ProgressView().controlSize(.small)
-                    }
-                    Button("Save") {
-                        Task { await saveProtection() }
-                    }
-                    .anvilMono(12, weight: .semibold)
-                    .anvilPrimary()
-                    .disabled(isSavingProtection)
-                }
+                AnvilEmptyState("not available on this server")
             }
         }
         .anvilCard(palette)
@@ -108,8 +58,8 @@ public struct RepoSettingsView: View {
                 .font(.system(size: 11, weight: .bold))
                 .foregroundStyle(palette.mute)
 
-            labeledTextField("Remote URL", placeholder: "git@example.com:owner/repo.git", text: $mirrorURL)
-            labeledTextField("Branch", placeholder: store.repoInfo(named: repo)?.defaultBranch ?? "main", text: $mirrorBranch)
+            LabeledField(label: "Remote URL", placeholder: "git@example.com:owner/repo.git", text: $mirrorURL)
+            LabeledField(label: "Branch", placeholder: store.repoInfo(named: repo)?.defaultBranch ?? "main", text: $mirrorBranch)
 
             Text("secret leak check runs before every push")
                 .font(.system(size: 11))
@@ -160,66 +110,6 @@ public struct RepoSettingsView: View {
         .anvilCard(palette)
     }
 
-    private func labeledTextField(_ label: String, placeholder: String, text: Binding<String>) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(label)
-                .anvilMono(11)
-                .foregroundStyle(palette.mute)
-            TextField(placeholder, text: text)
-                .anvilMono(13)
-                .foregroundStyle(palette.fg)
-                .autocorrectionDisabled()
-                #if os(iOS)
-                .textInputAutocapitalization(.never)
-                #endif
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .background(palette.bg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(palette.edge, lineWidth: 1)
-                )
-        }
-    }
-
-    private func loadProtection() async {
-        guard store.capabilities.supportsProtection else { return }
-        isLoadingProtection = true
-        protectionError = nil
-        defer { isLoadingProtection = false }
-        do {
-            let p = try await store.getProtection(repo: repo)
-            protection = p
-            branchesText = p.protectedBranches.joined(separator: ", ")
-            checksText = p.requireChecks.joined(separator: ", ")
-            rejectCoAuthoredBy = p.rejectCoAuthoredBy
-        } catch {
-            protectionError = AnvilFormatter.errorMessage(error)
-        }
-    }
-
-    private func saveProtection() async {
-        isSavingProtection = true
-        protectionError = nil
-        protectionSaved = false
-        defer { isSavingProtection = false }
-        do {
-            let updated = try await store.updateProtection(
-                repo: repo,
-                protectedBranches: parseProtectionList(text: branchesText),
-                requireChecks: parseProtectionList(text: checksText),
-                rejectCoAuthoredBy: rejectCoAuthoredBy
-            )
-            protection = updated
-            branchesText = updated.protectedBranches.joined(separator: ", ")
-            checksText = updated.requireChecks.joined(separator: ", ")
-            rejectCoAuthoredBy = updated.rejectCoAuthoredBy
-            protectionSaved = true
-        } catch {
-            protectionError = AnvilFormatter.errorMessage(error)
-        }
-    }
-
     private func pushMirror() async {
         let remote = mirrorURL.trimmingCharacters(in: .whitespacesAndNewlines)
         let branch = mirrorBranch.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -241,6 +131,139 @@ public struct RepoSettingsView: View {
             } else {
                 mirrorError = msg
             }
+        }
+    }
+}
+
+/// Exists only while protection is supported, so it starts from the server's values each time support arrives.
+private struct ProtectionForm: View {
+    @Environment(\.anvilPalette) private var palette
+    let store: AnvilAppStore
+    let repo: String
+
+    @State private var protection: FfiBranchProtection?
+    @State private var branchesText = ""
+    @State private var checksText = ""
+    @State private var rejectCoAuthoredBy = false
+    @State private var isSaving = false
+    @State private var errorMessage: String?
+    @State private var saved = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let protection {
+                form(protection)
+            } else if let errorMessage {
+                AnvilErrorBanner(errorMessage) {
+                    Task { await load() }
+                }
+            } else {
+                AnvilLoadingView("loading protection…")
+            }
+        }
+        .task { await load() }
+    }
+
+    @ViewBuilder
+    private func form(_ loaded: FfiBranchProtection) -> some View {
+        let updated = loaded.updatedAt.map { "updated \(AnvilFormatter.ago($0))" } ?? "defaults"
+        let owner = loaded.ownerTokenSet ? "owner token set" : "no owner token"
+        Text("\(updated) · \(owner)")
+            .anvilMono(11)
+            .foregroundStyle(palette.mute)
+
+        LabeledField(label: "Protected branches", placeholder: "main, release/*", text: $branchesText)
+        LabeledField(label: "Required checks", placeholder: "none", text: $checksText)
+
+        Toggle(isOn: $rejectCoAuthoredBy) {
+            Text("Reject Co-Authored-By trailers")
+                .font(.system(size: 12))
+                .foregroundStyle(palette.fg)
+        }
+
+        if let errorMessage {
+            AnvilErrorBanner(errorMessage)
+        }
+
+        HStack {
+            if saved {
+                Text("✓ saved")
+                    .anvilMono(12, weight: .semibold)
+                    .foregroundStyle(palette.green)
+            }
+            Spacer()
+            if isSaving {
+                ProgressView().controlSize(.small)
+            }
+            Button("Save") {
+                Task { await save() }
+            }
+            .anvilMono(12, weight: .semibold)
+            .anvilPrimary()
+            .disabled(isSaving)
+        }
+    }
+
+    private func show(_ loaded: FfiBranchProtection) {
+        protection = loaded
+        branchesText = loaded.protectedBranches.joined(separator: ", ")
+        checksText = loaded.requireChecks.joined(separator: ", ")
+        rejectCoAuthoredBy = loaded.rejectCoAuthoredBy
+    }
+
+    private func load() async {
+        errorMessage = nil
+        do {
+            show(try await store.getProtection(repo: repo))
+        } catch {
+            errorMessage = AnvilFormatter.errorMessage(error)
+        }
+    }
+
+    private func save() async {
+        isSaving = true
+        errorMessage = nil
+        saved = false
+        defer { isSaving = false }
+        do {
+            show(try await store.updateProtection(
+                repo: repo,
+                protectedBranches: parseProtectionList(text: branchesText),
+                requireChecks: parseProtectionList(text: checksText),
+                rejectCoAuthoredBy: rejectCoAuthoredBy
+            ))
+            saved = true
+        } catch {
+            errorMessage = AnvilFormatter.errorMessage(error)
+        }
+    }
+}
+
+private struct LabeledField: View {
+    @Environment(\.anvilPalette) private var palette
+    let label: String
+    let placeholder: String
+    @Binding var text: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label)
+                .anvilMono(11)
+                .foregroundStyle(palette.mute)
+            TextField(placeholder, text: $text)
+                .anvilMono(13)
+                .foregroundStyle(palette.fg)
+                .autocorrectionDisabled()
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                #endif
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(palette.bg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(palette.edge, lineWidth: 1)
+                )
         }
     }
 }

@@ -133,9 +133,11 @@ fn render_protection_section(
         .into_any();
     }
     match loaded {
-        None => view! { <div class="empty">"loading settings..."</div> }.into_any(),
+        None | Some(Ok(None)) => {
+            view! { <div class="empty">"loading settings..."</div> }.into_any()
+        }
         Some(Err(err)) => view! { <div class="err">{err.to_string()}</div> }.into_any(),
-        Some(Ok(_)) => render_protection_form(ctx, repo, prot),
+        Some(Ok(Some(_))) => render_protection_form(ctx, repo, prot),
     }
 }
 

@@ -1,3 +1,4 @@
+use std::convert::Infallible;
 use std::sync::{Arc, PoisonError, RwLock};
 
 use tokio::sync::watch;
@@ -153,15 +154,39 @@ impl AnvilStore {
         res
     }
 
-    /// Detects server capabilities (including `/stats`) and updates `AppState.capabilities`.
+    /// Detects server capabilities (including `/stats`), updates `AppState.capabilities` and returns it; features the check could not decide keep their last known support.
     pub async fn detect_capabilities(&self) -> Capabilities {
         let repos = self.read_state(|s| s.repos.data.clone().unwrap_or_default());
-        let mut caps = self.client.detect_capabilities(&repos).await;
-        if self.client.detect_stats(&repos, &caps).await {
-            caps = caps.with("stats");
+        let caps = self.client.detect_capabilities(&repos).await;
+        self.dispatch(Action::CapabilitiesDetected(caps));
+        self.read_state(|s| s.capabilities.clone())
+    }
+
+    async fn recheck_undecided_capabilities(&self) -> Infallible {
+        let mut revisions = self.subscribe();
+        let mut attempt = 0;
+        loop {
+            if self.read_state(|s| s.capabilities.is_settled()) {
+                attempt = 0;
+                if revisions.changed().await.is_err() {
+                    std::future::pending::<()>().await;
+                }
+                continue;
+            }
+            self.client.capability_recheck_pause(attempt).await;
+            attempt = attempt.saturating_add(1);
+            let (known, repos) = self.read_state(|s| {
+                let repos = s.repos.data.clone().unwrap_or_default();
+                (s.capabilities.clone(), repos)
+            });
+            if known.is_settled() {
+                continue;
+            }
+            let caps = self.client.recheck_capabilities(&known, &repos).await;
+            if self.read_state(|s| s.capabilities == known) {
+                self.dispatch(Action::CapabilitiesDetected(caps));
+            }
         }
-        self.dispatch(Action::CapabilitiesDetected(caps.clone()));
-        caps
     }
 
     /// Loads forge events and updates `AppState.events[(repo, limit)]`.
@@ -766,18 +791,21 @@ impl AnvilStore {
         mut on_state: impl FnMut(ConnectionState),
         mut on_update: impl FnMut(StreamUpdate),
     ) -> Result<(), ClientError> {
-        self.client
-            .run_stream(
-                cancel,
-                |conn_state| {
-                    self.dispatch(Action::ConnectionChanged(conn_state));
-                    on_state(conn_state);
-                },
-                |update| {
-                    self.dispatch(Action::StreamUpdateReceived(update.clone()));
-                    on_update(update);
-                },
-            )
-            .await
+        let stream = self.client.run_stream(
+            cancel,
+            |conn_state| {
+                self.dispatch(Action::ConnectionChanged(conn_state));
+                on_state(conn_state);
+            },
+            |update| {
+                self.dispatch(Action::StreamUpdateReceived(update.clone()));
+                on_update(update);
+            },
+        );
+        tokio::select! {
+            biased;
+            ended = stream => ended,
+            never = self.recheck_undecided_capabilities() => match never {},
+        }
     }
 }
