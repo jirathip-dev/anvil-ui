@@ -7,6 +7,8 @@ name: release
 # bump Homebrew Cask. Manual dispatches on main require an existing stable build-<sha7> release with web assets
 # (published after green CI); manual dispatches on non-main branches, non-v* tags, or explicit commit SHAs publish as
 # prereleases with a separate tag (build-<branch>-<sha7> or build-manual-<sha7>) and skip the Homebrew Cask bump.
+# #75: GitHub reads this file from the default branch for workflow_run, so an edit here applies to staging pushes only
+# once it is on that branch. The commit and branch to release come from the event, never from the default branch.
 on:
   workflow_run:
     workflows: [ci]

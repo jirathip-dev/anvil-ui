@@ -1,5 +1,7 @@
 name: nightly
 # #28: daily scheduled and manually dispatched run of the gatekeeper nightly gates.
+# #75: GitHub runs schedules from the default branch only, so a scheduled run names staging itself; a manual run tests
+# the branch it was started on.
 on:
   schedule:
     - cron: '10 19 * * *'
@@ -9,7 +11,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: nightly-${{ github.ref }}
+  group: nightly-${{ github.event_name == 'schedule' && 'staging' || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
@@ -19,7 +21,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          # Empty is the checkout default: the ref and commit that started the run.
+          ref: ${{ github.event_name == 'schedule' && 'staging' || '' }}
           fetch-depth: 0
+      - name: tested branch and commit
+        env:
+          BRANCH: ${{ github.event_name == 'schedule' && 'staging' || github.ref_name }}
+        run: |
+          sha=$(git rev-parse HEAD)
+          echo "Tested \`$BRANCH\` at \`$sha\`" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/setup-node@v4
         with:
           node-version: 22
