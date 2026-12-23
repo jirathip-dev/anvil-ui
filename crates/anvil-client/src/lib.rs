@@ -45,8 +45,8 @@ pub use keys::{
     search_target, step,
 };
 pub use markdown::{
-    MdBlock, MdContext, MdImage, MdImageSource, MdLinkTarget, MdListItem, MdSpan, parse_inlines,
-    parse_markdown,
+    MdBlock, MdContext, MdImage, MdImageSource, MdLinkTarget, MdListItem, MdSource, MdSpan,
+    parse_inlines, parse_markdown,
 };
 pub use models::{
     BASE_CAPABILITIES, Baseline, Blob, Branch, BranchProtection, Capabilities, CheckClass,

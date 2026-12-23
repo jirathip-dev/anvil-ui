@@ -1,12 +1,24 @@
 pub mod display;
 mod emphasis;
+mod flow;
 pub(crate) mod image;
 
-use std::collections::{BTreeSet, HashMap};
+use std::{
+    cell::LazyCell,
+    collections::{BTreeSet, HashMap},
+};
 
 use emphasis::{EmphasisIndex, Links};
 use image::ImageIndex;
 pub use image::{MdImage, MdImageSource};
+
+/// Where Markdown text comes from, which decides what a single line break means.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum MdSource {
+    #[default]
+    Discussion,
+    File,
+}
 
 /// Context for resolving `#123` issue/PR autolinks, short-SHA commit links, and relative paths.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -19,6 +31,7 @@ pub struct MdContext {
     pub commits_enabled: bool,
     /// Optional set of known directory names/paths in the current tree so relative README links without trailing `/` still resolve to `tree` instead of `blob`.
     pub known_dirs: BTreeSet<String>,
+    pub source: MdSource,
 }
 
 impl MdContext {
@@ -102,57 +115,63 @@ pub enum MdBlock<S = MdSpan> {
 /// Parses Markdown text into safe structured blocks.
 #[must_use]
 pub fn parse_markdown(input: &str, ctx: &MdContext) -> Vec<MdBlock> {
-    let input = image::join_image_lines(input);
+    let input = image::join_image_lines(input, ctx.source);
     let lines: Vec<&str> = input.lines().collect();
+    let literal = LazyCell::new(|| MdContext {
+        source: MdSource::Discussion,
+        ..ctx.clone()
+    });
+    let mut nesting = flow::Nesting::default();
     let mut blocks = Vec::new();
     let mut idx = 0;
-    while let Some(&raw) = lines.get(idx) {
-        let trimmed = raw.trim();
-        if trimmed.is_empty() {
+    while let Some(raw) = lines.get(idx) {
+        if raw.trim().is_empty() {
+            nesting.blank();
             idx += 1;
             continue;
         }
-        if let Some((block, next)) = try_parse_fence(&lines, idx) {
-            blocks.push(block);
-            idx = next;
-        } else if is_rule(trimmed) {
-            blocks.push(MdBlock::Rule);
-            idx += 1;
-        } else if let Some(heading) = try_parse_heading(trimmed, ctx) {
-            blocks.push(heading);
-            idx += 1;
-        } else if trimmed.starts_with('>') {
-            let (block, next) = parse_blockquote(&lines, idx, ctx);
-            blocks.push(block);
-            idx = next;
-        } else if list_marker(trimmed).is_some() {
-            let (block, next) = parse_list(&lines, idx, ctx);
-            blocks.push(block);
-            idx = next;
-        } else if let Some((block, next)) = try_parse_table(&lines, idx, ctx) {
-            blocks.push(block);
-            idx = next;
-        } else {
-            let (block, next) = parse_paragraph(&lines, idx, ctx);
-            blocks.push(block);
-            idx = next;
+        let code_end = match ctx.source {
+            MdSource::Discussion => None,
+            MdSource::File => nesting.code_end(&lines, idx),
+        };
+        let (block, next) = match code_end.and_then(|end| lines.get(..end)) {
+            Some(code) => try_parse_fence(&lines, idx)
+                .unwrap_or_else(|| parse_block(code, idx, raw, &literal)),
+            None => parse_block(&lines, idx, raw, ctx),
+        };
+        if ctx.source == MdSource::File && code_end.is_none() {
+            nesting.follow(&block, lines.get(idx..next).unwrap_or_default());
         }
+        blocks.push(block);
+        idx = next;
     }
     blocks
 }
 
+fn parse_block(lines: &[&str], idx: usize, raw: &str, ctx: &MdContext) -> (MdBlock, usize) {
+    let trimmed = raw.trim();
+    if let Some(fence) = try_parse_fence(lines, idx) {
+        fence
+    } else if is_rule(trimmed) {
+        (MdBlock::Rule, idx + 1)
+    } else if let Some(heading) = try_parse_heading(trimmed, ctx) {
+        (heading, idx + 1)
+    } else if trimmed.starts_with('>') {
+        parse_blockquote(lines, idx, ctx)
+    } else if list_marker(trimmed, ctx.source).is_some() {
+        parse_list(lines, idx, ctx)
+    } else if let Some(table) = try_parse_table(lines, idx, ctx) {
+        table
+    } else {
+        parse_paragraph(lines, idx, ctx)
+    }
+}
+
 fn try_parse_fence(lines: &[&str], start: usize) -> Option<(MdBlock, usize)> {
     let first = lines.get(start)?.trim_start();
-    let fence_ch = if first.starts_with("```") {
-        '`'
-    } else if first.starts_with("~~~") {
-        '~'
-    } else {
-        return None;
-    };
-    let fence_len = first.chars().take_while(|&c| c == fence_ch).count();
+    let fence = Fence::open(first)?;
     let lang = first
-        .get(fence_len..)
+        .get(fence.len..)
         .unwrap_or("")
         .split_whitespace()
         .next()
@@ -161,9 +180,7 @@ fn try_parse_fence(lines: &[&str], start: usize) -> Option<(MdBlock, usize)> {
     let mut body = Vec::new();
     let mut idx = start + 1;
     while let Some(&line) = lines.get(idx) {
-        let t = line.trim();
-        let closes = t.len() >= fence_len && t.chars().all(|c| c == fence_ch);
-        if closes {
+        if fence.closed_by(line.trim()) {
             idx += 1;
             break;
         }
@@ -197,71 +214,144 @@ fn is_rule(trimmed: &str) -> bool {
     markers >= 3
 }
 
-fn heading_marker(trimmed: &str) -> Option<(u8, &str)> {
+#[derive(Debug, Clone, Copy)]
+struct Fence {
+    ch: char,
+    len: usize,
+}
+
+impl Fence {
+    fn open(trimmed: &str) -> Option<Self> {
+        let ch = trimmed
+            .chars()
+            .next()
+            .filter(|ch| matches!(ch, '`' | '~'))?;
+        let len = trimmed.chars().take_while(|&c| c == ch).count();
+        (len >= 3).then_some(Self { ch, len })
+    }
+
+    fn closed_by(self, trimmed: &str) -> bool {
+        trimmed.len() >= self.len && trimmed.chars().all(|c| c == self.ch)
+    }
+}
+
+fn after_gap(rest: &str, source: MdSource) -> Option<&str> {
+    rest.strip_prefix(' ').or_else(|| {
+        (source == MdSource::File)
+            .then(|| rest.strip_prefix('\t'))
+            .flatten()
+    })
+}
+
+fn split_heading(trimmed: &str, source: MdSource) -> Option<(u8, &str)> {
     let hashes = trimmed.bytes().take_while(|&b| b == b'#').count();
     if hashes == 0 || hashes > 6 {
         return None;
     }
-    let rest = trimmed.get(hashes..)?.strip_prefix(' ')?;
+    let rest = trimmed.get(hashes..)?;
+    let rest = if source == MdSource::File && rest.is_empty() {
+        rest
+    } else {
+        after_gap(rest, source)?
+    };
     Some((u8::try_from(hashes).unwrap_or(6), rest.trim()))
 }
 
+fn is_heading(trimmed: &str, source: MdSource) -> bool {
+    split_heading(trimmed, source).is_some()
+}
+
 fn try_parse_heading(trimmed: &str, ctx: &MdContext) -> Option<MdBlock> {
-    let (level, rest) = heading_marker(trimmed)?;
+    let (level, rest) = split_heading(trimmed, ctx.source)?;
     Some(MdBlock::Heading {
         level,
         spans: parse_inlines(rest, ctx),
     })
 }
 
-fn starts_block(trimmed: &str) -> bool {
-    trimmed.starts_with("```")
-        || trimmed.starts_with("~~~")
+fn line_starts_block(trimmed: &str, source: MdSource) -> bool {
+    Fence::open(trimmed).is_some()
         || trimmed.starts_with('>')
         || is_rule(trimmed)
-        || heading_marker(trimmed).is_some()
-        || list_marker(trimmed).is_some()
+        || is_heading(trimmed, source)
+        || list_marker(trimmed, source).is_some()
 }
 
 fn parse_blockquote(lines: &[&str], start: usize, ctx: &MdContext) -> (MdBlock, usize) {
     let mut acc = Vec::new();
+    let mut flowing = flow::Joiner::default();
     let mut idx = start;
     while let Some(&line) = lines.get(idx) {
         let trimmed = line.trim_start();
-        let Some(rest) = trimmed.strip_prefix('>') else {
+        let text = if let Some(rest) = trimmed.strip_prefix('>') {
+            rest.strip_prefix(' ').unwrap_or(rest)
+        } else if ctx.source == MdSource::File
+            && flowing.ends_in_text()
+            && !starts_block(lines, idx, ctx)
+            && !flowing.breaks_before(line)
+        {
+            flowing.push_lazy(trimmed);
+            idx += 1;
+            continue;
+        } else {
             break;
         };
-        acc.push(rest.strip_prefix(' ').unwrap_or(rest));
+        match ctx.source {
+            MdSource::Discussion => acc.push(text),
+            MdSource::File => flowing.push(text),
+        }
         idx += 1;
     }
-    (
-        MdBlock::Blockquote(parse_inlines(&acc.join("\n"), ctx)),
-        idx,
-    )
+    let text = match ctx.source {
+        MdSource::Discussion => acc.join("\n"),
+        MdSource::File => flowing.finish(),
+    };
+    (MdBlock::Blockquote(parse_inlines(&text, ctx)), idx)
 }
 
-fn list_marker(trimmed: &str) -> Option<(bool, &str)> {
-    for prefix in ["- ", "* ", "+ "] {
-        if let Some(rest) = trimmed.strip_prefix(prefix) {
-            return Some((false, rest));
-        }
+fn split_marker(trimmed: &str) -> Option<(bool, &str)> {
+    if let Some(rest) = trimmed.strip_prefix(['-', '*', '+']) {
+        return Some((false, rest));
     }
     let digits = trimmed.bytes().take_while(u8::is_ascii_digit).count();
-    if digits > 0
-        && let Some(after) = trimmed.get(digits..)
-        && let Some(rest) = after
-            .strip_prefix(". ")
-            .or_else(|| after.strip_prefix(") "))
-    {
-        return Some((true, rest));
+    let number_end = trimmed.get(digits..).filter(|_| digits > 0)?;
+    Some((true, number_end.strip_prefix(['.', ')'])?))
+}
+
+fn list_marker(trimmed: &str, source: MdSource) -> Option<(bool, &str)> {
+    let (ordered, rest) = split_marker(trimmed)?;
+    Some((ordered, after_gap(rest, source)?))
+}
+
+fn flow_item(
+    lines: &[&str],
+    start: usize,
+    text: &str,
+    content: usize,
+    ctx: &MdContext,
+) -> (String, usize) {
+    let mut flowing = flow::Joiner::default();
+    let mut empty = text.trim().is_empty();
+    if !empty {
+        flowing.push(text);
     }
-    None
+    let mut idx = start;
+    while let Some(&more) = lines.get(idx)
+        && !starts_block(lines, idx, ctx)
+        && !flow::opens_item(more, Some(content))
+        && (!empty || flow::indent(more) >= content)
+    {
+        flowing.push(more);
+        empty = false;
+        idx += 1;
+    }
+    (flowing.finish(), idx)
 }
 
 fn parse_list(lines: &[&str], start: usize, ctx: &MdContext) -> (MdBlock, usize) {
     let first_ordered = lines
         .get(start)
-        .and_then(|l| list_marker(l.trim_start()))
+        .and_then(|l| list_marker(l.trim_start(), ctx.source))
         .is_some_and(|(ord, _)| ord);
     let mut items = Vec::new();
     let mut idx = start;
@@ -269,7 +359,13 @@ fn parse_list(lines: &[&str], start: usize, ctx: &MdContext) -> (MdBlock, usize)
         if is_rule(line.trim()) {
             break;
         }
-        let Some((ordered, rest)) = list_marker(line.trim_start()) else {
+        let marker = match ctx.source {
+            MdSource::Discussion => {
+                list_marker(line.trim_start(), ctx.source).map(|(ordered, rest)| (ordered, rest, 0))
+            }
+            MdSource::File => flow::item(line).map(|item| (item.ordered, item.text, item.content)),
+        };
+        let Some((ordered, rest, content)) = marker else {
             break;
         };
         if ordered != first_ordered {
@@ -285,11 +381,15 @@ fn parse_list(lines: &[&str], start: usize, ctx: &MdContext) -> (MdBlock, usize)
         } else {
             (None, rest)
         };
-        items.push(MdListItem {
-            checked,
-            spans: parse_inlines(text, ctx),
-        });
         idx += 1;
+        let spans = if ctx.source == MdSource::File {
+            let (body, next) = flow_item(lines, idx, text, content, ctx);
+            idx = next;
+            parse_inlines(&body, ctx)
+        } else {
+            parse_inlines(text, ctx)
+        };
+        items.push(MdListItem { checked, spans });
     }
     (
         MdBlock::List {
@@ -347,21 +447,35 @@ fn try_parse_table(lines: &[&str], start: usize, ctx: &MdContext) -> Option<(MdB
     Some((MdBlock::Table { headers, rows }, idx))
 }
 
-fn parse_paragraph(lines: &[&str], start: usize, ctx: &MdContext) -> (MdBlock, usize) {
-    let mut acc = Vec::new();
-    let mut idx = start;
-    while let Some(&line) = lines.get(idx) {
+fn starts_block(lines: &[&str], idx: usize, ctx: &MdContext) -> bool {
+    lines.get(idx).is_none_or(|line| {
         let trimmed = line.trim();
-        if trimmed.is_empty()
-            || starts_block(trimmed)
-            || (idx > start && try_parse_table(lines, idx, ctx).is_some())
-        {
-            break;
-        }
-        acc.push(trimmed);
+        trimmed.is_empty()
+            || line_starts_block(trimmed, ctx.source)
+            || try_parse_table(lines, idx, ctx).is_some()
+    })
+}
+
+fn parse_paragraph(lines: &[&str], start: usize, ctx: &MdContext) -> (MdBlock, usize) {
+    let mut idx = start + 1;
+    while !starts_block(lines, idx, ctx) {
         idx += 1;
     }
-    (MdBlock::Paragraph(parse_inlines(&acc.join("\n"), ctx)), idx)
+    let body = lines.get(start..idx).unwrap_or_default();
+    let text = match ctx.source {
+        MdSource::File => {
+            let mut flowing = flow::Joiner::default();
+            for line in body {
+                flowing.push(line.trim_start());
+            }
+            flowing.finish()
+        }
+        MdSource::Discussion => {
+            let trimmed: Vec<&str> = body.iter().map(|line| line.trim()).collect();
+            trimmed.join("\n")
+        }
+    };
+    (MdBlock::Paragraph(parse_inlines(&text, ctx)), idx)
 }
 
 #[derive(Debug, Default)]

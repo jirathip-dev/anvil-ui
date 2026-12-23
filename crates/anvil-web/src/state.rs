@@ -514,6 +514,7 @@ impl AppCtx {
             base_dir: base_dir.to_owned(),
             commits_enabled: self.caps.get_untracked().supports_browse(),
             known_dirs,
+            ..MdContext::default()
         }
     }
 

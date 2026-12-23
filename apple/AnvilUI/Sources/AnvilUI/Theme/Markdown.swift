@@ -8,6 +8,7 @@ public struct MarkdownScope {
     /// Images load from this commit so a moving branch cannot change them.
     var commit: String?
     var commits = false
+    var source = FfiMdSource.discussion
     var navigate: ((RepoRoute) -> Void)?
 }
 
@@ -42,8 +43,9 @@ public struct MarkdownBlockView: View {
     public init(_ text: String, scope: MarkdownScope, baseDir: String = "", knownDirs: [String] = []) {
         self.text = text
         navigate = scope.navigate
-        blocks = markdownBlocks(text: text, repo: scope.repo, gitRef: scope.gitRef, commit: scope.commit,
-                                baseDir: baseDir, knownDirs: knownDirs, commitsEnabled: scope.commits)
+        blocks = markdownBlocks(text: text, context: FfiMdContext(
+            repo: scope.repo, gitRef: scope.gitRef, commit: scope.commit, baseDir: baseDir,
+            knownDirs: knownDirs, commitsEnabled: scope.commits, source: scope.source))
         var seen = Set<FfiMdImage>()
         images = blocks.flatMap(\.parts).compactMap(\.image).filter { seen.insert($0).inserted }
     }

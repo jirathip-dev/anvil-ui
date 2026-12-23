@@ -67,6 +67,7 @@ h1.title .m{font-weight:400}
 .md :is(h1,h2){padding-bottom:.3em;border-bottom:1px solid var(--line)}
 .md>:first-child{margin-top:0}
 .md p{margin:var(--s2) 0}
+.md :is(p,li){white-space:pre-line}
 .md code{background:var(--card);border:1px solid var(--line);border-radius:4px;padding:0 3px}
 .md pre{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:var(--s2);overflow-x:auto}
 .md pre code{border:0;padding:0;background:none}

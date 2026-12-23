@@ -1,4 +1,4 @@
-use anvil_client::{AppState, MdContext, RepoInfo};
+use anvil_client::{AppState, MdContext, MdSource, RepoInfo};
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Div, FontWeight, SharedString, div, px};
 
@@ -190,6 +190,7 @@ fn render_tree_readme(
         git_ref: Some(tree.git_ref.clone()),
         base_dir,
         commits_enabled: true,
+        source: MdSource::File,
         ..MdContext::default()
     }
     .at_commit(&tree.commit);
@@ -338,6 +339,7 @@ fn render_blob_body(
             git_ref: Some(blob.git_ref.clone()),
             base_dir,
             commits_enabled: true,
+            source: MdSource::File,
             ..MdContext::default()
         }
         .at_commit(&blob.commit);

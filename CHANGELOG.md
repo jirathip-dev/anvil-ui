@@ -37,6 +37,9 @@ All notable changes to this project are documented here. The format follows
   and Web. A failed support check keeps the tabs you had and runs again until the server answers (#78).
 - Screens that were open before support was known now load as soon as the server answers on iOS. Branch protection
   can be edited and saved only after its current settings have loaded, on iOS, macOS and Web (#78).
+- Wrapped lines in README and other Markdown files flow as one paragraph, list item or quote on iOS, macOS and Web.
+  Two trailing spaces or a backslash still start a new line. Issues, pull requests and comments keep every line
+  break, now on Web too (#80).
 
 ### Changed
 

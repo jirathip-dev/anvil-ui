@@ -59,6 +59,10 @@ export function checkAdapters(source=read) {
   needs(web+"views/pr_new.rs",/CreatePrRequest::from_fields\(/,/\.create_pr\(/);
   needs(web+"views/pr.rs",/can_request_merge\(/,/\.display_state\(\)/,/check_note\(/,/check_warning\(/,/\bpr_timeline\(/,/Working runs=/,/\.update_pr\(/,/UpdatePrRequest::from_edits\(/,/PR_TIMELINE_EVENT_LIMIT/);
   needs(web+"views/code.rs",/render_source\(/);
+  for(const [view,file] of [[web+"views/code.rs",/MdSource::File/g],[gpui+"code.rs",/MdSource::File/g],[swift+"Views/CodeBrowserView.swift",/source: \.file/g]]){
+    assert.equal(src(view).match(file)?.length,2,view+" must render the README and Markdown files as files");
+  }
+  assert.match(css,/\.md :is\(p,li\)\{white-space:pre-line\}/,"web must show deliberate Markdown breaks");
   needs(ffi+"helpers.rs",/pr_timeline_for_head\(/,/code_runs\(/,/check_active\(/,/check_note\(/,/CreatePrRequest::from_fields\(/,/UpdatePrRequest::from_edits\(/);
   needs(ffi+"markdown.rs",/parse_markdown\(/,/Route::from_md_link\(/,/display::\{/);
   needs(ffi+"helpers.rs",/check_caption\(/,/label_caption\(/);

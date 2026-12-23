@@ -7,6 +7,9 @@
 - Markdown display runs combine bold, italic, strikethrough, code and one optional destination.
   Rebuild the Swift bindings with the Rust library when the run representation changes.
   Code spans stay literal. Relative links require a repository and revision.
+- `MdContext::source` says where Markdown came from. `MdSource::File` joins wrapped lines with a space and
+  keeps only deliberate breaks. `MdSource::Discussion`, the default, keeps every line break. A newline left
+  in a display run is always a visible break, so views show it as one.
 - A run may also carry one image, and its text is then the alt text. Clients show that text when the
   image cannot load, and nothing when it is empty.
 - Image paths resolve against the file's folder at the viewed commit, so an image matches its document

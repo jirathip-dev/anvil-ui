@@ -127,8 +127,8 @@ struct ImageTests {
     @Test("The README logo crosses the bridge pinned to its commit")
     func bridge() {
         let blocks = markdownBlocks(text: "# <img src=\"assets/logo/anvil.svg\" width=\"48\" height=\"48\" alt=\"\"> anvil-ui",
-                                    repo: "anvil-ui", gitRef: "staging", commit: "abcdef1",
-                                    baseDir: "", knownDirs: [], commitsEnabled: true)
+                                    context: FfiMdContext(repo: "anvil-ui", gitRef: "staging", commit: "abcdef1",
+                                                          commitsEnabled: true, source: .file))
         guard case let .heading(1, parts) = blocks.first else {
             Issue.record("Missing heading")
             return

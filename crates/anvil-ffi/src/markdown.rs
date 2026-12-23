@@ -1,5 +1,5 @@
 use anvil_client::{
-    MdContext, MdImage, MdLinkTarget, Route, SvgImage,
+    MdContext, MdImage, MdLinkTarget, MdSource, Route, SvgImage,
     markdown::display::{MdBlock, Run, parse_markdown},
 };
 
@@ -205,28 +205,59 @@ impl From<MdBlock> for FfiMdBlock {
     }
 }
 
+#[derive(Clone, Copy, Debug, uniffi::Enum)]
+pub enum FfiMdSource {
+    Discussion,
+    File,
+}
+
+impl From<FfiMdSource> for MdSource {
+    fn from(source: FfiMdSource) -> Self {
+        match source {
+            FfiMdSource::Discussion => Self::Discussion,
+            FfiMdSource::File => Self::File,
+        }
+    }
+}
+
+/// Where Markdown text belongs: what its links, commit names and images resolve against.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct FfiMdContext {
+    #[uniffi(default)]
+    pub repo: Option<String>,
+    #[uniffi(default)]
+    pub git_ref: Option<String>,
+    #[uniffi(default)]
+    pub commit: Option<String>,
+    #[uniffi(default)]
+    pub base_dir: String,
+    #[uniffi(default)]
+    pub known_dirs: Vec<String>,
+    #[uniffi(default)]
+    pub commits_enabled: bool,
+    pub source: FfiMdSource,
+}
+
+impl From<FfiMdContext> for MdContext {
+    fn from(v: FfiMdContext) -> Self {
+        Self {
+            repo: v.repo,
+            git_ref: v.git_ref,
+            commit: v.commit,
+            base_dir: v.base_dir,
+            commits_enabled: v.commits_enabled,
+            known_dirs: v.known_dirs.into_iter().collect(),
+            source: v.source.into(),
+        }
+    }
+}
+
 /// Resolve article and README links in the same repository context as the other clients.
 #[allow(clippy::needless_pass_by_value, reason = "UniFFI arguments are owned")]
 #[uniffi::export]
 #[must_use]
-pub fn markdown_blocks(
-    text: String,
-    repo: Option<String>,
-    git_ref: Option<String>,
-    commit: Option<String>,
-    base_dir: String,
-    known_dirs: Vec<String>,
-    commits_enabled: bool,
-) -> Vec<FfiMdBlock> {
-    let ctx = MdContext {
-        repo,
-        git_ref,
-        commit,
-        base_dir,
-        commits_enabled,
-        known_dirs: known_dirs.into_iter().collect(),
-    };
-    parse_markdown(&text, &ctx)
+pub fn markdown_blocks(text: String, context: FfiMdContext) -> Vec<FfiMdBlock> {
+    parse_markdown(&text, &context.into())
         .into_iter()
         .map(Into::into)
         .collect()
@@ -240,12 +271,15 @@ mod tests {
     fn typed_links_never_treat_untrusted_schemes_as_external() {
         let blocks = markdown_blocks(
             "## History\n\nSee #7 or [code](main.rs#L3) and [bad](javascript:alert)".into(),
-            Some("repo".into()),
-            Some("topic".into()),
-            None,
-            "src".into(),
-            vec![],
-            true,
+            FfiMdContext {
+                repo: Some("repo".into()),
+                git_ref: Some("topic".into()),
+                commit: None,
+                base_dir: "src".into(),
+                known_dirs: vec![],
+                commits_enabled: true,
+                source: FfiMdSource::Discussion,
+            },
         );
         assert!(matches!(
             blocks.first(),
@@ -267,15 +301,47 @@ mod tests {
     }
 
     #[test]
+    fn only_file_text_flows_wrapped_lines() {
+        let first = |source| {
+            markdown_blocks(
+                "a code browser,\ncommits".into(),
+                FfiMdContext {
+                    repo: None,
+                    git_ref: None,
+                    commit: None,
+                    base_dir: String::new(),
+                    known_dirs: vec![],
+                    commits_enabled: false,
+                    source,
+                },
+            )
+            .into_iter()
+            .next()
+        };
+        for (source, want) in [
+            (FfiMdSource::File, "a code browser, commits"),
+            (FfiMdSource::Discussion, "a code browser,\ncommits"),
+        ] {
+            assert!(
+                matches!(first(source), Some(FfiMdBlock::Paragraph { parts })
+                    if matches!(parts.as_slice(), [part] if part.text == want))
+            );
+        }
+    }
+
+    #[test]
     fn images_reach_swift_with_their_commit_size_and_alt_text() {
         let blocks = markdown_blocks(
             "# <img src=\"logo.svg\" width=\"48\" alt=\"mark\"> name".into(),
-            Some("repo".into()),
-            Some("topic".into()),
-            Some("abc1234".into()),
-            "docs".into(),
-            vec![],
-            true,
+            FfiMdContext {
+                repo: Some("repo".into()),
+                git_ref: Some("topic".into()),
+                commit: Some("abc1234".into()),
+                base_dir: "docs".into(),
+                known_dirs: vec![],
+                commits_enabled: true,
+                source: FfiMdSource::File,
+            },
         );
         let [FfiMdBlock::Heading { parts, .. }] = blocks.as_slice() else {
             unreachable!("expected one heading");

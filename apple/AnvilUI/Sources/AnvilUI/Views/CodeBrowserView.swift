@@ -100,7 +100,7 @@ public struct CodeTreeView: View {
                             Divider().overlay(palette.line)
                             MarkdownBlockView(readme.content,
                                               scope: MarkdownScope(repo: repo, gitRef: tree.gitRef, commit: tree.commit,
-                                                                   commits: true, navigate: onNavigate),
+                                                                   commits: true, source: .file, navigate: onNavigate),
                                               baseDir: (readme.path as NSString).deletingLastPathComponent,
                                               knownDirs: sortedEntries.filter { $0.kind == "tree" }.map(\.path))
                         }
@@ -252,7 +252,7 @@ public struct CodeBlobView: View {
                         } else if rendered, let content = blob.content {
                             MarkdownBlockView(content,
                                               scope: MarkdownScope(repo: repo, gitRef: blob.gitRef, commit: blob.commit,
-                                                                   commits: true, navigate: onNavigate),
+                                                                   commits: true, source: .file, navigate: onNavigate),
                                               baseDir: (blob.path as NSString).deletingLastPathComponent)
                                 .anvilCard(palette)
                         } else if let content = blob.content {

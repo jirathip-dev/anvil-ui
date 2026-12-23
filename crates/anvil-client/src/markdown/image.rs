@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 use pulldown_cmark::{Event, Parser};
 
 use super::{
-    InlineCodeIndex, MAX_URL_LEN, MdContext, MdSpan, count_backticks, has_allowed_scheme,
-    is_unsafe_url_char, join_relative_path, starts_block, try_parse_fence,
+    InlineCodeIndex, MAX_URL_LEN, MdContext, MdSource, MdSpan, count_backticks, flow,
+    has_allowed_scheme, is_unsafe_url_char, join_relative_path, line_starts_block, try_parse_fence,
 };
 use crate::route::percent_decode;
 
@@ -55,7 +55,12 @@ struct Found<'a> {
     markup: Markup<'a>,
 }
 
-fn find_images<'a>(text: &'a str, until: usize, codes: &InlineCodeIndex) -> Vec<Found<'a>> {
+fn find_images<'a>(
+    text: &'a str,
+    until: usize,
+    codes: &InlineCodeIndex,
+    source: MdSource,
+) -> Vec<Found<'a>> {
     let mut out = Vec::new();
     let Some(block) = text.get(..until) else {
         return out;
@@ -73,7 +78,7 @@ fn find_images<'a>(text: &'a str, until: usize, codes: &InlineCodeIndex) -> Vec<
                     |&(close, len)| close + len,
                 );
             }
-            b'\n' if ends_text(block, next) => brackets.clear(),
+            b'\n' if ends_text(block, next, source) => brackets.clear(),
             b'!' if bytes.get(next) == Some(&b'[') => {
                 brackets.push((idx, true));
                 next = idx + 2;
@@ -107,13 +112,18 @@ fn find_images<'a>(text: &'a str, until: usize, codes: &InlineCodeIndex) -> Vec<
     out
 }
 
-fn ends_text(text: &str, line_start: usize) -> bool {
+fn ends_text(text: &str, line_start: usize, source: MdSource) -> bool {
     let line = text
         .get(line_start..)
         .and_then(|rest| rest.lines().next())
         .unwrap_or_default()
         .trim();
-    line.is_empty() || starts_block(line)
+    line.is_empty() || starts_block(line, source)
+}
+
+fn starts_block(trimmed: &str, source: MdSource) -> bool {
+    line_starts_block(trimmed, source)
+        || (source == MdSource::File && flow::opens_item(trimmed, None))
 }
 
 fn may_have_image(text: &str) -> bool {
@@ -162,15 +172,17 @@ struct BlockStart {
 struct ImageJoiner<'a> {
     plain: LineText<'a>,
     unquoted: LineText<'a>,
+    source: MdSource,
     group_end: usize,
     joined: Vec<Option<&'a str>>,
 }
 
 impl<'a> ImageJoiner<'a> {
-    fn new(lines: &[&'a str]) -> Self {
+    fn new(lines: &[&'a str], source: MdSource) -> Self {
         Self {
             plain: LineText::new(lines.to_vec()),
             unquoted: LineText::new(lines.iter().map(|line| without_quote(line)).collect()),
+            source,
             group_end: 0,
             joined: vec![None; lines.len()],
         }
@@ -223,7 +235,8 @@ impl<'a> ImageJoiner<'a> {
         let quoted = block.quoted;
         let block_end = self
             .end_of(block.line, |raw| {
-                ends_group(raw) || (starts_block(raw.trim()) && !(quoted && is_quote(raw)))
+                ends_group(raw)
+                    || (starts_block(raw.trim(), self.source) && !(quoted && is_quote(raw)))
             })
             .min(self.group_end);
         let view = if quoted { &self.unquoted } else { &self.plain };
@@ -234,7 +247,7 @@ impl<'a> ImageJoiner<'a> {
             .unwrap_or_default();
         let codes = InlineCodeIndex::build(text.get(..until).unwrap_or_default());
         let mut rest = None;
-        for found in find_images(text, until, &codes) {
+        for found in find_images(text, until, &codes, self.source) {
             let first = view.line_at(block.offset + found.start);
             let offset = block.offset + found.end;
             let last = view.line_at(offset - 1);
@@ -284,12 +297,12 @@ fn ends_group(line: &str) -> bool {
     line.is_empty() || line.starts_with("```") || line.starts_with("~~~")
 }
 
-pub(super) fn join_image_lines(input: &str) -> Cow<'_, str> {
+pub(super) fn join_image_lines(input: &str, source: MdSource) -> Cow<'_, str> {
     if !may_have_image(input) {
         return Cow::Borrowed(input);
     }
     let lines: Vec<&str> = input.lines().collect();
-    let mut joiner = ImageJoiner::new(&lines);
+    let mut joiner = ImageJoiner::new(&lines, source);
     joiner.join_all();
     if joiner.joined.iter().all(Option::is_none) {
         Cow::Borrowed(input)
@@ -308,7 +321,7 @@ impl ImageIndex {
         if !may_have_image(text) {
             return Self::default();
         }
-        let spans = find_images(text, text.len(), codes)
+        let spans = find_images(text, text.len(), codes, ctx.source)
             .into_iter()
             .map(|found| {
                 let (alt, source) = match found.markup {

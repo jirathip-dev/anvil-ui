@@ -1,7 +1,9 @@
 use crate::components::{Icon, icon};
 use std::collections::BTreeSet;
 
-use anvil_client::{Branch, Route, TreeEntry, format_count, format_size, plural};
+use anvil_client::{
+    Branch, MdContext, MdSource, Route, TreeEntry, format_count, format_size, plural,
+};
 use leptos::prelude::*;
 
 use crate::components::{Crumbs, MarkdownView, RefPicker};
@@ -166,9 +168,11 @@ fn render_tree_readme(
         .map(|e| e.path.clone())
         .collect();
     let base_dir = rd.path.rsplit_once('/').map_or("", |(dir, _)| dir);
-    let mc = ctx
-        .md_ctx(Some(repo), Some(current_ref), base_dir, known_dirs)
-        .at_commit(commit);
+    let mc = MdContext {
+        source: MdSource::File,
+        ..ctx.md_ctx(Some(repo), Some(current_ref), base_dir, known_dirs)
+    }
+    .at_commit(commit);
     let blob_href = Route::blob(repo, current_ref, &rd.path, None).to_href();
     Some(
         view! {
@@ -353,9 +357,11 @@ fn render_blob_content(
     (move || {
         let body = text_stored.get_value();
         if is_md && !raw_mode.get() {
-            let mc = ctx
-                .md_ctx(Some(&r_md), Some(&ref_md), &dir_md, BTreeSet::new())
-                .at_commit(&commit_md);
+            let mc = MdContext {
+                source: MdSource::File,
+                ..ctx.md_ctx(Some(&r_md), Some(&ref_md), &dir_md, BTreeSet::new())
+            }
+            .at_commit(&commit_md);
             view! { <div class="card"><MarkdownView text=body ctx=mc /></div> }.into_any()
         } else {
             render_code_table(&body, lang, target_line)
