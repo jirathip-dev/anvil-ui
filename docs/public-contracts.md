@@ -217,6 +217,20 @@ stream's reconnect backoff and publishes the answer through `AppState.capabiliti
 
 ## [`crates/anvil-desktop/src/model/updater.rs`](../crates/anvil-desktop/src/model/updater.rs)
 
+**`select_latest_desktop_release`**
+
+Picks the stable `build-<sha7>` release with macOS assets that has the newest `published_at`
+(`created_at` when that is missing), with ties going to the higher tag. GitHub does not promise any
+order for `/releases`, so array order is never used.
+
+**`check_for_update`**
+
+Reads every releases page (up to `MAX_RELEASE_PAGES`) before choosing. The chosen release is not
+offered when it was published before the running commit's first release, or when GitHub's compare API
+says its commit is the running commit or an ancestor of it. A running commit GitHub does not know
+(HTTP 404) has no ancestry to check, so the update is still offered. Any other compare failure is
+reported as a failed check.
+
 **`parse_team_identifier`**
 
 Extracts a non-empty Apple `TeamIdentifier` from `codesign -dvv` output (which `codesign`

@@ -31,6 +31,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The macOS app's updater picks the most recently published desktop build instead of the first one GitHub lists, and
+  never offers a build older than the one running (#85).
 - Code, Commits, Stats and Search no longer disappear after a fresh start or a dropped request on iOS, macOS
   and Web. A failed support check keeps the tabs you had and runs again until the server answers (#78).
 - Screens that were open before support was known now load as soon as the server answers on iOS. Branch protection

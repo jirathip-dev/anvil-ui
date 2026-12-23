@@ -5,6 +5,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use reqwest::StatusCode;
 use reqwest::header::{ACCEPT, USER_AGENT};
 use serde::Deserialize;
 
@@ -145,7 +146,30 @@ pub struct GitHubRelease {
     #[serde(default)]
     pub html_url: String,
     #[serde(default)]
+    pub published_at: Option<String>,
+    #[serde(default)]
+    pub created_at: Option<String>,
+    #[serde(default)]
     pub assets: Vec<ReleaseAsset>,
+}
+
+impl GitHubRelease {
+    #[must_use]
+    pub(crate) fn release_time(&self) -> Option<&str> {
+        [&self.published_at, &self.created_at]
+            .into_iter()
+            .filter_map(|t| t.as_deref())
+            .find(|t| is_github_timestamp(t))
+    }
+}
+
+fn is_github_timestamp(s: &str) -> bool {
+    let shape = b"0000-00-00T00:00:00Z";
+    s.len() == shape.len()
+        && s.bytes().zip(shape).all(|(b, want)| match want {
+            b'0' => b.is_ascii_digit(),
+            _ => b == *want,
+        })
 }
 
 /// Metadata for a downloadable macOS desktop update.
@@ -157,33 +181,51 @@ pub struct AvailableUpdate {
     pub asset_url: String,
     pub sums_url: String,
     pub html_url: String,
+    pub released_at: Option<String>,
 }
 
 #[must_use]
 pub(crate) fn select_latest_desktop_release(releases: &[GitHubRelease]) -> Option<AvailableUpdate> {
-    for rel in releases {
-        if rel.draft || rel.prerelease || extract_build_sha(&rel.tag_name).is_none() {
-            continue;
-        }
-        let asset_name = macos_app_asset_name(&rel.tag_name);
-        let Some(asset) = rel.assets.iter().find(|a| a.name == asset_name) else {
-            continue;
-        };
-        let Some(sums) = rel.assets.iter().find(|a| a.name == SHA256SUMS_ASSET) else {
-            continue;
-        };
-        let commitish = (!rel.target_commitish.trim().is_empty())
-            .then(|| rel.target_commitish.trim().to_owned());
-        return Some(AvailableUpdate {
-            tag: rel.tag_name.clone(),
-            target_commitish: commitish,
-            asset_name,
-            asset_url: asset.browser_download_url.clone(),
-            sums_url: sums.browser_download_url.clone(),
-            html_url: rel.html_url.clone(),
-        });
+    releases
+        .iter()
+        .filter_map(desktop_update)
+        .max_by(|a, b| (&a.released_at, &a.tag).cmp(&(&b.released_at, &b.tag)))
+}
+
+fn desktop_update(rel: &GitHubRelease) -> Option<AvailableUpdate> {
+    if rel.draft || rel.prerelease {
+        return None;
     }
-    None
+    extract_build_sha(&rel.tag_name)?;
+    let asset_name = macos_app_asset_name(&rel.tag_name);
+    let asset = rel.assets.iter().find(|a| a.name == asset_name)?;
+    let sums = rel.assets.iter().find(|a| a.name == SHA256SUMS_ASSET)?;
+    let commitish = rel.target_commitish.trim();
+    Some(AvailableUpdate {
+        tag: rel.tag_name.clone(),
+        target_commitish: (!commitish.is_empty()).then(|| commitish.to_owned()),
+        asset_name,
+        asset_url: asset.browser_download_url.clone(),
+        sums_url: sums.browser_download_url.clone(),
+        html_url: rel.html_url.clone(),
+        released_at: rel.release_time().map(str::to_owned),
+    })
+}
+
+#[must_use]
+pub(crate) fn installed_release_time<'a>(
+    releases: &'a [GitHubRelease],
+    current: &BuildInfo,
+) -> Option<&'a str> {
+    releases
+        .iter()
+        .filter(|rel| {
+            !rel.draft
+                && compare_release(current, &rel.tag_name, Some(&rel.target_commitish))
+                    == UpdateComparison::UpToDate
+        })
+        .filter_map(GitHubRelease::release_time)
+        .min()
 }
 
 #[must_use]
@@ -499,24 +541,29 @@ fn has_next_page_link(headers: &reqwest::header::HeaderMap) -> bool {
         })
 }
 
-pub(crate) async fn check_for_update(cfg: &UpdaterConfig) -> Result<CheckOutcome, String> {
-    let client = build_check_client()?;
+async fn github_get(
+    client: &reqwest::Client,
+    cfg: &UpdaterConfig,
+    path: &str,
+) -> Result<reqwest::Response, String> {
     let base = cfg.api_base.trim_end_matches('/');
-    let ua = format!("anvil-desktop/{}", cfg.current.version);
-    let mut candidate = None;
+    client
+        .get(format!("{base}/repos/{}/{path}", cfg.repo))
+        .header(ACCEPT, "application/vnd.github+json")
+        .header(USER_AGENT, format!("anvil-desktop/{}", cfg.current.version))
+        .send()
+        .await
+        .map_err(|e| format!("release check failed: {e}"))
+}
 
+async fn fetch_releases(
+    client: &reqwest::Client,
+    cfg: &UpdaterConfig,
+) -> Result<Vec<GitHubRelease>, String> {
+    let mut all = Vec::new();
     for page in 1..=MAX_RELEASE_PAGES {
-        let url = format!(
-            "{base}/repos/{}/releases?per_page={RELEASES_PAGE_SIZE}&page={page}",
-            cfg.repo
-        );
-        let resp = client
-            .get(&url)
-            .header(ACCEPT, "application/vnd.github+json")
-            .header(USER_AGENT, &ua)
-            .send()
-            .await
-            .map_err(|e| format!("release check failed: {e}"))?;
+        let path = format!("releases?per_page={RELEASES_PAGE_SIZE}&page={page}");
+        let resp = github_get(client, cfg, &path).await?;
         let status = resp.status();
         if !status.is_success() {
             return Err(format!("GitHub Releases returned HTTP {status}"));
@@ -528,29 +575,74 @@ pub(crate) async fn check_for_update(cfg: &UpdaterConfig) -> Result<CheckOutcome
             .map_err(|e| format!("reading releases response: {e}"))?;
         let releases: Vec<GitHubRelease> =
             serde_json::from_slice(&bytes).map_err(|e| format!("parsing releases JSON: {e}"))?;
-
-        if let Some(found) = select_latest_desktop_release(&releases) {
-            candidate = Some(found);
-            break;
-        }
-        if releases.is_empty() || (!has_next && releases.len() < RELEASES_PAGE_SIZE) {
+        let last = releases.is_empty() || (!has_next && releases.len() < RELEASES_PAGE_SIZE);
+        all.extend(releases);
+        if last {
             break;
         }
     }
+    Ok(all)
+}
 
-    let Some(candidate) = candidate else {
+#[derive(Deserialize)]
+struct CommitComparison {
+    status: String,
+}
+
+async fn is_ancestor_of_running(
+    client: &reqwest::Client,
+    cfg: &UpdaterConfig,
+    release_tag: &str,
+) -> Result<bool, String> {
+    let Some(running) = cfg.current.commit_sha.as_deref() else {
+        return Ok(false);
+    };
+    let path = format!("compare/{running}...{release_tag}?per_page=1&page=2");
+    let resp = github_get(client, cfg, &path).await?;
+    let status = resp.status();
+    if status == StatusCode::NOT_FOUND {
+        return Ok(false);
+    }
+    if !status.is_success() {
+        return Err(format!("GitHub compare returned HTTP {status}"));
+    }
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| format!("reading compare response: {e}"))?;
+    let comparison: CommitComparison =
+        serde_json::from_slice(&bytes).map_err(|e| format!("parsing compare JSON: {e}"))?;
+    Ok(matches!(comparison.status.as_str(), "behind" | "identical"))
+}
+
+pub(crate) async fn check_for_update(cfg: &UpdaterConfig) -> Result<CheckOutcome, String> {
+    let client = build_check_client()?;
+    let releases = fetch_releases(&client, cfg).await?;
+    let Some(candidate) = select_latest_desktop_release(&releases) else {
         return Ok(CheckOutcome::UpToDate { latest_tag: None });
     };
-    match compare_release(
+    if compare_release(
         &cfg.current,
         &candidate.tag,
         candidate.target_commitish.as_deref(),
-    ) {
-        UpdateComparison::UpToDate => Ok(CheckOutcome::UpToDate {
+    ) == UpdateComparison::UpToDate
+    {
+        return Ok(CheckOutcome::UpToDate {
             latest_tag: Some(candidate.tag),
-        }),
-        UpdateComparison::UpdateAvailable => Ok(CheckOutcome::Available(candidate)),
+        });
     }
+
+    let predates_installed = candidate
+        .released_at
+        .as_deref()
+        .zip(installed_release_time(&releases, &cfg.current))
+        .is_some_and(|(offered, installed)| offered < installed);
+    if predates_installed || is_ancestor_of_running(&client, cfg, &candidate.tag).await? {
+        return Ok(CheckOutcome::UpToDate {
+            latest_tag: cfg.current.build_tag.clone(),
+        });
+    }
+    Ok(CheckOutcome::Available(candidate))
 }
 
 async fn send_download(

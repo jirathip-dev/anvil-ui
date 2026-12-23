@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use axum::extract::Query;
+use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
 use serde::Deserialize;
@@ -18,9 +19,9 @@ use super::updater::{
     APP_BUNDLE_NAME, APP_EXECUTABLE_NAME, AvailableUpdate, BuildInfo, CheckOutcome, GitHubRelease,
     InstallStage, ReleaseAsset, SHA256SUMS_ASSET, UpdateComparison, UpdateState, UpdaterConfig,
     check_for_update, check_team_id_match, compare_release, current_app_bundle_path,
-    download_verify_and_swap, extract_build_sha, macos_app_asset_name, map_check_outcome,
-    parse_sha256sums, parse_team_identifier, select_latest_desktop_release, shas_match,
-    should_run_startup_update_check, swap_app_bundle_with, validate_tar_entries,
+    download_verify_and_swap, extract_build_sha, installed_release_time, macos_app_asset_name,
+    map_check_outcome, parse_sha256sums, parse_team_identifier, select_latest_desktop_release,
+    shas_match, should_run_startup_update_check, swap_app_bundle_with, validate_tar_entries,
     verify_sha256sums_bytes, verify_sha256sums_file,
 };
 
@@ -157,6 +158,8 @@ fn fake_release(tag: &str, draft: bool, prerelease: bool, assets: &[&str]) -> Gi
         draft,
         prerelease,
         html_url: format!("https://example.test/rel/{tag}"),
+        published_at: None,
+        created_at: None,
         assets: assets
             .iter()
             .map(|name| ReleaseAsset {
@@ -217,6 +220,89 @@ fn select_latest_desktop_release_skips_milestones_drafts_prereleases_and_web_onl
     );
     let only_milestone = releases.get(..1).unwrap_or_default();
     assert_eq!(select_latest_desktop_release(only_milestone), None);
+}
+
+fn desktop_release(tag: &str, published_at: &str) -> GitHubRelease {
+    GitHubRelease {
+        published_at: Some(published_at.to_owned()),
+        ..fake_release(
+            tag,
+            false,
+            false,
+            &[&macos_app_asset_name(tag), SHA256SUMS_ASSET],
+        )
+    }
+}
+
+fn selected_tag(releases: &[GitHubRelease]) -> Option<String> {
+    select_latest_desktop_release(releases).map(|u| u.tag)
+}
+
+#[test]
+fn select_latest_desktop_release_goes_by_publish_time_not_array_order() {
+    let older = desktop_release("build-f791379", "2026-12-21T00:06:56Z");
+    let middle = desktop_release("build-665f6ec", "2026-12-21T06:30:16Z");
+    let newer = desktop_release("build-5f3a129", "2026-12-21T07:30:07Z");
+    assert_eq!(
+        selected_tag(&[older.clone(), newer.clone()]).as_deref(),
+        Some("build-5f3a129")
+    );
+
+    let web_only = GitHubRelease {
+        published_at: Some("2026-12-22T23:47:39Z".to_owned()),
+        ..fake_release(
+            "build-365235d",
+            false,
+            false,
+            &["anvil-ui-dist.tar.gz", SHA256SUMS_ASSET],
+        )
+    };
+    assert_eq!(
+        selected_tag(&[web_only, older, middle, newer]).as_deref(),
+        Some("build-5f3a129")
+    );
+}
+
+#[test]
+fn select_latest_desktop_release_falls_back_to_created_at_and_breaks_ties_by_tag() {
+    let published = desktop_release("build-aaaaaaa", "2026-12-21T06:00:00Z");
+    let created_only = GitHubRelease {
+        published_at: None,
+        created_at: Some("2026-12-21T07:00:00Z".to_owned()),
+        ..desktop_release("build-bbbbbbb", "")
+    };
+    let malformed = desktop_release("build-fffffff", "tomorrow");
+    assert_eq!(
+        selected_tag(&[malformed, published.clone(), created_only]).as_deref(),
+        Some("build-bbbbbbb")
+    );
+
+    let tied = desktop_release("build-ccccccc", "2026-12-21T06:00:00Z");
+    for pair in [[published.clone(), tied.clone()], [tied, published]] {
+        assert_eq!(selected_tag(&pair).as_deref(), Some("build-ccccccc"));
+    }
+}
+
+#[test]
+fn installed_release_time_is_the_first_publish_of_the_running_commit() {
+    let milestone = GitHubRelease {
+        tag_name: "v0.2.0".to_owned(),
+        target_commitish: "abc1234567890".to_owned(),
+        ..desktop_release("build-abc1234", "2026-12-22T00:00:00Z")
+    };
+    let releases = [
+        milestone,
+        desktop_release("build-abc1234", "2026-12-20T00:00:00Z"),
+        desktop_release("build-def5678", "2026-12-19T00:00:00Z"),
+    ];
+    let installed = |sha: &str, tag: &str| {
+        installed_release_time(&releases, &build_cfg("", sha, tag).current).map(str::to_owned)
+    };
+    assert_eq!(
+        installed("abc1234567890", "v0.2.0").as_deref(),
+        Some("2026-12-20T00:00:00Z")
+    );
+    assert_eq!(installed("9999999", "build-9999999"), None);
 }
 
 #[test]
@@ -644,6 +730,121 @@ fn check_for_update_pages_past_many_prereleases_to_find_stable_release() {
     });
 }
 
+async fn check_against(
+    releases: Vec<serde_json::Value>,
+    compare: (StatusCode, &'static str),
+    running_sha: &str,
+) -> Option<Result<CheckOutcome, String>> {
+    let listener = TcpListener::bind("127.0.0.1:0").await.ok()?;
+    let base = format!("http://{}", listener.local_addr().ok()?);
+    let releases = Arc::new(releases);
+    let app = Router::new()
+        .route(
+            "/repos/jirathip-dev/anvil-ui/releases",
+            get(move |Query(q): Query<ReleasesPageQuery>| {
+                let items = Arc::clone(&releases);
+                async move {
+                    let per_page = q.per_page.unwrap_or(30);
+                    let start = (q.page.unwrap_or(1) - 1) * per_page;
+                    let page: Vec<_> = items.iter().skip(start).take(per_page).cloned().collect();
+                    Json(page)
+                }
+            }),
+        )
+        .route(
+            "/repos/jirathip-dev/anvil-ui/compare/{range}",
+            get(move || async move { (compare.0, Json(json!({ "status": compare.1 }))) }),
+        );
+    let server = tokio::spawn(async move {
+        drop(axum::serve(listener, app).await);
+    });
+    let tag = format!("build-{running_sha}");
+    let outcome = check_for_update(&build_cfg(&base, running_sha, &tag)).await;
+    server.abort();
+    Some(outcome)
+}
+
+fn release_json(tag: &str, published_at: &str, prerelease: bool) -> serde_json::Value {
+    json!({
+        "tag_name": tag,
+        "prerelease": prerelease,
+        "published_at": published_at,
+        "assets": [
+            { "name": macos_app_asset_name(tag), "browser_download_url": "https://example.test/app" },
+            { "name": SHA256SUMS_ASSET, "browser_download_url": "https://example.test/sums" }
+        ]
+    })
+}
+
+fn offered_tag(outcome: Option<Result<CheckOutcome, String>>) -> Result<Option<String>, String> {
+    match outcome.ok_or("fake server did not start")?? {
+        CheckOutcome::Available(update) => Ok(Some(update.tag)),
+        CheckOutcome::UpToDate { .. } => Ok(None),
+    }
+}
+
+#[test]
+fn check_for_update_finds_a_newer_release_on_a_later_page() -> Result<(), String> {
+    let rt = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
+    let mut releases = vec![release_json("build-f791379", "2026-12-21T00:06:56Z", false)];
+    releases.extend((0..110).map(|i| {
+        release_json(
+            &format!("build-staging-{i:07x}"),
+            "2026-12-21T05:00:00Z",
+            true,
+        )
+    }));
+    releases.push(release_json("build-5f3a129", "2026-12-21T07:30:07Z", false));
+    let outcome = rt.block_on(check_against(
+        releases,
+        (StatusCode::OK, "ahead"),
+        "abc1234",
+    ));
+    assert_eq!(offered_tag(outcome)?.as_deref(), Some("build-5f3a129"));
+    Ok(())
+}
+
+#[test]
+fn check_for_update_never_offers_an_older_or_ancestor_release() -> Result<(), String> {
+    let rt = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
+    let candidate = release_json("build-f791379", "2026-12-21T00:06:56Z", false);
+    let mut installed = release_json("build-365235d", "2026-12-22T23:47:39Z", false);
+    if let Some(assets) = installed.get_mut("assets") {
+        *assets = json!([]);
+    }
+
+    let older = rt.block_on(check_against(
+        vec![candidate.clone(), installed],
+        (StatusCode::OK, "diverged"),
+        "365235d",
+    ));
+    assert_eq!(
+        older,
+        Some(Ok(CheckOutcome::UpToDate {
+            latest_tag: Some("build-365235d".to_owned())
+        }))
+    );
+
+    for (compare, offered) in [
+        ((StatusCode::OK, "behind"), None),
+        ((StatusCode::OK, "identical"), None),
+        ((StatusCode::OK, "ahead"), Some("build-f791379")),
+        ((StatusCode::OK, "diverged"), Some("build-f791379")),
+        ((StatusCode::NOT_FOUND, ""), Some("build-f791379")),
+    ] {
+        let outcome = rt.block_on(check_against(vec![candidate.clone()], compare, "abc1234"));
+        assert_eq!(offered_tag(outcome)?.as_deref(), offered, "{compare:?}");
+    }
+
+    let failed = rt.block_on(check_against(
+        vec![candidate],
+        (StatusCode::FORBIDDEN, ""),
+        "abc1234",
+    ));
+    assert!(matches!(failed, Some(Err(_))));
+    Ok(())
+}
+
 #[test]
 fn startup_update_check_skips_dev_and_non_bundle_builds() {
     let release_build = BuildInfo {
@@ -689,6 +890,7 @@ fn silent_check_does_not_clobber_manual_check_state() {
         asset_url: "https://example.test/app.tar.gz".to_owned(),
         sums_url: "https://example.test/SHA256SUMS".to_owned(),
         html_url: "https://example.test/rel".to_owned(),
+        released_at: None,
     };
 
     assert_eq!(
