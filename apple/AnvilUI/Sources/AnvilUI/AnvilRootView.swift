@@ -87,6 +87,7 @@ public struct AnvilRootView: View {
             .environment(\.anvilPalette, palette)
             .preferredColorScheme(store.preferences.scheme.preferredColorScheme)
         }
+        .environment(store)
         .task {
             guard !hasConnected else { return }
             hasConnected = true

@@ -465,6 +465,11 @@ async fn stream_once_wasm(
     Ok(outcome)
 }
 
+pub(crate) async fn sleep_ms(delay_ms: u64) {
+    let (_keep, mut never) = watch::channel(false);
+    let _elapsed = sleep_ms_or_cancel(delay_ms, &mut never).await;
+}
+
 async fn sleep_ms_or_cancel(delay_ms: u64, cancel: &mut watch::Receiver<bool>) -> bool {
     let Some(window) = web_sys::window() else {
         return false;

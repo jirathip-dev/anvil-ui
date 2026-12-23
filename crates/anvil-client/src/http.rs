@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -15,6 +16,8 @@ use crate::error::ClientError;
 use crate::helpers::{
     MergeConfirmation, PromotionPair, PromotionStep, build_promotion_pr_request, open_promotion_pr,
 };
+use crate::image::{ImageCache, SvgImage};
+use crate::markdown::MdImage;
 use crate::models::{
     BASE_CAPABILITIES, Blob, Branch, BranchProtection, Capabilities, CheckRun, CommitDetail,
     CommitLog, CommitSummary, Compare, CreateIssueRequest, CreatePrRequest, ForgeEvent,
@@ -40,6 +43,21 @@ const REFUSAL_READ_BUDGET: Duration = Duration::from_secs(5);
 #[cfg(target_arch = "wasm32")]
 pub(crate) const REFUSAL_READ_BUDGET_MS: u64 = 5_000;
 const MAX_PLAIN_ERROR_CHARS: usize = 512;
+
+enum Probe {
+    Decided(bool),
+    Missing,
+    Failed,
+}
+
+impl Probe {
+    const fn decided(self) -> Option<bool> {
+        match self {
+            Self::Decided(found) => Some(found),
+            Self::Missing | Self::Failed => None,
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(crate) enum HttpMethod {
@@ -133,6 +151,7 @@ pub struct AnvilClient {
     retry_base: Duration,
     retry_max: Duration,
     max_body_bytes: usize,
+    images: ImageCache,
 }
 
 impl std::fmt::Debug for AnvilClient {
@@ -176,6 +195,7 @@ impl AnvilClient {
             retry_base,
             retry_max,
             max_body_bytes: config.max_body_bytes.max(1024),
+            images: ImageCache::default(),
         })
     }
 
@@ -246,16 +266,38 @@ impl AnvilClient {
         self.get_json("/health").await
     }
 
-    /// Detects server capabilities from `/api/v1/health` `features`, falling back to route probing (`browse` and `protection`) against up to three repositories, matching `dist/@/api/caps.js`.
+    /// Detects server capabilities from `/api/v1/health` `features`, falling back to probing `browse`, `protection` and `stats` against up to three of `repos` (loaded first when empty).
     pub async fn detect_capabilities(&self, repos: &[RepoInfo]) -> Capabilities {
+        self.recheck_capabilities(&Capabilities::undecided(), repos)
+            .await
+    }
+
+    /// Repeats [`Self::detect_capabilities`] for the features `known` left unknown and keeps every answer it already has.
+    pub async fn recheck_capabilities(
+        &self,
+        known: &Capabilities,
+        repos: &[RepoInfo],
+    ) -> Capabilities {
         if let Some(caps) = self.health_capabilities().await {
             return caps;
         }
-        let (browse, protection) = self.probe_missing_caps(repos, None, None).await;
-        caps_from_flags(browse, protection)
+        let repos = self.repos_to_probe(Some(repos)).await;
+        let stats_fut = async {
+            match known.answer("stats") {
+                None => self.probe_stats(&repos).await,
+                decided => decided,
+            }
+        };
+        let ((browse, protection), stats) = tokio::join!(
+            self.probe_missing_caps(&repos, known.answer("browse"), known.answer("protection")),
+            stats_fut,
+        );
+        let mut caps = probed_caps(browse, protection);
+        caps.settle("stats", stats);
+        caps.or_known(known)
     }
 
-    /// Detects server capabilities from `/api/v1/health` `features`, probing `prefer_repo` first (avoiding `/api/v1/repos` on single-repo deep links) and falling back to `cached_repos` or `list_repos()` only when `/health` omits `features` and the preferred repo is inconclusive.
+    /// Detects `browse` and `protection`, probing `prefer_repo` first (avoiding `/api/v1/repos` on single-repo deep links) and falling back to `cached_repos` or `list_repos()` when it is inconclusive; `stats` stays unknown until [`Self::detect_stats_for`].
     pub async fn detect_capabilities_for(
         &self,
         prefer_repo: Option<&str>,
@@ -265,30 +307,23 @@ impl AnvilClient {
             return caps;
         }
 
-        let (mut browse_res, mut prot_res) = match prefer_repo.filter(|r| !r.is_empty()) {
+        let (mut browse, mut protection) = match prefer_repo.filter(|r| !r.is_empty()) {
             Some(repo) => {
-                tokio::join!(
+                let (b, p) = tokio::join!(
                     self.probe_one(repo, false, || self.list_branches(repo)),
                     self.probe_one(repo, false, || self.get_protection(repo)),
-                )
+                );
+                (b.decided(), p.decided())
             }
             None => (None, None),
         };
 
-        if browse_res.is_none() || prot_res.is_none() {
-            let fetched;
-            let repos = if let Some(list) = cached_repos {
-                list
-            } else {
-                fetched = self.list_repos().await.unwrap_or_default();
-                &fetched
-            };
-            let (b, p) = self.probe_missing_caps(repos, browse_res, prot_res).await;
-            browse_res = Some(b);
-            prot_res = Some(p);
+        if browse.is_none() || protection.is_none() {
+            let repos = self.repos_to_probe(cached_repos).await;
+            (browse, protection) = self.probe_missing_caps(&repos, browse, protection).await;
         }
 
-        caps_from_flags(browse_res == Some(true), prot_res == Some(true))
+        probed_caps(browse, protection)
     }
 
     async fn health_capabilities(&self) -> Option<Capabilities> {
@@ -299,73 +334,67 @@ impl AnvilClient {
         Some(Capabilities::new(features, true))
     }
 
+    async fn repos_to_probe<'a>(&self, cached: Option<&'a [RepoInfo]>) -> Cow<'a, [RepoInfo]> {
+        match cached.filter(|list| !list.is_empty()) {
+            Some(list) => Cow::Borrowed(list),
+            None => Cow::Owned(self.list_repos().await.unwrap_or_default()),
+        }
+    }
+
     async fn probe_missing_caps(
         &self,
         repos: &[RepoInfo],
-        browse_res: Option<bool>,
-        prot_res: Option<bool>,
-    ) -> (bool, bool) {
+        browse: Option<bool>,
+        protection: Option<bool>,
+    ) -> (Option<bool>, Option<bool>) {
         let browse_fut = async {
-            match browse_res {
-                Some(val) => val,
-                None => {
-                    self.probe_route(repos, false, |r| async move {
-                        self.list_branches(&r.name).await
-                    })
-                    .await
-                }
+            if browse.is_some() {
+                return browse;
             }
+            self.probe_route(repos, false, |r| async move {
+                self.list_branches(&r.name).await
+            })
+            .await
         };
-        let prot_fut = async {
-            match prot_res {
-                Some(val) => val,
-                None => {
-                    self.probe_route(repos, false, |r| async move {
-                        self.get_protection(&r.name).await
-                    })
-                    .await
-                }
+        let protection_fut = async {
+            if protection.is_some() {
+                return protection;
             }
+            self.probe_route(repos, false, |r| async move {
+                self.get_protection(&r.name).await
+            })
+            .await
         };
-        tokio::join!(browse_fut, prot_fut)
+        tokio::join!(browse_fut, protection_fut)
     }
 
-    /// Probes whether `/stats` is available on the server (tries up to three repos, skipping 404s because empty repos also return 404).
-    pub async fn detect_stats(&self, repos: &[RepoInfo], caps: &Capabilities) -> bool {
-        if caps.is_listed() || caps.supports_stats() {
-            return caps.supports_stats();
-        }
+    async fn probe_stats(&self, repos: &[RepoInfo]) -> Option<bool> {
         self.probe_route(repos, true, |r| async move {
             self.get_stats(&r.name, Some(&r.default_branch)).await
         })
         .await
     }
 
-    /// Lazy variant of [`Self::detect_stats`] that checks `prefer_repo` before touching `/repos`.
+    /// Detects whether `/stats` is available, checking `prefer_repo` before touching `/repos`; `None` means the check could not decide.
     pub async fn detect_stats_for(
         &self,
         prefer_repo: Option<&str>,
         cached_repos: Option<&[RepoInfo]>,
         caps: &Capabilities,
-    ) -> bool {
+    ) -> Option<bool> {
         if caps.is_listed() || caps.supports_stats() {
-            return caps.supports_stats();
+            return Some(caps.supports_stats());
         }
         if let Some(repo) = prefer_repo.filter(|r| !r.is_empty())
             && let Some(found) = self
                 .probe_one(repo, true, || self.get_stats(repo, None))
                 .await
+                .decided()
         {
-            return found;
+            return Some(found);
         }
-        let fetched;
-        let repos = if let Some(list) = cached_repos {
-            list
-        } else {
-            fetched = self.list_repos().await.unwrap_or_default();
-            &fetched
-        };
-        self.detect_stats(repos, caps).await
+        let repos = self.repos_to_probe(cached_repos).await;
+        self.probe_stats(&repos).await
     }
 
     async fn probe_one<T, Fut>(
@@ -373,20 +402,19 @@ impl AnvilClient {
         repo: &str,
         next_on_404: bool,
         call: impl FnOnce() -> Fut,
-    ) -> Option<bool>
+    ) -> Probe
     where
         Fut: std::future::Future<Output = Result<T, ClientError>>,
     {
         match call().await {
-            Err(ClientError::Http { status: 404, .. }) => {
-                if !next_on_404 && self.list_prs(repo, true).await.is_ok() {
-                    Some(false)
-                } else {
-                    None
-                }
-            }
-            Ok(_) | Err(ClientError::Http { .. }) => Some(true),
-            Err(_) => Some(false),
+            Err(ClientError::Http { status: 404, .. }) if next_on_404 => Probe::Missing,
+            Err(ClientError::Http { status: 404, .. }) => match self.list_prs(repo, true).await {
+                Ok(_) => Probe::Decided(false),
+                Err(ClientError::Http { .. }) => Probe::Missing,
+                Err(_) => Probe::Failed,
+            },
+            Ok(_) | Err(ClientError::Http { .. }) => Probe::Decided(true),
+            Err(_) => Probe::Failed,
         }
     }
 
@@ -395,16 +423,30 @@ impl AnvilClient {
         repos: &'a [RepoInfo],
         next_on_404: bool,
         call: impl Fn(&'a RepoInfo) -> Fut,
-    ) -> bool
+    ) -> Option<bool>
     where
         Fut: std::future::Future<Output = Result<T, ClientError>>,
     {
         for repo in repos.iter().take(CAP_PROBE_LIMIT) {
-            if let Some(decided) = self.probe_one(&repo.name, next_on_404, || call(repo)).await {
-                return decided;
+            match self.probe_one(&repo.name, next_on_404, || call(repo)).await {
+                Probe::Decided(found) => return Some(found),
+                Probe::Failed => return None,
+                Probe::Missing => {}
             }
         }
-        false
+        (next_on_404 && !repos.is_empty()).then_some(false)
+    }
+
+    /// Waits before capability recheck number `attempt`, backing off like the live stream.
+    pub async fn capability_recheck_pause(&self, attempt: u32) {
+        let delay = self
+            .retry_base
+            .saturating_mul(2_u32.saturating_pow(attempt))
+            .min(self.retry_max);
+        #[cfg(not(target_arch = "wasm32"))]
+        tokio::time::sleep(delay).await;
+        #[cfg(target_arch = "wasm32")]
+        crate::http_wasm::sleep_ms(u64::try_from(delay.as_millis()).unwrap_or(u64::MAX)).await;
     }
 
     /// `GET /api/v1/repos`.
@@ -825,6 +867,20 @@ impl AnvilClient {
     pub async fn get_blob(&self, repo: &str, ref_and_path: &str) -> Result<Blob, ClientError> {
         let path = format!("{}/blob/{}", repo_prefix(repo)?, encode_path(ref_and_path)?);
         self.get_json(&path).await
+    }
+
+    /// Loads a Markdown image from its repository; an error means the caller shows the alt text.
+    pub async fn get_image(&self, image: &MdImage) -> Result<Arc<SvgImage>, ClientError> {
+        if let Some(known) = self.images.get(image) {
+            return known;
+        }
+        let rest = format!("{}/{}", image.git_ref, image.path);
+        let result = match self.get_blob(&image.repo, &rest).await {
+            Ok(blob) => SvgImage::try_from(&blob).map(Arc::new),
+            Err(err) => Err(err),
+        };
+        self.images.put(image, &result);
+        result
     }
 
     /// `GET /api/v1/repos/{repo}/commits/{*git_ref}?limit={limit}&skip={skip}`.
@@ -1504,14 +1560,10 @@ pub fn encode_path(raw: &str) -> Result<String, ClientError> {
     Ok(encoded.join("/"))
 }
 
-fn caps_from_flags(browse: bool, protection: bool) -> Capabilities {
-    let mut caps = Capabilities::default();
-    if browse {
-        caps = caps.with("browse");
-    }
-    if protection {
-        caps = caps.with("protection");
-    }
+fn probed_caps(browse: Option<bool>, protection: Option<bool>) -> Capabilities {
+    let mut caps = Capabilities::undecided();
+    caps.settle("browse", browse);
+    caps.settle("protection", protection);
     caps
 }
 

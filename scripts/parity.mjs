@@ -59,6 +59,10 @@ export function checkAdapters(source=read) {
   needs(web+"views/pr_new.rs",/CreatePrRequest::from_fields\(/,/\.create_pr\(/);
   needs(web+"views/pr.rs",/can_request_merge\(/,/\.display_state\(\)/,/check_note\(/,/check_warning\(/,/\bpr_timeline\(/,/Working runs=/,/\.update_pr\(/,/UpdatePrRequest::from_edits\(/,/PR_TIMELINE_EVENT_LIMIT/);
   needs(web+"views/code.rs",/render_source\(/);
+  for(const [view,file] of [[web+"views/code.rs",/MdSource::File/g],[gpui+"code.rs",/MdSource::File/g],[swift+"Views/CodeBrowserView.swift",/source: \.file/g]]){
+    assert.equal(src(view).match(file)?.length,2,view+" must render the README and Markdown files as files");
+  }
+  assert.match(css,/\.md :is\(p,li\)\{white-space:pre-line\}/,"web must show deliberate Markdown breaks");
   needs(ffi+"helpers.rs",/pr_timeline_for_head\(/,/code_runs\(/,/check_active\(/,/check_note\(/,/CreatePrRequest::from_fields\(/,/UpdatePrRequest::from_edits\(/);
   needs(ffi+"markdown.rs",/parse_markdown\(/,/Route::from_md_link\(/,/display::\{/);
   needs(ffi+"helpers.rs",/check_caption\(/,/label_caption\(/);
@@ -66,13 +70,22 @@ export function checkAdapters(source=read) {
   needs(web+"views/prs.rs",/check_caption\(/,/<WorkRow /);
   needs(web+"views/issues.rs",/label_caption\(/,/<WorkRow /);
   needs(gpui+"markdown.rs",/display::\{/,/InteractiveText::new/,/span\.emphasis\.bold/);
+  needs(core+"http.rs",/SvgImage::try_from\(/);
+  needs(web+"components.rs",/\.get_image\(/,/svg\.data_url\(\)/,/on:error=/,/\.at_commit\(fctx\.commit\)/);
+  needs(web+"views/pr.rs",/commit=head_sha/);
+  needs(gpui+"images.rs",/\.load_image\(/,/svg\.drawn_size\(/);
+  needs(ffi+"client.rs",/client\.get_image\(/);
+  needs(swift+"Theme/MarkdownImage.swift",/allowsContentJavaScript = false/,/default-src 'none'/);
+  needs(swift+"Theme/Markdown.swift",/drawImage\(/,/gitRef: pr\.headBranch, commit: pr\.headSha/,/defaultBranch/);
+  needs(swift+"Views/IssueDetailView.swift",/markdownScope\(repo: repo, navigate: onNavigate\)/);
+  needs(swift+"Views/DiffViewerView.swift",/MarkdownBlockView\(comment\.body, scope: scope\)/);
   needs(gpui+"prs.rs",/check_caption\(/,/work_title\(/);
   needs(gpui+"issues.rs",/label_caption\(/,/work_title\(/);
   needs(swift+"Views/PullRequestsView.swift",/WorkRow\(/,/checkCaption\(/);
   needs(swift+"Views/IssuesView.swift",/WorkRow\(/,/labelCaption\(/);
   needs(swift+"Views/SheetEdits.swift",/interactiveDismissDisabled\(/,/presentationControllerDidAttemptToDismiss/);
   needs(swift+"Views/PullRequestsView.swift",/validatePrForm\(/,/CheckActivity\(/,/Metrics\.row/,/Metrics\.inline/);
-  needs(swift+"Views/PullRequestDetailView.swift",/pullTimeline\(/,/Metrics\.sheet/,/checkStatusNote\(/,/CheckActivity\(/,/pr\.displayState == "draft"/,/pr\.displayState == "open"/,/validatePrEdit\(/,/gitRef: pr\.headBranch/);
+  needs(swift+"Views/PullRequestDetailView.swift",/pullTimeline\(/,/Metrics\.sheet/,/checkStatusNote\(/,/CheckActivity\(/,/pr\.displayState == "draft"/,/pr\.displayState == "open"/,/validatePrEdit\(/,/markdownScope\(pr: pr, navigate: onNavigate\)/);
   needs(swift+"Views/DiffViewerView.swift",/palette\.source\(line\.text,/);
   needs(swift+"Views/CodeBrowserView.swift",/palette\.source\(/);
   needs(swift+"Theme/Markdown.swift",/markdownBlocks\(/,/palette\.source\(/);

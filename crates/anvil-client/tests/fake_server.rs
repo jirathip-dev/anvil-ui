@@ -1,7 +1,8 @@
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
 
+use axum::body::Body;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::sse::{Event, Sse};
@@ -33,6 +34,8 @@ pub struct Recorded {
     pub existing_promo_pr: bool,
     pub draft_pr: bool,
     pub repos_calls: u64,
+    pub no_repos: bool,
+    pub dropped: BTreeSet<&'static str>,
 }
 
 pub struct GateSlot {
@@ -187,6 +190,14 @@ fn record(st: &FakeState, headers: &HeaderMap, key: &str, payload: Value) {
     guard.auth_headers.push(auth);
 }
 
+fn dropped(st: &FakeState, key: &str) -> Option<Response> {
+    let cut = st.rec.lock().unwrap().dropped.contains(key);
+    cut.then(|| {
+        let reset = stream::once(async { Err::<String, _>(std::io::Error::other("reset")) });
+        Response::new(Body::from_stream(reset))
+    })
+}
+
 async fn fail_500() -> impl IntoResponse {
     (
         StatusCode::INTERNAL_SERVER_ERROR,
@@ -194,8 +205,11 @@ async fn fail_500() -> impl IntoResponse {
     )
 }
 
-async fn health(State(st): State<FakeState>, headers: HeaderMap) -> Json<Value> {
+async fn health(State(st): State<FakeState>, headers: HeaderMap) -> Response {
     record(&st, &headers, "health", Value::Null);
+    if let Some(cut) = dropped(&st, "health") {
+        return cut;
+    }
     let features = st.rec.lock().unwrap().health_features.clone();
     match features {
         Some(f) => {
@@ -203,9 +217,10 @@ async fn health(State(st): State<FakeState>, headers: HeaderMap) -> Json<Value> 
         }
         None => Json(json!({ "ok": true, "service": "anvil" })),
     }
+    .into_response()
 }
 
-async fn list_repos(State(st): State<FakeState>, headers: HeaderMap) -> Json<Value> {
+async fn list_repos(State(st): State<FakeState>, headers: HeaderMap) -> Response {
     record(&st, &headers, "repos", Value::Null);
     let call_num = {
         let mut guard = st.rec.lock().unwrap();
@@ -213,6 +228,12 @@ async fn list_repos(State(st): State<FakeState>, headers: HeaderMap) -> Json<Val
         guard.repos_calls
     };
     await_gate(&st, "repos").await;
+    if let Some(cut) = dropped(&st, "repos") {
+        return cut;
+    }
+    if st.rec.lock().unwrap().no_repos {
+        return Json(json!([])).into_response();
+    }
     Json(json!([{
         "name": "anvil-ui",
         "path": "/forge/anvil-ui.git",
@@ -221,6 +242,7 @@ async fn list_repos(State(st): State<FakeState>, headers: HeaderMap) -> Json<Val
         "open_issues": call_num,
         "open_prs": 1
     }]))
+    .into_response()
 }
 
 #[derive(Deserialize)]
@@ -285,6 +307,9 @@ async fn list_branches(
     Path(repo): Path<String>,
 ) -> Response {
     record(&st, &headers, "branches", json!({ "repo": repo }));
+    if let Some(cut) = dropped(&st, "branches") {
+        return cut;
+    }
     if st.rec.lock().unwrap().browse_404 {
         return (StatusCode::NOT_FOUND, Json(json!({ "error": "not found" }))).into_response();
     }
@@ -328,8 +353,26 @@ async fn get_blob(
     State(st): State<FakeState>,
     headers: HeaderMap,
     Path((repo, rest)): Path<(String, String)>,
-) -> Json<Value> {
+) -> Response {
     record(&st, &headers, "blob", json!({ "repo": repo, "rest": rest }));
+    let name = rest.rsplit('/').next().unwrap_or_default();
+    let (binary, too_large, content) = match name {
+        "missing.svg" => return StatusCode::NOT_FOUND.into_response(),
+        "busy.svg" => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+        "photo.png" => (true, false, None),
+        "vast.svg" => (false, true, None),
+        "huge.svg" => (
+            false,
+            false,
+            Some(format!("<svg>{}</svg>", " ".repeat(600_000))),
+        ),
+        "logo.svg" => (
+            false,
+            false,
+            Some(r#"<svg width="20" height="10"/>"#.to_owned()),
+        ),
+        _ => (false, false, Some("pub fn ok() {}".to_owned())),
+    };
     Json(json!({
         "ref": "staging",
         "commit": "1111111",
@@ -337,11 +380,12 @@ async fn get_blob(
         "name": "lib.rs",
         "sha": "3333333",
         "size": 12,
-        "binary": false,
-        "too_large": false,
+        "binary": binary,
+        "too_large": too_large,
         "lines": 1,
-        "content": "pub fn ok() {}"
+        "content": content
     }))
+    .into_response()
 }
 
 #[derive(Deserialize)]
@@ -517,6 +561,9 @@ fn stats_response(st: &FakeState, headers: &HeaderMap, repo: &str, git_ref: &str
         "stats",
         json!({ "repo": repo, "ref": git_ref }),
     );
+    if let Some(cut) = dropped(st, "stats") {
+        return cut;
+    }
     if st.rec.lock().unwrap().stats_404 {
         return (StatusCode::NOT_FOUND, Json(json!({ "error": "no stats" }))).into_response();
     }
@@ -816,6 +863,9 @@ async fn get_protection(
     Path(repo): Path<String>,
 ) -> Response {
     record(&st, &headers, "protection", json!({ "repo": repo }));
+    if let Some(cut) = dropped(&st, "protection") {
+        return cut;
+    }
     let (plain_404, oversized_404) = {
         let guard = st.rec.lock().unwrap();
         (guard.protection_404, guard.protection_oversized_404)

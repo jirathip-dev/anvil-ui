@@ -98,9 +98,11 @@ public struct CodeTreeView: View {
                                 .anvilMono(11, weight: .semibold)
                                 .foregroundStyle(palette.mute)
                             Divider().overlay(palette.line)
-                            MarkdownBlockView(readme.content, repo: repo, gitRef: tree.gitRef,
-                                              baseDir: tree.path, knownDirs: sortedEntries.filter { $0.kind == "tree" }.map(\.path),
-                                              commits: true, navigate: onNavigate)
+                            MarkdownBlockView(readme.content,
+                                              scope: MarkdownScope(repo: repo, gitRef: tree.gitRef, commit: tree.commit,
+                                                                   commits: true, source: .file, navigate: onNavigate),
+                                              baseDir: (readme.path as NSString).deletingLastPathComponent,
+                                              knownDirs: sortedEntries.filter { $0.kind == "tree" }.map(\.path))
                         }
                         .anvilCard(palette)
                     }
@@ -110,7 +112,7 @@ public struct CodeTreeView: View {
         }
         .background(palette.bg)
         .refreshable { await load() }
-        .task(id: "\(repo):\(effectiveRefAndPath ?? ""):\(store.liveRefreshToken)") {
+        .task(id: "\(repo):\(effectiveRefAndPath ?? ""):\(store.liveRefreshToken):\(store.capabilities.supportsBrowse)") {
             await load()
         }
     }
@@ -248,9 +250,10 @@ public struct CodeBlobView: View {
                         } else if blob.tooLarge || blob.content == nil {
                             AnvilEmptyState("file too large to show · \(AnvilFormatter.byteSize(blob.size))")
                         } else if rendered, let content = blob.content {
-                            MarkdownBlockView(content, repo: repo, gitRef: blob.gitRef,
-                                              baseDir: (blob.path as NSString).deletingLastPathComponent,
-                                              commits: true, navigate: onNavigate)
+                            MarkdownBlockView(content,
+                                              scope: MarkdownScope(repo: repo, gitRef: blob.gitRef, commit: blob.commit,
+                                                                   commits: true, source: .file, navigate: onNavigate),
+                                              baseDir: (blob.path as NSString).deletingLastPathComponent)
                                 .anvilCard(palette)
                         } else if let content = blob.content {
                             let trimmed = content.hasSuffix("\n") ? String(content.dropLast()) : content
@@ -293,7 +296,7 @@ public struct CodeBlobView: View {
                 }
             }
         }
-        .task(id: "\(repo):\(refAndPath)") {
+        .task(id: "\(repo):\(refAndPath):\(store.capabilities.supportsBrowse)") {
             await load()
         }
     }

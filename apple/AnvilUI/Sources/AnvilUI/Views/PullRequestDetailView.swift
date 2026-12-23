@@ -177,7 +177,8 @@ public struct PullRequestDetailView: View {
     }
 
     private func conversationMainColumn(pr: FfiPullRequest) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let scope = store.markdownScope(pr: pr, navigate: onNavigate)
+        return VStack(alignment: .leading, spacing: 12) {
             mergeBox(pr: pr)
             Text("Description").font(.subheadline.weight(.semibold)).foregroundStyle(palette.mute)
             Group {
@@ -186,7 +187,7 @@ public struct PullRequestDetailView: View {
                         .font(.system(size: 13))
                         .foregroundStyle(palette.mute)
                 } else {
-                    MarkdownBlockView(pr.body, repo: repo, gitRef: pr.headBranch, commits: store.capabilities.supportsBrowse, navigate: onNavigate)
+                    MarkdownBlockView(pr.body, scope: scope)
                 }
             }
 
@@ -212,20 +213,20 @@ public struct PullRequestDetailView: View {
 
             if let issueNum = pr.issue, !linkedComments.isEmpty {
                 ForEach(linkedComments, id: \.id) { c in
-                    commentCard(author: c.author, subtitle: "on #\(issueNum)", createdAt: c.createdAt, body: c.body, gitRef: pr.headBranch) {
+                    commentCard(author: c.author, subtitle: "on #\(issueNum)", createdAt: c.createdAt, body: c.body, scope: scope) {
                         onNavigate(.issue(repo: repo, number: issueNum))
                     }
                 }
             }
 
             ForEach(generalPrComments, id: \.id) { c in
-                commentCard(author: c.author, subtitle: nil, createdAt: c.createdAt, body: c.body, gitRef: pr.headBranch, onTapLink: nil)
+                commentCard(author: c.author, subtitle: nil, createdAt: c.createdAt, body: c.body, scope: scope, onTapLink: nil)
             }
 
             ForEach(inlineComments, id: \.id) { c in
                 if let path = c.filePath, let line = c.line {
                     let suffix = c.side == "old" ? " (old)" : ""
-                    commentCard(author: c.author, subtitle: "on \(path):\(line)\(suffix)", createdAt: c.createdAt, body: c.body, gitRef: pr.headBranch) {
+                    commentCard(author: c.author, subtitle: "on \(path):\(line)\(suffix)", createdAt: c.createdAt, body: c.body, scope: scope) {
                         focusFile = path
                         selectedTab = .files
                     }
@@ -242,6 +243,7 @@ public struct PullRequestDetailView: View {
             if commentTargetIssue != nil || prCommentsSupported {
                 MarkdownComposerView(
                     text: binding,
+                    scope: scope,
                     placeholder: commentTargetIssue.map { "comment on #\($0)" } ?? "comment on PR #\(number)",
                     isBusy: commentBusy,
                     errorMessage: commentError
@@ -262,7 +264,7 @@ public struct PullRequestDetailView: View {
         subtitle: String?,
         createdAt: Int64,
         body: String,
-        gitRef: String,
+        scope: MarkdownScope,
         onTapLink: (() -> Void)?
     ) -> some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -286,7 +288,7 @@ public struct PullRequestDetailView: View {
                     .anvilMono(11)
                     .foregroundStyle(palette.mute)
             }
-            MarkdownBlockView(body, repo: repo, gitRef: gitRef, commits: store.capabilities.supportsBrowse, navigate: onNavigate)
+            MarkdownBlockView(body, scope: scope)
         }
         .anvilCard(palette)
     }
@@ -385,6 +387,7 @@ public struct PullRequestDetailView: View {
         } else if let diff {
             let config = DiffInlineCommentConfig(
                 comments: inlineComments,
+                scope: store.markdownScope(pr: pr, navigate: onNavigate),
                 canAdd: prCommentsSupported,
                 draftKeyPrefix: "lc:\(repo)#\(pr.number)"
             ) { anchor, body in
@@ -738,6 +741,7 @@ struct EditPullRequestSheet: View {
 
                     MarkdownComposerView(
                         text: $draft.body,
+                        scope: store.markdownScope(pr: pr),
                         placeholder: "description",
                         isBusy: isBusy,
                         errorMessage: errorMessage,

@@ -1,6 +1,6 @@
 use anvil_client::{
-    AppState, FileHit, LineMatch, SearchKey, SearchResult, StatsReport, classify_check_state,
-    parse_leak_hits,
+    AppState, BranchProtection, FileHit, LineMatch, SearchKey, SearchResult, StatsReport,
+    classify_check_state, parse_leak_hits,
 };
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Div, FontWeight, SharedString, div, px};
@@ -599,22 +599,17 @@ pub(crate) fn render_settings(
     root.into_any_element()
 }
 
-fn protection_status_note(info: Option<(Option<i64>, bool)>, now_secs: i64) -> String {
-    info.map_or_else(
-        || "loading protection settings…".to_owned(),
-        |(updated_at, owner_token_set)| {
-            let upd = updated_at.map_or_else(
-                || "never updated".to_owned(),
-                |ts| format!("updated {}", ago(ts, now_secs)),
-            );
-            let tok = if owner_token_set {
-                "owner token configured"
-            } else {
-                "no owner token"
-            };
-            format!("{upd} · {tok}")
-        },
-    )
+fn protection_status_note(prot: &BranchProtection, now_secs: i64) -> String {
+    let upd = prot.updated_at.map_or_else(
+        || "never updated".to_owned(),
+        |ts| format!("updated {}", ago(ts, now_secs)),
+    );
+    let tok = if prot.owner_token_set {
+        "owner token configured"
+    } else {
+        "no owner token"
+    };
+    format!("{upd} · {tok}")
 }
 
 fn render_protection_footer(
@@ -678,17 +673,21 @@ fn render_protection_card(
     now_secs: i64,
     cx: &mut Context<AnvilApp>,
 ) -> Div {
-    let prot = state.repo(repo).and_then(|r| r.protection.data.as_ref());
-    let branches_val = draft_or(app, branches_k, || {
-        prot.map_or_else(String::new, |p| p.protected_branches.join(", "))
-    });
-    let checks_val = draft_or(app, checks_k, || {
-        prot.map_or_else(String::new, |p| p.require_checks.join(", "))
-    });
+    let slot = state.repo(repo).map(|r| &r.protection);
+    let mut box_el = card(palette, false)
+        .flex()
+        .flex_col()
+        .gap(px(10.0))
+        .child(section_heading("branch protection", palette));
+    let Some(prot) = slot.and_then(|s| s.data.as_ref()) else {
+        return box_el.children(load_gate(slot, palette));
+    };
+    let branches_val = draft_or(app, branches_k, || prot.protected_branches.join(", "));
+    let checks_val = draft_or(app, checks_k, || prot.require_checks.join(", "));
     let reject_co = app
         .ui
         .protect_reject_co_authored
-        .unwrap_or_else(|| prot.is_some_and(|p| p.reject_co_authored_by));
+        .unwrap_or(prot.reject_co_authored_by);
     let busy = app.ui.busy == Some(BusyAction::ProtectionSave);
     let saved = app.ui.done == Some(DoneBanner::ProtectionSaved);
     let err = app
@@ -696,19 +695,12 @@ fn render_protection_card(
         .error
         .as_ref()
         .filter(|e| e.action == BusyAction::ProtectionSave);
-    let status_note =
-        protection_status_note(prot.map(|p| (p.updated_at, p.owner_token_set)), now_secs);
-
-    let mut box_el = card(palette, false)
-        .flex()
-        .flex_col()
-        .gap(px(10.0))
-        .child(section_heading("branch protection", palette))
+    box_el = box_el
         .child(
             div()
                 .text_size(px(11.0))
                 .text_color(hsla(palette.mute))
-                .child(status_note),
+                .child(protection_status_note(prot, now_secs)),
         )
         .child(settings_field(
             app,

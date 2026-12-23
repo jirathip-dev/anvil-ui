@@ -342,6 +342,50 @@ async function checkNewPR(){
   assert.equal(await title.inputValue(),"");
   assert.equal(await linked.inputValue(),"");
 }
+async function checkImages(){
+  const loads=[];
+  const record=req=>{const p=decodeURIComponent(new URL(req.url()).pathname);if(p.endsWith(".svg")&&p.includes("/blob/"))loads.push(p.split("/blob/")[1]);};
+  page.on("request",record);
+  await page.goto(domain+"/atlas/blob/feature/cache/docs/guide.md");
+  await page.waitForLoadState("networkidle");
+  await page.locator(".md img").nth(2).waitFor();
+  await page.waitForFunction(()=>document.querySelector(".md").innerText.includes("broken alt"));
+  page.off("request",record);
+  const shown=await page.locator(".md img").evaluateAll(all=>all.map(i=>({
+    data:i.src.startsWith("data:image/svg+xml,"),drawn:i.complete&&i.naturalWidth>0,box:i.getBoundingClientRect().toJSON(),room:i.closest(".md").clientWidth})));
+  assert.equal(shown.length,3);
+  assert(shown.every(i=>i.data&&i.drawn&&i.box.width<=Math.min(i.room+1,760)),JSON.stringify(shown));
+  assert.deepEqual([shown[0].box.width,(await page.locator(".md h1").innerText()).trim()],[48,"Guide"]);
+  const text=await page.locator(".md").innerText();
+  for(const alt of ["missing alt","photo alt","huge alt","broken alt","outside alt"])assert(text.includes(alt),alt);
+  assert.doesNotMatch(text,/<img|!\[|\]\(/);
+  assert.equal(await page.locator('.md a[href="https://outside.test/a.svg"]').innerText(),"outside alt");
+  assert.equal(await page.locator('.md a[href="https://example.com"] img').count(),1);
+  const commit=fixture.prs[0].head_sha;
+  assert(loads.includes(commit+"/art/logo.svg")&&loads.includes(commit+"/docs/mark.svg"),loads.join(" "));
+  assert.equal(await page.evaluate(()=>window.hacked),undefined);
+  state.errors=state.errors.filter(e=>!/^Missing fixture .*missing\.svg$/.test(e));
+  await snapshot("images");
+  await checkCommentImages(loads,record,commit);
+}
+async function checkCommentImages(loads,record,commit){
+  loads.length=0;
+  page.on("request",record);
+  state.comments=[{id:102,repo:"atlas",number:14,author:"Kai",body:"See ![pin](docs/mark.svg)",created_at:1,file_path:"src/cache.rs",line:1,side:"new"}];
+  await page.goto(domain+pages.files);
+  await page.locator(".lcm .md img").waitFor();
+  delete state.comments;
+  assert.deepEqual(loads,[commit+"/docs/mark.svg"],"An inline comment image must load from the head commit");
+  loads.length=0;
+  await visit("repos");
+  await page.evaluate(()=>{history.pushState(null,"","/atlas/issues/new");dispatchEvent(new PopStateEvent("popstate"));});
+  await page.locator(".composer textarea").fill("![draft](docs/mark.svg)");
+  await button("preview").click();
+  await page.locator(".preview .md img").waitFor();
+  await snapshot("commentImages");
+  page.off("request",record);
+  assert.deepEqual(loads,["staging/docs/mark.svg"],"A new issue preview must use the default branch");
+}
 try{
   const selected=process.env.VIEWS?.split(",")||Object.keys(pages);
   for(const name of selected){
@@ -353,6 +397,7 @@ try{
   }
   assert.deepEqual(state.writes,[]);
   if(!process.env.VIEWS || process.env.TEST_SHEETS) {
+    await checkImages();
     await checkSheets();
     await checkMotion();
     await checkBackGuard();

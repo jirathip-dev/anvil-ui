@@ -1,13 +1,15 @@
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use anvil_client::{
-    Action, AnvilClient, AnvilStore, AppState, BoundedCache, ClientConfig, CommitLogKey,
-    ConnectionState, CreateIssueRequest, FetchTarget, MergeConfirmation, MirrorPushRequest,
-    PullRequest, RepoState, SearchKey, SearchResult, StreamUpdate, UpdateProtectionRequest, reduce,
+    Action, AnvilClient, AnvilStore, AppState, BoundedCache, Capabilities, ClientConfig,
+    CommitLogKey, ConnectionState, CreateIssueRequest, FetchTarget, MergeConfirmation,
+    MirrorPushRequest, PullRequest, RepoState, SearchKey, SearchResult, StreamUpdate,
+    UpdateProtectionRequest, reduce,
 };
 use tokio::sync::{mpsc, watch};
 
-use crate::fake_server::FakeServer;
+use crate::fake_server::{FakeServer, Recorded};
 
 async fn assert_store_stream_ticks(store: &AnvilStore, server: &FakeServer) {
     let mut rev_rx = store.subscribe();
@@ -162,6 +164,129 @@ async fn store_updates_state_across_reads_mutations_and_sse_ticks() {
     assert_issue_and_pr_writes(&store).await;
     assert_protection_and_mirror_writes(&store).await;
     assert_store_stream_ticks(&store, &server).await;
+}
+
+fn optional_support(caps: &Capabilities) -> [bool; 3] {
+    [
+        caps.supports_browse(),
+        caps.supports_protection(),
+        caps.supports_stats(),
+    ]
+}
+
+fn store_for(server: &FakeServer) -> AnvilStore {
+    let mut config = ClientConfig::new(&server.url);
+    config.retry_base_ms = 50;
+    AnvilStore::new(AnvilClient::new(config).unwrap())
+}
+
+#[tokio::test]
+async fn cold_store_detects_probed_capabilities_on_the_first_call() {
+    let server = FakeServer::start().await;
+    let store = store_for(&server);
+    assert!(store.read_state(|s| s.repos.data.is_none()));
+
+    let caps = store.detect_capabilities().await;
+    assert_eq!(optional_support(&caps), [true; 3]);
+    assert!(caps.is_settled() && !caps.is_listed());
+    assert_eq!(store.read_state(|s| s.capabilities.clone()), caps);
+}
+
+#[tokio::test]
+async fn failed_capability_checks_keep_known_support_until_one_succeeds() {
+    let server = FakeServer::start().await;
+    let store = store_for(&server);
+    store.detect_capabilities().await;
+    store.refresh_repos().await.unwrap();
+
+    for dropped in [
+        BTreeSet::from(["branches", "protection", "stats"]),
+        BTreeSet::from(["health", "repos", "branches", "protection", "stats"]),
+    ] {
+        server.state.rec.lock().unwrap().dropped = dropped;
+        let caps = store.detect_capabilities().await;
+        assert_eq!(optional_support(&caps), [true; 3]);
+        assert!(!caps.is_settled());
+    }
+
+    {
+        let mut rec = server.state.rec.lock().unwrap();
+        rec.dropped.clear();
+        rec.protection_404 = true;
+        rec.stats_404 = true;
+    }
+    let caps = store.detect_capabilities().await;
+    assert_eq!(optional_support(&caps), [true, false, false]);
+    assert!(caps.is_settled());
+}
+
+#[tokio::test]
+async fn empty_repo_list_leaves_capabilities_unknown() {
+    let server = FakeServer::start_with(Recorded {
+        no_repos: true,
+        ..Recorded::default()
+    })
+    .await;
+    let store = store_for(&server);
+    assert_eq!(store.refresh_repos().await.unwrap().len(), 0);
+    let caps = store.detect_capabilities().await;
+    assert_eq!(optional_support(&caps), [false; 3]);
+    assert!(!caps.is_settled());
+
+    server.state.rec.lock().unwrap().no_repos = false;
+    let caps = store.detect_capabilities().await;
+    assert_eq!(optional_support(&caps), [true; 3]);
+}
+
+#[tokio::test]
+async fn server_without_optional_routes_hides_them() {
+    let server = FakeServer::start_with(Recorded {
+        browse_404: true,
+        protection_404: true,
+        stats_404: true,
+        ..Recorded::default()
+    })
+    .await;
+    let store = store_for(&server);
+    let known = Capabilities::new(["browse", "protection", "stats"], false);
+    store.dispatch(Action::CapabilitiesDetected(known));
+
+    let caps = store.detect_capabilities().await;
+    assert_eq!(optional_support(&caps), [false; 3]);
+    assert!(caps.is_settled());
+}
+
+#[tokio::test]
+async fn live_stream_rechecks_unknown_capabilities_until_settled() {
+    let server = FakeServer::start_with(Recorded {
+        dropped: BTreeSet::from(["repos"]),
+        ..Recorded::default()
+    })
+    .await;
+    let store = store_for(&server);
+    assert!(!store.detect_capabilities().await.is_settled());
+    server.state.rec.lock().unwrap().dropped.clear();
+
+    let mut revisions = store.subscribe();
+    let (cancel_tx, cancel_rx) = watch::channel(false);
+    let stream = tokio::spawn({
+        let store = store.clone();
+        async move { store.run_stream(cancel_rx, |_| {}, |_| {}).await }
+    });
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !store.read_state(|s| s.capabilities.is_settled()) {
+            revisions.changed().await.unwrap();
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        store.read_state(|s| optional_support(&s.capabilities)),
+        [true; 3]
+    );
+
+    let _prev = cancel_tx.send_replace(true);
+    assert!(stream.await.unwrap().is_ok());
 }
 
 #[tokio::test]

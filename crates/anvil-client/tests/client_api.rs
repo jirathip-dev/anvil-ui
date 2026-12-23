@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use anvil_client::{
@@ -282,7 +283,8 @@ async fn capabilities_detects_listed_or_probed_features() {
     assert!(!caps.is_listed());
     assert!(caps.supports_browse());
     assert!(!caps.supports_protection());
-    assert!(!client.detect_stats(&repos, &caps).await);
+    assert!(!caps.supports_stats());
+    assert!(caps.is_settled());
 }
 
 #[tokio::test]
@@ -806,6 +808,64 @@ async fn detect_capabilities_for_skips_repos_on_single_repo_deep_link() {
     assert!(
         !recorded.requests.iter().any(|(k, _)| k == "repos"),
         "single-repo capability detection must not call /api/v1/repos: {:?}",
+        recorded.requests
+    );
+}
+
+#[tokio::test]
+async fn deep_link_detection_reports_dropped_probes_as_unknown() {
+    let server = FakeServer::start_with(Recorded {
+        dropped: BTreeSet::from(["branches", "stats"]),
+        ..Recorded::default()
+    })
+    .await;
+    let client = AnvilClient::new(ClientConfig::new(&server.url)).unwrap();
+
+    let mut caps = client.detect_capabilities_for(Some("anvil-ui"), None).await;
+    assert!(caps.supports_protection());
+    assert!(!caps.supports_browse());
+    let stats = client.detect_stats_for(Some("anvil-ui"), None, &caps).await;
+    assert_eq!(stats, None);
+    caps.settle("stats", stats);
+    assert!(!caps.is_settled());
+
+    server.state.rec.lock().unwrap().dropped.clear();
+    let next = client.recheck_capabilities(&caps, &[]).await;
+    assert!(next.supports_browse() && next.supports_protection() && next.supports_stats());
+    assert!(next.is_settled());
+}
+
+#[tokio::test]
+async fn recheck_keeps_decided_answers_and_probes_only_unknown_features() {
+    let server = FakeServer::start_with(Recorded {
+        dropped: BTreeSet::from(["branches"]),
+        ..Recorded::default()
+    })
+    .await;
+    let client = AnvilClient::new(ClientConfig::new(&server.url)).unwrap();
+
+    let mut caps = client.detect_capabilities_for(Some("anvil-ui"), None).await;
+    let stats = client.detect_stats_for(Some("anvil-ui"), None, &caps).await;
+    assert_eq!(stats, Some(true));
+    caps.settle("stats", stats);
+    assert!(!caps.is_settled());
+
+    {
+        let mut rec = server.state.rec.lock().unwrap();
+        rec.dropped.clear();
+        rec.stats_404 = true;
+        rec.requests.clear();
+    }
+    let next = client.recheck_capabilities(&caps, &[]).await;
+    assert!(next.supports_browse() && next.supports_protection() && next.supports_stats());
+    assert!(next.is_settled());
+    let recorded = server.state.rec.lock().unwrap();
+    assert!(
+        !recorded
+            .requests
+            .iter()
+            .any(|(k, _)| k == "stats" || k == "protection"),
+        "a recheck must not probe decided features again: {:?}",
         recorded.requests
     );
 }

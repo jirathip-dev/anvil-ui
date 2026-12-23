@@ -1,6 +1,7 @@
 mod code;
 mod commits;
 mod diffview;
+mod images;
 mod input;
 mod issues;
 mod markdown;
@@ -19,8 +20,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anvil_client::{
     AppState, ClientConfig, CreateIssueRequest, Issue, LineAnchor, MergeConfirmation,
-    MirrorPushRequest, UpdateIssueRequest, UpdateProtectionRequest, parse_settings_list,
-    promotion_pair,
+    MirrorPushRequest, UpdateIssueRequest, promotion_pair,
 };
 use gpui::prelude::*;
 use gpui::{
@@ -45,6 +45,7 @@ use crate::model::theme::Palette;
 
 use self::code::{render_blob, render_tree};
 use self::commits::{render_branches, render_commit, render_commits, render_compare};
+use self::images::ImageSlots;
 use self::input::{InputTarget, apply_text_key};
 use self::issues::{render_issue_detail, render_issue_new, render_issues};
 use self::meta::{render_search_page, render_settings, render_stats};
@@ -162,6 +163,7 @@ impl AnvilApp {
         ) {
             backend.check_for_updates(true);
         }
+        cx.set_global(ImageSlots::new(Arc::clone(&backend)));
 
         Self {
             backend,
@@ -187,7 +189,13 @@ impl AnvilApp {
                 self.backend.ensure_route_data(self.ui.route());
                 cx.notify();
             }
+            BackendEvent::CapabilitiesChanged => {
+                if !self.bootstrapping {
+                    self.backend.ensure_route_data(self.ui.route());
+                }
+            }
             BackendEvent::StreamTick => {
+                cx.global_mut::<ImageSlots>().refresh();
                 self.backend.ensure_route_data(self.ui.route());
                 cx.notify();
             }
@@ -234,9 +242,20 @@ impl AnvilApp {
             self.ui.search_query.clone_from(query);
         }
         if self.ui.navigate(route) {
-            self.active_input = None;
-            self.backend.ensure_route_data(self.ui.route());
-            cx.notify();
+            self.show_new_page(cx);
+        }
+    }
+
+    fn show_new_page(&mut self, cx: &mut Context<Self>) {
+        self.active_input = None;
+        self.backend.ensure_route_data(self.ui.route());
+        Self::drop_images(cx);
+        cx.notify();
+    }
+
+    fn drop_images(cx: &mut Context<Self>) {
+        for old in cx.global_mut::<ImageSlots>().take_all() {
+            cx.drop_image(old.raster, None);
         }
     }
 
@@ -250,17 +269,13 @@ impl AnvilApp {
 
     pub(crate) fn go_back(&mut self, cx: &mut Context<Self>) {
         if self.ui.go_back() {
-            self.active_input = None;
-            self.backend.ensure_route_data(self.ui.route());
-            cx.notify();
+            self.show_new_page(cx);
         }
     }
 
     pub(crate) fn go_forward(&mut self, cx: &mut Context<Self>) {
         if self.ui.go_forward() {
-            self.active_input = None;
-            self.backend.ensure_route_data(self.ui.route());
-            cx.notify();
+            self.show_new_page(cx);
         }
     }
 
@@ -382,6 +397,7 @@ impl AnvilApp {
         let cfg = build_client_config(url.clone(), token, self.ui.effective_actor().to_owned());
         match self.backend.reconnect(cfg) {
             Ok(()) => {
+                Self::drop_images(cx);
                 self.ui.set_persisted_server_url(url);
                 self.save_prefs_quiet();
                 self.settings_error = None;
@@ -746,32 +762,12 @@ impl AnvilApp {
         if self.ui.busy.is_some() {
             return;
         }
-        let (branches_k, checks_k, _, _) = repo_settings_keys(&repo);
-        let existing = self
-            .backend
-            .read_state(|s| s.repo(&repo).and_then(|r| r.protection.data.clone()));
-        let branches_raw = if self.ui.drafts.contains_key(&branches_k) {
-            self.ui.draft(&branches_k).to_owned()
-        } else {
-            existing
-                .as_ref()
-                .map_or_else(String::new, |p| p.protected_branches.join(", "))
-        };
-        let checks_raw = if self.ui.drafts.contains_key(&checks_k) {
-            self.ui.draft(&checks_k).to_owned()
-        } else {
-            existing
-                .as_ref()
-                .map_or_else(String::new, |p| p.require_checks.join(", "))
-        };
-        let reject_co = self
-            .ui
-            .protect_reject_co_authored
-            .or_else(|| existing.as_ref().map(|p| p.reject_co_authored_by));
-        let patch = UpdateProtectionRequest {
-            protected_branches: Some(parse_settings_list(&branches_raw)),
-            require_checks: Some(parse_settings_list(&checks_raw)),
-            reject_co_authored_by: reject_co,
+        let patch = self.backend.read_state(|s| {
+            let loaded = s.repo(&repo).and_then(|r| r.protection.data.as_ref());
+            self.ui.protection_patch(&repo, loaded)
+        });
+        let Some(patch) = patch else {
+            return;
         };
         self.ui.busy = Some(BusyAction::ProtectionSave);
         self.ui.error = None;

@@ -657,7 +657,7 @@ fn encode_path_lossy(raw: &str) -> String {
     })
 }
 
-fn percent_decode(raw: &str, plus_as_space: bool) -> Option<String> {
+pub(crate) fn percent_decode(raw: &str, plus_as_space: bool) -> Option<String> {
     let bytes = raw.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;

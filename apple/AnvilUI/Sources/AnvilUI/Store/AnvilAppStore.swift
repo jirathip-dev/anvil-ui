@@ -226,10 +226,17 @@ public final class AnvilAppStore {
     private let clientFactory: ClientFactory
     private let subscriptions = SubscriptionBag()
     private var client: (any AnvilFfiClientProtocol)?
+    @ObservationIgnored private var drawnImages: [FfiMdImage: (source: FfiImage, drawn: DrawnImage)] = [:]
+    private var topLevelRefreshes: UInt64 = 0
     private var streamRefreshTask: Task<Void, Never>?
     private var liveStreamEnded = false
     private var connectionGeneration: UInt64 = 0
     private var streamGeneration: UInt64 = 0
+
+    /// Changes when views should ask again for images that are not pinned to a commit.
+    var imageRound: ImageRound {
+        ImageRound(connection: connectionGeneration, refresh: liveRefreshToken &+ topLevelRefreshes)
+    }
 
     public var ffiLibraryVersion: String {
         ffiVersion()
@@ -277,6 +284,8 @@ public final class AnvilAppStore {
         streamRefreshTask = nil
         snapshotRevision = 0
         lastError = nil
+        isLoadingRepos = false
+        isLoadingEvents = false
         liveStreamEnded = false
         isLiveStreamPaused = !startLiveStream
 
@@ -286,6 +295,7 @@ public final class AnvilAppStore {
         do {
             let newClient = try clientFactory(preferences.serverURL, preferences.actor, token)
             self.client = newClient
+            drawnImages.removeAll()
             if let selectedRepoName {
                 newClient.selectRepo(repo: selectedRepoName)
             }
@@ -316,6 +326,8 @@ public final class AnvilAppStore {
         streamRefreshTask?.cancel()
         streamRefreshTask = nil
         subscriptions.cancelAll()
+        isLoadingRepos = false
+        isLoadingEvents = false
         isLiveStreamPaused = true
         liveStreamEnded = false
         connectionState = .off
@@ -372,11 +384,15 @@ public final class AnvilAppStore {
 
     public func refreshTopLevel() async {
         guard let client else { return }
+        let generation = connectionGeneration
+        topLevelRefreshes &+= 1
         isLoadingRepos = true
         isLoadingEvents = true
         defer {
-            isLoadingRepos = false
-            isLoadingEvents = false
+            if generation == connectionGeneration {
+                isLoadingRepos = false
+                isLoadingEvents = false
+            }
         }
 
         do {
@@ -385,13 +401,17 @@ public final class AnvilAppStore {
             async let reposTask = client.listRepos()
             async let eventsTask = client.listEvents(repo: nil, limit: 200)
 
-            let (health, caps, loadedRepos, loadedEvents) = try await (healthTask, capsTask, reposTask, eventsTask)
-            serverVersion = health?.version
+            let caps = try await capsTask
+            guard generation == connectionGeneration else { return }
             capabilities = caps
+            let (health, loadedRepos, loadedEvents) = try await (healthTask, reposTask, eventsTask)
+            guard generation == connectionGeneration else { return }
+            serverVersion = health?.version
             repos = loadedRepos
             events = loadedEvents
             lastError = nil
         } catch {
+            guard generation == connectionGeneration else { return }
             lastError = AnvilFormatter.errorMessage(error)
         }
     }
@@ -518,10 +538,11 @@ public final class AnvilAppStore {
 
     private func refreshReposAndEventsQuietly() async {
         guard let client else { return }
-        if let loadedRepos = try? await client.listRepos() {
+        let generation = connectionGeneration
+        if let loadedRepos = try? await client.listRepos(), generation == connectionGeneration {
             repos = loadedRepos
         }
-        if let loadedEvents = try? await client.listEvents(repo: nil, limit: 200) {
+        if let loadedEvents = try? await client.listEvents(repo: nil, limit: 200), generation == connectionGeneration {
             events = loadedEvents
         }
     }
@@ -545,7 +566,8 @@ public final class AnvilAppStore {
               let def = repoInfo(named: repo)?.defaultBranch,
               let client
         else { return }
-        if let report = try? await client.getStats(repo: repo, gitRef: def) {
+        let generation = connectionGeneration
+        if let report = try? await client.getStats(repo: repo, gitRef: def), generation == connectionGeneration {
             repoStatsStrip[repo] = report
         }
     }
@@ -564,6 +586,21 @@ public final class AnvilAppStore {
 
     public func getBlob(repo: String, refAndPath: String) async throws -> FfiBlob {
         try await requireClient().getBlob(repo: repo, refAndPath: refAndPath)
+    }
+
+    /// Loads and draws a Markdown image; nil means its alt text is shown instead.
+    public func drawImage(_ image: FfiMdImage) async -> DrawnImage? {
+        let known = drawnImages[image]
+        if let known, imageIsPinned(image: image) { return known.drawn }
+        let generation = connectionGeneration
+        guard let source = try? await client?.getImage(image: image), generation == connectionGeneration
+        else { return nil }
+        if let known, known.source == source { return known.drawn }
+        guard let drawn = await ImageRasterizer.shared.draw(source), generation == connectionGeneration
+        else { return nil }
+        if drawnImages[image] == nil, drawnImages.count >= 64 { drawnImages.removeAll() }
+        drawnImages[image] = (source, drawn)
+        return drawn
     }
 
     public func listCommits(repo: String, gitRef: String, skip: UInt32 = 0, limit: UInt32 = 50) async throws -> FfiCommitLog {
@@ -753,8 +790,9 @@ public final class AnvilAppStore {
     }
 
     public func getStats(repo: String, gitRef: String?) async throws -> FfiStatsReport {
+        let generation = connectionGeneration
         let report = try await requireClient().getStats(repo: repo, gitRef: gitRef)
-        if gitRef == nil || gitRef == repoInfo(named: repo)?.defaultBranch {
+        if generation == connectionGeneration, gitRef == nil || gitRef == repoInfo(named: repo)?.defaultBranch {
             repoStatsStrip[repo] = report
         }
         return report

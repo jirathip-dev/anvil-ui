@@ -51,7 +51,7 @@ struct PresentationTests {
     @Test("Nested styles and safe links survive the Markdown bridge")
     func markdownRuns() {
         let blocks = markdownBlocks(text: "**Fix _nested_ `#23` [source](src/lib.rs#L4)**",
-                                    repo: "atlas", gitRef: "topic", baseDir: "", knownDirs: [], commitsEnabled: true)
+                                    context: FfiMdContext(repo: "atlas", gitRef: "topic", commitsEnabled: true, source: .discussion))
         guard case let .paragraph(runs) = blocks.first else {
             Issue.record("Missing formatted paragraph")
             return
@@ -64,8 +64,7 @@ struct PresentationTests {
     @Test("Code spans, nested emphasis and URL labels stay literal across the Markdown bridge")
     func markdownLiterals() {
         let runs = { (text: String) -> [FfiMdSpan] in
-            let blocks = markdownBlocks(text: text, repo: "atlas", gitRef: "topic", baseDir: "",
-                                        knownDirs: [], commitsEnabled: true)
+            let blocks = markdownBlocks(text: text, context: FfiMdContext(repo: "atlas", gitRef: "topic", commitsEnabled: true, source: .discussion))
             guard case let .paragraph(runs) = blocks.first else { return [] }
             return runs
         }
@@ -77,6 +76,18 @@ struct PresentationTests {
         #expect(code.allSatisfy { $0.target == nil })
         let url = runs("<https://example.com/a~~hidden~~b>")
         #expect(url.count == 1 && url.first?.text == "https://example.com/a~~hidden~~b" && url.first?.strike == false)
+    }
+
+    @Test("Wrapped lines flow in files and stay in discussions")
+    func markdownLineBreaks() {
+        let text = { (source: FfiMdSource) -> String in
+            let blocks = markdownBlocks(text: "a code browser,\ncommits  \nand compares",
+                                        context: FfiMdContext(source: source))
+            guard case let .paragraph(runs) = blocks.first else { return "" }
+            return runs.map(\.text).joined()
+        }
+        #expect(text(.file) == "a code browser, commits\nand compares")
+        #expect(text(.discussion) == "a code browser,\ncommits\nand compares")
     }
 
     @Test("New PRs require a source and never silently drop malformed issue links")
@@ -98,8 +109,7 @@ struct PresentationTests {
         #expect(spans.map(\.text).joined() == diff)
         #expect(spans.filter(\.emphasized).map(\.text).joined() == "😀")
         #expect(spans.contains { $0.role == .number && $0.text == "42" })
-        let article = markdownBlocks(text: "## Cache\n\n```rust\nlet x = 42;\n```", repo: nil, gitRef: nil,
-                                     baseDir: "", knownDirs: [], commitsEnabled: false)
+        let article = markdownBlocks(text: "## Cache\n\n```rust\nlet x = 42;\n```", context: FfiMdContext(source: .discussion))
         #expect(article.count == 2)
         guard case .heading(2, _) = article.first, case .codeBlock("rust", _) = article.last else {
             Issue.record("Expected a heading followed by a Rust fence")

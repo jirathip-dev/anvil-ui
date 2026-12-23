@@ -37,6 +37,7 @@ public struct IssueDetailView: View {
                     }
                 } else if let issue {
                     let isOpen = issue.state == "open"
+                    let scope = store.markdownScope(repo: repo, navigate: onNavigate)
 
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -84,7 +85,7 @@ public struct IssueDetailView: View {
                                 .font(.system(size: 13))
                                 .foregroundStyle(palette.mute)
                         } else {
-                            MarkdownBlockView(issue.body, repo: repo, commits: store.capabilities.supportsBrowse, navigate: onNavigate)
+                            MarkdownBlockView(issue.body, scope: scope)
                         }
                     }
 
@@ -99,7 +100,7 @@ public struct IssueDetailView: View {
                                         .anvilMono(11)
                                         .foregroundStyle(palette.mute)
                                 }
-                                MarkdownBlockView(comment.body, repo: repo, commits: store.capabilities.supportsBrowse, navigate: onNavigate)
+                                MarkdownBlockView(comment.body, scope: scope)
                             }
                             .anvilCard(palette)
                         }
@@ -111,6 +112,7 @@ public struct IssueDetailView: View {
                     )
                     MarkdownComposerView(
                         text: draftBinding,
+                        scope: scope,
                         placeholder: "comment",
                         isBusy: actionBusy,
                         errorMessage: actionError
@@ -230,6 +232,7 @@ struct EditIssueSheet: View {
 
                     MarkdownComposerView(
                         text: $bodyText,
+                        scope: store.markdownScope(repo: issue.repo),
                         placeholder: "description",
                         isBusy: isBusy,
                         errorMessage: errorMessage,

@@ -157,6 +157,7 @@ struct NewIssueSheet: View {
 
                     MarkdownComposerView(
                         text: bodyBinding,
+                        scope: store.markdownScope(repo: repo),
                         placeholder: "description (markdown)",
                         isBusy: isBusy,
                         errorMessage: errorMessage,

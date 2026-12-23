@@ -1,6 +1,6 @@
-about = "Verify the shared design and platform adapters, CSP, PWA and compiled WebAssembly"
-fix = "run `node scripts/check-ui.mjs && node --test scripts/ui.test.mjs && cargo check --target wasm32-unknown-unknown -p anvil-web` (rebuild dist/ with `./scripts/build-web.sh`)"
+about = "Verify the shared design and platform adapters, CSP, PWA, milestone release rules and compiled WebAssembly"
+fix = "run `node scripts/check-ui.mjs && node --test scripts/ui.test.mjs scripts/release.test.mjs && cargo check --target wasm32-unknown-unknown -p anvil-web` (rebuild dist/ with `./scripts/build-web.sh`)"
 budget_secs = 180
 setup = ["node", "rust"]
 paths = ["dist/**", "crates/anvil-web/**", "crates/anvil-client/**", "crates/anvil-desktop/**", "crates/anvil-ffi/**", "apple/**", "design/**", "scripts/**", ".drover/**", "Cargo.toml", "Cargo.lock"]
-run = "node scripts/check-ui.mjs && node --test scripts/ui.test.mjs && cargo check --target wasm32-unknown-unknown -p anvil-web"
+run = "node scripts/check-ui.mjs && node --test scripts/ui.test.mjs scripts/release.test.mjs && cargo check --target wasm32-unknown-unknown -p anvil-web"

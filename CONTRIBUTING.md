@@ -48,4 +48,16 @@ node scripts/serve.mjs --upstream http://127.0.0.1:7781   # http://127.0.0.1:779
   hostnames, tokens or keys.
 - Note user-visible changes under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md).
 
+## Releasing a milestone
+
+Every promotion to `main` publishes `build-<sha7>` by itself. For a `v0.x.y` milestone, which the owner picks:
+
+1. Through a normal PR, set `version` under `[workspace.package]` in `Cargo.toml` (and refresh `Cargo.lock`), and turn
+   the changelog's `## [Unreleased]` notes into a `## [0.x.y] - <date>` section.
+2. Once that is promoted, tag the commit on `main` and push the tag to GitHub: `git tag v0.x.y <sha>`, then
+   `git push <github-remote> v0.x.y`.
+
+The release workflow refuses the tag if its commit is not on `main`, the crate version differs or the section is
+missing (`scripts/release.sh check v0.x.y` runs the same checks on a checkout of the tag).
+
 By contributing you agree your work is dual-licensed under MIT OR Apache-2.0.

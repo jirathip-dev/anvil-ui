@@ -792,7 +792,8 @@ fn render_pr_files(
         base_dir: String::new(),
         commits_enabled: true,
         ..MdContext::default()
-    };
+    }
+    .at_commit(&pr.head_sha);
     let inline = InlineDiffContext {
         repo: &pr.repo,
         pr_number: pr.number,
@@ -956,7 +957,7 @@ fn pr_title(pr: &PullRequest, palette: &Palette, cx: &mut Context<AnvilApp>) -> 
         )
 }
 
-fn pr_markdown(state: &AppState, pr: &PullRequest) -> MdContext {
+pub(super) fn pr_markdown(state: &AppState, pr: &PullRequest) -> MdContext {
     MdContext {
         repo: Some(pr.repo.clone()),
         git_ref: Some(pr.head_branch.clone()),
@@ -964,6 +965,7 @@ fn pr_markdown(state: &AppState, pr: &PullRequest) -> MdContext {
         commits_enabled: state.capabilities.supports_browse(),
         ..MdContext::default()
     }
+    .at_commit(&pr.head_sha)
 }
 
 fn run_state(state: String, updated_at: i64, palette: &Palette, now_secs: i64) -> Div {

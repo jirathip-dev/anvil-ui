@@ -2528,6 +2528,7 @@ fn markdown_parses_tables_strikethrough_known_dirs_and_fragments() -> Result<(),
         base_dir: String::new(),
         commits_enabled: true,
         known_dirs: std::collections::BTreeSet::from(["crates".to_owned()]),
+        ..MdContext::default()
     };
     let md = "See [xss](javascript:alert(1)), ~~old~~, [crates](crates), [sec](#top), <https://example.com>, and #59\n\n| Col | Val |\n| --- | --- |\n| a | `b` |";
     let blocks = parse_markdown(md, &ctx);

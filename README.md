@@ -52,20 +52,28 @@ as an app on iPhone, Android and desktop.
 
 ## Install
 
-anvil-ui ships as `anvil-ui-dist.tar.gz` on each [GitHub Release](https://github.com/jirathip-dev/anvil-ui/releases):
-`build-<sha7>` from `main` and `build-staging-<sha7>` prereleases from `staging`, each with a `SHA256SUMS`. The
-easy way is to let anvil fetch, check and keep it current alongside itself:
+anvil-ui ships as [GitHub Releases](https://github.com/jirathip-dev/anvil-ui/releases) of two kinds. Both carry
+`anvil-ui-dist.tar.gz`, the macOS app and a `SHA256SUMS`:
+
+- **`v0.x.y`: a milestone.** Its notes are that version's section of the [changelog](CHANGELOG.md): read them for what
+  changed and what may break. The newest one is GitHub's Latest release; until the first milestone, Latest is the
+  newest `build-<sha7>`.
+- **`build-<sha7>`: every promotion to `main`**, named by its commit. `anvil self-update` and the macOS app's updater
+  follow these, not the milestones, so they also move a milestone install to the newest build.
+
+`build-staging-<sha7>` prereleases come from `staging` and carry only the web UI. The easy way is to let anvil fetch,
+check and keep the web UI current alongside itself:
 
 ```sh
-anvil self-update --ui-dir ~/.local/share/anvil-ui     # installs the newest anvil-ui release (and anvil's)
+anvil self-update --ui-dir ~/.local/share/anvil-ui     # installs the newest anvil-ui build (and anvil's)
 anvil serve --ui-dir ~/.local/share/anvil-ui           # or set ANVIL_UI_DIR=~/.local/share/anvil-ui
 ```
 
-Or by hand:
+Or by hand, from the Latest release (put a tag after `download` for another one):
 
 ```sh
 gh release download --repo jirathip-dev/anvil-ui --pattern anvil-ui-dist.tar.gz --pattern SHA256SUMS
-shasum -a 256 -c SHA256SUMS
+shasum -a 256 -c --ignore-missing SHA256SUMS
 tar -xzf anvil-ui-dist.tar.gz                          # unpacks as dist/
 anvil serve --ui-dir ./dist
 ```

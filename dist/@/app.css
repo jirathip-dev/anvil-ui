@@ -67,6 +67,7 @@ h1.title .m{font-weight:400}
 .md :is(h1,h2){padding-bottom:.3em;border-bottom:1px solid var(--line)}
 .md>:first-child{margin-top:0}
 .md p{margin:var(--s2) 0}
+.md :is(p,li){white-space:pre-line}
 .md code{background:var(--card);border:1px solid var(--line);border-radius:4px;padding:0 3px}
 .md pre{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:var(--s2);overflow-x:auto}
 .md pre code{border:0;padding:0;background:none}
@@ -78,6 +79,7 @@ h1.title .m{font-weight:400}
 .md table{border-collapse:collapse;font-size:.95em}.md th,.md tbody tr:nth-child(even){background:var(--card)}
 .md th,.md td{border:1px solid var(--line);padding:6px var(--s2);text-align:left;vertical-align:top}
 .md del{color:var(--mute)}
+.md img{max-width:100%;height:auto;vertical-align:middle}
 .card{display:block;border:1px solid var(--edge);background:var(--card);border-radius:8px;padding:var(--s2) var(--s3);margin:var(--s2) 0;color:var(--fg)}
 .card.warn{border-color:color-mix(in srgb,var(--a) 50%,var(--edge));background:color-mix(in srgb,var(--a) 8%,var(--card))}
 .card .line{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2)}

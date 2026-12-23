@@ -7,6 +7,7 @@ use anvil_client::{
 };
 
 use crate::error::FfiError;
+use crate::markdown::{FfiImage, FfiMdImage};
 use crate::models::{
     FfiAppSnapshot, FfiBlob, FfiBranch, FfiBranchProtection, FfiCapabilities, FfiCheckRun,
     FfiCommitDetail, FfiCommitLog, FfiCompare, FfiForgeEvent, FfiGlobalSearch, FfiHealth, FfiIssue,
@@ -211,6 +212,17 @@ impl AnvilFfiClient {
     pub async fn get_blob(&self, repo: String, ref_and_path: String) -> Result<FfiBlob, FfiError> {
         let store = self.store.clone();
         runtime::run(async move { Ok(store.load_blob(&repo, &ref_and_path).await?.into()) }).await
+    }
+
+    /// Loads a Markdown image; an error means the caller shows the alt text.
+    pub async fn get_image(&self, image: FfiMdImage) -> Result<FfiImage, FfiError> {
+        let client = self.store.client().clone();
+        runtime::run(async move {
+            let asked = image.into();
+            let svg = client.get_image(&asked).await?;
+            Ok(FfiImage::new(&svg, &asked))
+        })
+        .await
     }
 
     /// `GET /api/v1/repos/{repo}/commits/{*git_ref}`.

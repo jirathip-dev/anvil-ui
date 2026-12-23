@@ -67,6 +67,7 @@ public struct RepoDetailView: View {
                     StatsView(store: store, repo: repo, onNavigate: onNavigate)
                 case .settings:
                     RepoSettingsView(store: store, repo: repo)
+                        .id(repo)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

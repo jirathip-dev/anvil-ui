@@ -8,6 +8,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Markdown images on web, desktop and iOS, from `![alt](path)` and a safe `<img>` subset (`src`, `alt`, `width`,
+  `height`). A relative path loads from the same server at the commit being viewed. SVG is drawn as an image, never as
+  markup; missing, oversized and outside images fall back to their alt text (#79).
+- Milestone releases: a `v0.x.y` tag on `main` publishes the same assets with that version's changelog section as its
+  notes, and the newest one is GitHub's Latest. `build-<sha7>` releases continue; `anvil self-update` and the macOS
+  app's updater follow only those (#76).
 - A thin native SwiftUI (`@Observable`) iPhone and iPad app under `apple/` backed by `crates/anvil-ffi`, with full
   Web UI feature parity (repos, live activity, code browser, issues, PRs with unified/split diffs and inline
   comments, commits, compare, 1-click staging-to-main promote, code stats, search, repo settings, Keychain auth,
@@ -22,6 +28,18 @@ All notable changes to this project are documented here. The format follows
 - Code and file search: a `/` or `⌘K` modal, `/{repo}/search?q=` and search across all repos (#9).
 - CI on every push and PR, and a release workflow that publishes `anvil-ui-dist.tar.gz` with `SHA256SUMS` as
   `build-<sha7>` releases for `anvil self-update --ui-dir` (#4).
+
+### Fixed
+
+- The macOS app's updater picks the most recently published desktop build instead of the first one GitHub lists, and
+  never offers a build older than the one running (#85).
+- Code, Commits, Stats and Search no longer disappear after a fresh start or a dropped request on iOS, macOS
+  and Web. A failed support check keeps the tabs you had and runs again until the server answers (#78).
+- Screens that were open before support was known now load as soon as the server answers on iOS. Branch protection
+  can be edited and saved only after its current settings have loaded, on iOS, macOS and Web (#78).
+- Wrapped lines in README and other Markdown files flow as one paragraph, list item or quote on iOS, macOS and Web.
+  Two trailing spaces or a backslash still start a new line. Issues, pull requests and comments keep every line
+  break, now on Web too (#80).
 
 ### Changed
 

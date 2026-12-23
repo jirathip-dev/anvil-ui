@@ -168,7 +168,7 @@ public struct StatsView: View {
         }
         .background(palette.bg)
         .refreshable { await load() }
-        .task(id: "\(repo):\(activeRef ?? ""):\(store.liveRefreshToken)") {
+        .task(id: "\(repo):\(activeRef ?? ""):\(store.liveRefreshToken):\(store.capabilities.supportsStats)") {
             await load()
         }
     }

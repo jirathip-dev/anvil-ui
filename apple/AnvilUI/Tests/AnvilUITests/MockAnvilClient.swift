@@ -47,7 +47,27 @@ final class InMemorySecretStore: AnvilSecretStore, @unchecked Sendable {
     }
 }
 
+/// Holds requests open until the test releases them.
+actor RequestGate {
+    private(set) var waiting = 0
+    private var isOpen = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func pass() async {
+        guard !isOpen else { return }
+        waiting += 1
+        await withCheckedContinuation { waiters.append($0) }
+    }
+
+    func release() {
+        isOpen = true
+        waiters.forEach { $0.resume() }
+        waiters.removeAll()
+    }
+}
+
 final class MockAnvilClient: AnvilFfiClientProtocol, @unchecked Sendable {
+    static let svg = "%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2220%22%20height%3D%2210%22%3E%3Crect%20width%3D%2220%22%20height%3D%2210%22%20fill%3D%22%23f00%22%2F%3E%3Cscript%3Edocument.documentElement.innerHTML%3D%27%27%3C%2Fscript%3E%3C%2Fsvg%3E"
     private let lock = NSLock()
     private var _baseUrl: String
     private var _actor: String
@@ -60,6 +80,18 @@ final class MockAnvilClient: AnvilFfiClientProtocol, @unchecked Sendable {
     private var _lastMergeArgs: (repo: String, number: UInt64, baseBranch: String, typedConfirmation: String)?
     private var _lastPromoteArgs: (repo: String, baseBranch: String, headBranch: String, typedConfirmation: String)?
 
+    private var _loads: [String: Int] = [:]
+    private var _requestedImages: [FfiMdImage] = []
+    var issueComments: [FfiIssueComment] = []
+    var onImageRequest: (@Sendable () -> Void)?
+    var imageGate: RequestGate?
+    /// Paths whose newest version is the wide image.
+    var widened: Set<String> = []
+    private var _protectionError: FfiError?
+
+    var gate: RequestGate?
+    var version = "0.4.0"
+    var listReposError: FfiError?
     var stateSubscription: FakeStreamSubscription?
     var streamSubscription: FakeStreamSubscription?
     var caps = FfiCapabilities(
@@ -133,6 +165,19 @@ final class MockAnvilClient: AnvilFfiClientProtocol, @unchecked Sendable {
     }
     var lastPromoteArgs: (repo: String, baseBranch: String, headBranch: String, typedConfirmation: String)? {
         lock.withLock { _lastPromoteArgs }
+    }
+
+    var protectionError: FfiError? {
+        get { lock.withLock { _protectionError } }
+        set { lock.withLock { _protectionError = newValue } }
+    }
+
+    func loads(_ name: String) -> Int {
+        lock.withLock { _loads[name] ?? 0 }
+    }
+
+    private func countLoad(_ name: String) {
+        lock.withLock { _loads[name, default: 0] += 1 }
     }
 
     func emitStreamUpdate(_ update: FfiStreamUpdate) {
@@ -211,30 +256,62 @@ final class MockAnvilClient: AnvilFfiClientProtocol, @unchecked Sendable {
     }
 
     func health() async throws -> FfiHealth {
-        FfiHealth(ok: true, service: "anvil", version: "0.4.0", features: caps.features)
+        await gate?.pass()
+        return FfiHealth(ok: true, service: "anvil", version: version, features: caps.features)
     }
 
-    func detectCapabilities() async throws -> FfiCapabilities { caps }
-    func listRepos() async throws -> [FfiRepoInfo] { repos }
-    func listEvents(repo: String?, limit: UInt32) async throws -> [FfiForgeEvent] { events }
+    func detectCapabilities() async throws -> FfiCapabilities {
+        await gate?.pass()
+        return caps
+    }
+
+    func listRepos() async throws -> [FfiRepoInfo] {
+        await gate?.pass()
+        if let listReposError { throw listReposError }
+        return repos
+    }
+
+    func listEvents(repo: String?, limit: UInt32) async throws -> [FfiForgeEvent] {
+        await gate?.pass()
+        return events
+    }
+
     func listBranches(repo: String) async throws -> [FfiBranch] {
-        [FfiBranch(name: "main", sha: "1111111", default: true, ahead: 0, behind: 0, summary: "init", author: "alice", timestamp: 1_700_000_000)]
+        countLoad("branches")
+        return [FfiBranch(name: "main", sha: "1111111", default: true, ahead: 0, behind: 0, summary: "init", author: "alice", timestamp: 1_700_000_000)]
     }
 
     func getTree(repo: String, refAndPath: String) async throws -> FfiTree {
-        FfiTree(gitRef: "staging", commit: "abcdef1", path: "", sha: "tree1", entries: [], readme: nil)
+        countLoad("tree")
+        return FfiTree(gitRef: "staging", commit: "abcdef1", path: "", sha: "tree1", entries: [], readme: nil)
     }
 
     func getBlob(repo: String, refAndPath: String) async throws -> FfiBlob {
-        FfiBlob(gitRef: "staging", commit: "abcdef1", path: "README.md", name: "README.md", sha: "blob1", size: 12, binary: false, tooLarge: false, lines: 1, content: "# Anvil\n")
+        countLoad("blob")
+        return FfiBlob(gitRef: "staging", commit: "abcdef1", path: "README.md", name: "README.md", sha: "blob1", size: 12, binary: false, tooLarge: false, lines: 1, content: "# Anvil\n")
+    }
+
+    /// Every image the views asked for.
+    var requestedImages: [FfiMdImage] { lock.withLock { _requestedImages } }
+
+    func getImage(image: FfiMdImage) async throws -> FfiImage {
+        lock.withLock { _requestedImages.append(image) }
+        onImageRequest?()
+        await imageGate?.pass()
+        guard image.path.hasSuffix(".svg") else { throw FfiError.InvalidInput(message: "image format is not supported") }
+        let source = image.path == "broken.svg" ? "%3Csvg" : MockAnvilClient.svg
+        let scale: Float = image.path == "wide.svg" || widened.contains(image.path) ? 38 : 1
+        return FfiImage(dataUrl: "data:image/svg+xml,\(source)", width: 20 * scale, height: 10 * scale)
     }
 
     func listCommits(repo: String, gitRef: String, skip: UInt32, limit: UInt32) async throws -> FfiCommitLog {
-        FfiCommitLog(gitRef: gitRef, commit: "abcdef1", commits: [], hasMore: false)
+        countLoad("commits")
+        return FfiCommitLog(gitRef: gitRef, commit: "abcdef1", commits: [], hasMore: false)
     }
 
     func getCommit(repo: String, sha: String) async throws -> FfiCommitDetail {
-        FfiCommitDetail(
+        countLoad("commit")
+        return FfiCommitDetail(
             commit: FfiCommitSummary(sha: sha, shortSha: "abcdef1", parents: [], authorName: "alice", authorEmail: "alice@example.com", authorTime: 1_700_000_000, committerName: "alice", committerEmail: "alice@example.com", committerTime: 1_700_000_000, summary: "init", body: ""),
             files: [],
             stats: FfiDiffStats(filesChanged: 0, additions: 0, deletions: 0),
@@ -244,7 +321,8 @@ final class MockAnvilClient: AnvilFfiClientProtocol, @unchecked Sendable {
     }
 
     func compare(repo: String, base: String, head: String, threeDot: Bool) async throws -> FfiCompare {
-        FfiCompare(base: base, head: head, baseSha: "0000000", headSha: "abcdef1", mergeBase: "0000000", threeDot: threeDot, aheadBy: 1, behindBy: 0, commits: [], files: [], stats: FfiDiffStats(filesChanged: 1, additions: 2, deletions: 1), diff: "", diffTruncated: false)
+        countLoad("compare")
+        return FfiCompare(base: base, head: head, baseSha: "0000000", headSha: "abcdef1", mergeBase: "0000000", threeDot: threeDot, aheadBy: 1, behindBy: 0, commits: [], files: [], stats: FfiDiffStats(filesChanged: 1, additions: 2, deletions: 1), diff: "", diffTruncated: false)
     }
 
     func listIssues(repo: String, openOnly: Bool) async throws -> [FfiIssue] { [sampleIssue] }
@@ -268,7 +346,7 @@ final class MockAnvilClient: AnvilFfiClientProtocol, @unchecked Sendable {
         )
     }
 
-    func listIssueComments(repo: String, number: UInt64) async throws -> [FfiIssueComment] { [] }
+    func listIssueComments(repo: String, number: UInt64) async throws -> [FfiIssueComment] { issueComments }
     func createIssueComment(repo: String, number: UInt64, body: String) async throws -> FfiIssueComment {
         FfiIssueComment(id: 99, repo: repo, number: number, author: actor(), body: body, createdAt: 1_700_000_250, filePath: nil, line: nil, side: nil)
     }
@@ -326,7 +404,9 @@ final class MockAnvilClient: AnvilFfiClientProtocol, @unchecked Sendable {
     }
 
     func getProtection(repo: String) async throws -> FfiBranchProtection {
-        FfiBranchProtection(repo: repo, protectedBranches: ["main"], requireChecks: ["ci"], ownerTokenSet: true, rejectCoAuthoredBy: true, updatedAt: 1_700_000_000)
+        countLoad("protection")
+        if let protectionError { throw protectionError }
+        return FfiBranchProtection(repo: repo, protectedBranches: ["main"], requireChecks: ["ci"], ownerTokenSet: true, rejectCoAuthoredBy: true, updatedAt: 1_700_000_000)
     }
 
     func updateProtection(repo: String, protectedBranches: [String]?, requireChecks: [String]?, rejectCoAuthoredBy: Bool?) async throws -> FfiBranchProtection {
@@ -341,7 +421,8 @@ final class MockAnvilClient: AnvilFfiClientProtocol, @unchecked Sendable {
     }
 
     func searchRepo(repo: String, query: String, gitRef: String?, limit: UInt32?) async throws -> FfiRepoSearch {
-        FfiRepoSearch(repo: repo, gitRef: gitRef ?? "staging", commit: "abcdef1", query: query, files: [FfiFileHit(repo: repo, path: "README.md")], matches: [], truncated: false)
+        countLoad("search")
+        return FfiRepoSearch(repo: repo, gitRef: gitRef ?? "staging", commit: "abcdef1", query: query, files: [FfiFileHit(repo: repo, path: "README.md")], matches: [], truncated: false)
     }
 
     func searchAll(query: String, limit: UInt32?) async throws -> FfiGlobalSearch {
@@ -349,7 +430,9 @@ final class MockAnvilClient: AnvilFfiClientProtocol, @unchecked Sendable {
     }
 
     func getStats(repo: String, gitRef: String?) async throws -> FfiStatsReport {
-        FfiStatsReport(
+        countLoad("stats")
+        await gate?.pass()
+        return FfiStatsReport(
             gitRef: gitRef ?? "staging",
             cached: false,
             computedAt: 1_700_000_000,

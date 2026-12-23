@@ -161,7 +161,7 @@ public struct BranchesView: View {
         }
         .background(palette.bg)
         .refreshable { await load() }
-        .task(id: "\(repo):\(store.liveRefreshToken)") {
+        .task(id: "\(repo):\(store.liveRefreshToken):\(store.capabilities.supportsBrowse)") {
             await load()
         }
     }
@@ -312,7 +312,7 @@ public struct CompareView: View {
         .background(palette.bg)
         .navigationTitle("\(base)…\(head)")
         .refreshable { await load() }
-        .task(id: "\(repo):\(base):\(head):\(threeDot):\(store.liveRefreshToken)") {
+        .task(id: "\(repo):\(base):\(head):\(threeDot):\(store.liveRefreshToken):\(store.capabilities.supportsBrowse)") {
             await load()
         }
         .sheet(isPresented: $showPromoteSheet) {

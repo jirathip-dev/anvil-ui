@@ -510,10 +510,22 @@ impl AppCtx {
         MdContext {
             repo: repo.map(str::to_owned),
             git_ref: git_ref.map(str::to_owned),
+            commit: None,
             base_dir: base_dir.to_owned(),
             commits_enabled: self.caps.get_untracked().supports_browse(),
             known_dirs,
+            ..MdContext::default()
         }
+    }
+
+    /// Builds a [`MdContext`] for text outside any commit, such as an issue, on the default branch.
+    #[must_use]
+    pub fn repo_md_ctx(&self, repo: &str) -> MdContext {
+        let default_branch = self
+            .cached_repo(repo)
+            .map(|r| r.default_branch)
+            .filter(|b| !b.is_empty());
+        self.md_ctx(Some(repo), default_branch.as_deref(), "", BTreeSet::new())
     }
 
     /// Updates user preferences, persists to `localStorage`, and syncs `actor` onto `AnvilClient`.

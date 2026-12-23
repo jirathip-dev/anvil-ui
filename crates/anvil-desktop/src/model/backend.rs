@@ -4,9 +4,9 @@ use std::time::Duration;
 use anvil_client::{
     Action, AnvilClient, AnvilStore, AppState, BranchProtection, ClientConfig, ClientError,
     CommitLogKey, CommitSummary, CreateIssueRequest, CreatePrRequest, EventsKey, Issue,
-    IssueComment, LineAnchor, Loadable, MergeConfirmation, MirrorPushRequest, MirrorPushResult,
-    PromotionPair, PromotionStep, PullRequest, SearchKey, StreamUpdate, UpdateIssueRequest,
-    UpdatePrRequest, UpdateProtectionRequest,
+    IssueComment, LineAnchor, Loadable, MdImage, MergeConfirmation, MirrorPushRequest,
+    MirrorPushResult, PromotionPair, PromotionStep, PullRequest, SearchKey, StreamUpdate, SvgImage,
+    UpdateIssueRequest, UpdatePrRequest, UpdateProtectionRequest,
 };
 use tokio::runtime::{Builder, Runtime};
 use tokio::sync::{mpsc, watch};
@@ -29,6 +29,7 @@ const SEARCH_DEBOUNCE: Duration = Duration::from_millis(200);
 pub enum BackendEvent {
     StateChanged(u64),
     CapabilitiesReady,
+    CapabilitiesChanged,
     StreamTick,
     PromoteProgress(PromotionStep),
     UpdateStateChanged(UpdateState),
@@ -136,6 +137,11 @@ impl DesktopBackend {
     pub(crate) fn reconnect(&self, config: ClientConfig) -> Result<(), ClientError> {
         let client = AnvilClient::new(config)?;
         let next_store = AnvilStore::new(client);
+        let previous = self.store();
+        if previous.client().base_url() == next_store.client().base_url() {
+            let known = previous.read_state(|s| s.capabilities.clone());
+            next_store.dispatch(Action::CapabilitiesDetected(known));
+        }
         let next_cancel = spawn_store_watchers(&self.runtime, &next_store, &self.event_tx);
         self.cancel_pending_search();
         {
@@ -215,6 +221,11 @@ impl DesktopBackend {
         F: std::future::Future<Output = Result<T, ClientError>> + Send + 'static,
     {
         OnRuntime(self.runtime.spawn(fut))
+    }
+
+    pub(crate) fn load_image(&self, image: MdImage) -> OnRuntime<Arc<SvgImage>> {
+        let client = self.store().client().clone();
+        self.on_runtime(async move { client.get_image(&image).await })
     }
 
     pub(crate) fn create_pr(&self, repo: &str, req: CreatePrRequest) -> OnRuntime<PullRequest> {
@@ -434,6 +445,8 @@ fn spawn_revision_watcher(
     event_tx: mpsc::UnboundedSender<BackendEvent>,
 ) {
     let mut rev_rx = store.subscribe();
+    let store = store.clone();
+    let mut known = store.read_state(|s| s.capabilities.clone());
     runtime.spawn(async move {
         loop {
             tokio::select! {
@@ -444,6 +457,10 @@ fn spawn_revision_watcher(
                     if res.is_err() { break; }
                     let rev = *rev_rx.borrow();
                     event_tx.send(BackendEvent::StateChanged(rev)).ok();
+                    if store.read_state(|s| s.capabilities != known) {
+                        known = store.read_state(|s| s.capabilities.clone());
+                        event_tx.send(BackendEvent::CapabilitiesChanged).ok();
+                    }
                 }
             }
         }
@@ -508,11 +525,8 @@ fn spawn_sse_loop(
 }
 
 async fn bootstrap_and_fetch(store: &AnvilStore, route: &Route) {
-    let caps = store.detect_capabilities().await;
-    let repos_non_empty = store.refresh_repos().await.is_ok_and(|rs| !rs.is_empty());
-    if !caps.is_listed() && repos_non_empty {
-        drop(store.detect_capabilities().await);
-    }
+    store.refresh_repos().await.ok();
+    store.detect_capabilities().await;
     fetch_route_after_repos(store, route).await;
 }
 

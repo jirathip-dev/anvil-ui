@@ -26,6 +26,10 @@ for(const [file,before,after] of [
   [web+"components.rs","<i></i><i></i><i></i>","<i></i>"],
   ["dist/@/app.css","prefers-reduced-motion:no-preference","prefers-reduced-motion:reduce"],
   ["dist/@/app.css",".syn-keyword{color:var(--p)}",".syn-keyword{color:var(--mute)}"],
+  ["dist/@/app.css",".md :is(p,li){white-space:pre-line}",""],
+  [web+"views/code.rs","source: MdSource::File","source: MdSource::Discussion"],
+  [gpui+"code.rs","source: MdSource::File","source: MdSource::Discussion"],
+  [swift+"Views/CodeBrowserView.swift","source: .file","source: .discussion"],
   [gpui+"prs.rs","pr_timeline_entries(","local_timeline("],
   ["crates/anvil-desktop/src/model/pulls.rs","::pr_timeline(","::other_events("],
   ["crates/anvil-desktop/src/model/pulls.rs","UpdatePrRequest::from_edits(","local_edit("],
@@ -43,6 +47,10 @@ for(const [file,before,after] of [
   [web+"views/prs.rs","check_caption(","local_caption("],
   [gpui+"issues.rs","label_caption(","local_labels("],
   [swift+"Views/PullRequestsView.swift","checkCaption(","localCaption("],
+  [web+"components.rs","svg.data_url()","svg.source()"],
+  [web+"components.rs",".at_commit(fctx.commit)",""],
+  [swift+"Theme/Markdown.swift","commit: pr.headSha","commit: nil"],
+  [swift+"Theme/MarkdownImage.swift","allowsContentJavaScript = false","allowsContentJavaScript = true"],
   [swift+"Views/SheetEdits.swift","interactiveDismissDisabled(","allowSwipe("]
 ]){
   test("reject drift in "+file+" · "+before,()=>{

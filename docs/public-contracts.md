@@ -7,6 +7,20 @@
 - Markdown display runs combine bold, italic, strikethrough, code and one optional destination.
   Rebuild the Swift bindings with the Rust library when the run representation changes.
   Code spans stay literal. Relative links require a repository and revision.
+- `MdContext::source` says where Markdown came from. `MdSource::File` joins wrapped lines with a space and
+  keeps only deliberate breaks. `MdSource::Discussion`, the default, keeps every line break. A newline left
+  in a display run is always a visible break, so views show it as one.
+- A run may also carry one image, and its text is then the alt text. Clients show that text when the
+  image cannot load, and nothing when it is empty.
+- Image paths resolve against the file's folder at the viewed commit, so an image matches its document
+  while links still follow the branch. Images on other hosts are never loaded; their alt text is a link.
+  Pull request text and its inline comments use the head commit; issue text uses the default branch.
+- An image may span lines in any block. The parser puts it on one line first, so a closing `>` alone on a
+  line ends the tag instead of starting a quote. A blank line still ends an unfinished image.
+- An image pinned to a full commit SHA may be kept. A client asks again for any other image after a refresh.
+- Only SVG is drawn, up to 512 KiB and 760 px a side. The shared client rejects entity declarations and
+  blanks references outside the file before any client draws it. Other formats show their alt text until
+  the server has a raw file route.
 
 ## Client state and reconnects
 
@@ -74,6 +88,20 @@ The server receives a trimmed, non-empty title or no title at all.
 - `SearchEnterAction::None` — Empty or whitespace-only query: do nothing.
 
 ## [`crates/anvil-client/src/http.rs`](../crates/anvil-client/src/http.rs)
+
+**`detect_capabilities`**
+
+When `/health` lists no `features`, each optional feature is probed and gets one of three answers.
+A working route means supported. A 404 from a server that otherwise answers means unsupported.
+An empty repository list or a transport or decode failure means unknown. `Capabilities::is_settled`
+is false while any feature is unknown. `Capabilities::or_known` keeps the last known support for
+those features, so a failed check never hides a tab.
+
+**`recheck_capabilities`**
+
+Probes only the features `known` left unknown. Answers that were already decided stay as they are, so
+a recheck never hides a tab that another repository confirmed. A `/health` response that lists
+`features` still replaces everything.
 
 **`merge_pr`**
 
@@ -186,9 +214,25 @@ Runs the live `/api/v1/stream` SSE loop, feeding every state transition and upda
 the reducer while forwarding them to optional callbacks.
 
 Updates mark mutable cached entries stale and invoke `on_update`. Follow-up HTTP refetches
-are left to the caller/host UI shell rather than spawned automatically.
+are left to the caller/host UI shell rather than spawned automatically. The one exception is
+capability detection: while the last check left a feature unknown, the loop repeats it with the
+stream's reconnect backoff and publishes the answer through `AppState.capabilities`.
 
 ## [`crates/anvil-desktop/src/model/updater.rs`](../crates/anvil-desktop/src/model/updater.rs)
+
+**`select_latest_desktop_release`**
+
+Picks the stable `build-<sha7>` release with macOS assets that has the newest `published_at`
+(`created_at` when that is missing), with ties going to the higher tag. GitHub does not promise any
+order for `/releases`, so array order is never used.
+
+**`check_for_update`**
+
+Reads every releases page (up to `MAX_RELEASE_PAGES`) before choosing. The chosen release is not
+offered when it was published before the running commit's first release, or when GitHub's compare API
+says its commit is the running commit or an ancestor of it. A running commit GitHub does not know
+(HTTP 404) has no ancestry to check, so the update is still offered. Any other compare failure is
+reported as a failed check.
 
 **`parse_team_identifier`**
 

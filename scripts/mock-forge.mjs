@@ -2,6 +2,20 @@
 import {readFileSync} from 'node:fs';
 export const fixture = JSON.parse(readFileSync(new URL('../design/forge.json',import.meta.url),'utf8'));
 export const repo = "atlas";
+export const guide = [
+  '# <img src="../art/logo.svg" width="48" height="48" alt=""> Guide',
+  "Inline ![mark](mark.svg) text",
+  '<img src="missing.svg" alt="missing alt">',
+  "![photo alt](photo.png)",
+  "![huge alt](huge.svg)",
+  "![broken alt](broken.svg)",
+  "![outside alt](https://outside.test/a.svg)",
+  '<img src="missing.svg" alt="">',
+  "[![linked](mark.svg)](https://example.com)",
+].join("\n\n");
+const art = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2000 1000"><rect width="2000" height="1000" fill="#c33"/>
+<image href="https://outside.test/b.png" width="9" height="9"/><script>parent.hacked=true</script></svg>`;
+const docs = {"docs/guide.md":guide,"art/logo.svg":art,"docs/mark.svg":art,"docs/broken.svg":"<svg><g></svg>","docs/huge.svg":"<svg>"+" ".repeat(600000)+"</svg>"};
 const now = () => Math.floor(Date.now()/1000);
 
 export function reply(url,state={}){
@@ -25,7 +39,7 @@ export function reply(url,state={}){
   const commits=prs.slice(0,3).map((p,i)=>commit(p.title,p.head_sha,i));
   const files=[{path:"src/cache.rs",status:"M",additions:2,deletions:1,binary:false}];
   const changes={files,diff:fixture.diff,stats:{files_changed:1,additions:2,deletions:1},diff_truncated:false};
-  if(extra==='comments')return [{id:101,repo,number:Number(id),author:"Kai",body:"Looks good. Please keep the `usize` return type.",created_at:time-620}];
+  if(extra==='comments')return state.comments??[{id:101,repo,number:Number(id),author:"Kai",body:"Looks good. Please keep the `usize` return type.",created_at:time-620}];
   const open=url.searchParams.get('open')==='true';
   if(kind==='prs'&&extra==='diff')return {diff:fixture.diff};
   if(kind==='issues'||kind==='prs'){
@@ -42,6 +56,13 @@ export function reply(url,state={}){
       const dir=!filename.includes('.');
       return {name:filename,path:sub?"src/"+filename:filename,kind:dir?"tree":"blob",mode:dir?"040000":"100644",size:dir?null:820,sha};
     }),readme:sub?null:{name:"README.md",path:"README.md",content:"# Atlas\n\nA small **local index** for build reports. See #7.\n\n```sh\ncargo test --lib\n```"}};
+  }
+  if(kind==='blob'){
+    const file=Object.keys(docs).find(name=>path.endsWith('/'+name));
+    const plain={...ref,ref:'feature/cache',path:file,name:file?.split('/').pop(),sha,size:docs[file]?.length,binary:false,too_large:false,lines:9,content:docs[file]};
+    if(file)return plain;
+    if(path.endsWith('.png'))return {...plain,binary:true,content:null};
+    if(path.endsWith('/missing.svg'))return null;
   }
   if(kind==='blob')return {...ref,path:"src/cache.rs",name:"cache.rs",sha,size:198,binary:false,too_large:false,lines:6,content:fixture.source};
   if(kind==='commits')return {...ref,commits,has_more:false};
