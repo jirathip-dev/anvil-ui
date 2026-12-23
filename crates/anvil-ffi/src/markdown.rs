@@ -1,5 +1,5 @@
 use anvil_client::{
-    MdContext, MdLinkTarget, Route,
+    MdContext, MdImage, MdLinkTarget, Route, SvgImage,
     markdown::display::{MdBlock, Run, parse_markdown},
 };
 
@@ -43,6 +43,65 @@ fn destination(target: MdLinkTarget) -> Option<FfiMdDestination> {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct FfiMdImage {
+    pub repo: String,
+    pub git_ref: String,
+    pub path: String,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+}
+
+impl From<MdImage> for FfiMdImage {
+    fn from(v: MdImage) -> Self {
+        Self {
+            repo: v.repo,
+            git_ref: v.git_ref,
+            path: v.path,
+            width: v.width,
+            height: v.height,
+        }
+    }
+}
+
+impl From<FfiMdImage> for MdImage {
+    fn from(v: FfiMdImage) -> Self {
+        Self {
+            repo: v.repo,
+            git_ref: v.git_ref,
+            path: v.path,
+            width: v.width,
+            height: v.height,
+        }
+    }
+}
+
+/// True when the image comes from one commit, so a client may keep it without asking again.
+#[must_use]
+#[uniffi::export]
+pub fn image_is_pinned(image: FfiMdImage) -> bool {
+    MdImage::from(image).is_pinned()
+}
+
+/// Checked SVG as a `data:` URL for an image element, with its capped size in points.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct FfiImage {
+    pub data_url: String,
+    pub width: f32,
+    pub height: f32,
+}
+
+impl FfiImage {
+    pub(crate) fn new(svg: &SvgImage, asked: &MdImage) -> Self {
+        let (width, height) = svg.drawn_size(asked.width, asked.height);
+        Self {
+            data_url: svg.data_url(),
+            width,
+            height,
+        }
+    }
+}
+
 #[derive(Clone, Debug, uniffi::Record)]
 #[allow(
     clippy::struct_excessive_bools,
@@ -55,6 +114,8 @@ pub struct FfiMdSpan {
     pub strike: bool,
     pub code: bool,
     pub target: Option<FfiMdDestination>,
+    /// Image to draw in place of `text`, which holds its alt text.
+    pub image: Option<FfiMdImage>,
 }
 
 fn spans(parts: Vec<Run>) -> Vec<FfiMdSpan> {
@@ -67,6 +128,7 @@ fn spans(parts: Vec<Run>) -> Vec<FfiMdSpan> {
             strike: part.emphasis.strike,
             code: part.code,
             target: part.target.and_then(destination),
+            image: part.image.map(Into::into),
         })
         .collect()
 }
@@ -151,6 +213,7 @@ pub fn markdown_blocks(
     text: String,
     repo: Option<String>,
     git_ref: Option<String>,
+    commit: Option<String>,
     base_dir: String,
     known_dirs: Vec<String>,
     commits_enabled: bool,
@@ -158,6 +221,7 @@ pub fn markdown_blocks(
     let ctx = MdContext {
         repo,
         git_ref,
+        commit,
         base_dir,
         commits_enabled,
         known_dirs: known_dirs.into_iter().collect(),
@@ -178,6 +242,7 @@ mod tests {
             "## History\n\nSee #7 or [code](main.rs#L3) and [bad](javascript:alert)".into(),
             Some("repo".into()),
             Some("topic".into()),
+            None,
             "src".into(),
             vec![],
             true,
@@ -199,5 +264,30 @@ mod tests {
             FfiMdDestination::Issue{number:7,..},
             FfiMdDestination::Blob{rest,line:Some(3),..}
         ] if rest == "topic/src/main.rs"));
+    }
+
+    #[test]
+    fn images_reach_swift_with_their_commit_size_and_alt_text() {
+        let blocks = markdown_blocks(
+            "# <img src=\"logo.svg\" width=\"48\" alt=\"mark\"> name".into(),
+            Some("repo".into()),
+            Some("topic".into()),
+            Some("abc1234".into()),
+            "docs".into(),
+            vec![],
+            true,
+        );
+        let [FfiMdBlock::Heading { parts, .. }] = blocks.as_slice() else {
+            unreachable!("expected one heading");
+        };
+        assert!(matches!(parts.as_slice(), [logo, name]
+        if logo.text == "mark" && name.text == " name" && name.image.is_none()
+            && logo.image == Some(FfiMdImage {
+                repo: "repo".into(),
+                git_ref: "abc1234".into(),
+                path: "docs/logo.svg".into(),
+                width: Some(48),
+                height: None,
+            })));
     }
 }

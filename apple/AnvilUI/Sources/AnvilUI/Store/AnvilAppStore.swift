@@ -226,10 +226,17 @@ public final class AnvilAppStore {
     private let clientFactory: ClientFactory
     private let subscriptions = SubscriptionBag()
     private var client: (any AnvilFfiClientProtocol)?
+    @ObservationIgnored private var drawnImages: [FfiMdImage: (source: FfiImage, drawn: DrawnImage)] = [:]
+    private var topLevelRefreshes: UInt64 = 0
     private var streamRefreshTask: Task<Void, Never>?
     private var liveStreamEnded = false
     private var connectionGeneration: UInt64 = 0
     private var streamGeneration: UInt64 = 0
+
+    /// Changes when views should ask again for images that are not pinned to a commit.
+    var imageRound: ImageRound {
+        ImageRound(connection: connectionGeneration, refresh: liveRefreshToken &+ topLevelRefreshes)
+    }
 
     public var ffiLibraryVersion: String {
         ffiVersion()
@@ -288,6 +295,7 @@ public final class AnvilAppStore {
         do {
             let newClient = try clientFactory(preferences.serverURL, preferences.actor, token)
             self.client = newClient
+            drawnImages.removeAll()
             if let selectedRepoName {
                 newClient.selectRepo(repo: selectedRepoName)
             }
@@ -377,6 +385,7 @@ public final class AnvilAppStore {
     public func refreshTopLevel() async {
         guard let client else { return }
         let generation = connectionGeneration
+        topLevelRefreshes &+= 1
         isLoadingRepos = true
         isLoadingEvents = true
         defer {
@@ -577,6 +586,21 @@ public final class AnvilAppStore {
 
     public func getBlob(repo: String, refAndPath: String) async throws -> FfiBlob {
         try await requireClient().getBlob(repo: repo, refAndPath: refAndPath)
+    }
+
+    /// Loads and draws a Markdown image; nil means its alt text is shown instead.
+    public func drawImage(_ image: FfiMdImage) async -> DrawnImage? {
+        let known = drawnImages[image]
+        if let known, imageIsPinned(image: image) { return known.drawn }
+        let generation = connectionGeneration
+        guard let source = try? await client?.getImage(image: image), generation == connectionGeneration
+        else { return nil }
+        if let known, known.source == source { return known.drawn }
+        guard let drawn = await ImageRasterizer.shared.draw(source), generation == connectionGeneration
+        else { return nil }
+        if drawnImages[image] == nil, drawnImages.count >= 64 { drawnImages.removeAll() }
+        drawnImages[image] = (source, drawn)
+        return drawn
     }
 
     public func listCommits(repo: String, gitRef: String, skip: UInt32 = 0, limit: UInt32 = 50) async throws -> FfiCommitLog {

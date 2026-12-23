@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Markdown images on web, desktop and iOS, from `![alt](path)` and a safe `<img>` subset (`src`, `alt`, `width`,
+  `height`). A relative path loads from the same server at the commit being viewed. SVG is drawn as an image, never as
+  markup; missing, oversized and outside images fall back to their alt text (#79).
 - Milestone releases: a `v0.x.y` tag on `main` publishes the same assets with that version's changelog section as its
   notes, and the newest one is GitHub's Latest. `build-<sha7>` releases continue; `anvil self-update` and the macOS
   app's updater follow only those (#76).

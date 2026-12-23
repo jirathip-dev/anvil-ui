@@ -1,20 +1,51 @@
 import AnvilFFI
 import SwiftUI
 
+/// Where Markdown text belongs: what its links, commit names and images resolve against.
+public struct MarkdownScope {
+    var repo: String?
+    var gitRef: String?
+    /// Images load from this commit so a moving branch cannot change them.
+    var commit: String?
+    var commits = false
+    var navigate: ((RepoRoute) -> Void)?
+}
+
+extension AnvilAppStore {
+    /// Text outside any commit, such as an issue, follows the default branch.
+    func markdownScope(repo: String, navigate: ((RepoRoute) -> Void)? = nil) -> MarkdownScope {
+        let branch = repoInfo(named: repo)?.defaultBranch ?? ""
+        return MarkdownScope(repo: repo, gitRef: branch.isEmpty ? nil : branch,
+                             commits: capabilities.supportsBrowse, navigate: navigate)
+    }
+
+    /// Pull request text follows its branch, with images pinned to the head commit.
+    func markdownScope(pr: FfiPullRequest, navigate: ((RepoRoute) -> Void)? = nil) -> MarkdownScope {
+        MarkdownScope(repo: pr.repo, gitRef: pr.headBranch, commit: pr.headSha,
+                      commits: capabilities.supportsBrowse, navigate: navigate)
+    }
+}
+
 /// A native rendering of the shared, safe Markdown tree.
 public struct MarkdownBlockView: View {
     @Environment(\.anvilPalette) private var palette
+    @Environment(\.openURL) private var openURL
+    @Environment(AnvilAppStore.self) private var store: AnvilAppStore?
+    @State private var drawn: [FfiMdImage: DrawnImage] = [:]
+    @State private var connection: UInt64?
+    @State private var width: CGFloat = 0
     public let text: String
     private let blocks: [FfiMdBlock]
+    private let images: [FfiMdImage]
     private let navigate: ((RepoRoute) -> Void)?
 
-    public init(_ text: String, repo: String? = nil, gitRef: String? = nil,
-                baseDir: String = "", knownDirs: [String] = [], commits: Bool = false,
-                navigate: ((RepoRoute) -> Void)? = nil) {
+    public init(_ text: String, scope: MarkdownScope, baseDir: String = "", knownDirs: [String] = []) {
         self.text = text
-        self.navigate = navigate
-        blocks = markdownBlocks(text: text, repo: repo, gitRef: gitRef,
-                                baseDir: baseDir, knownDirs: knownDirs, commitsEnabled: commits)
+        navigate = scope.navigate
+        blocks = markdownBlocks(text: text, repo: scope.repo, gitRef: scope.gitRef, commit: scope.commit,
+                                baseDir: baseDir, knownDirs: knownDirs, commitsEnabled: scope.commits)
+        var seen = Set<FfiMdImage>()
+        images = blocks.flatMap(\.parts).compactMap(\.image).filter { seen.insert($0).inserted }
     }
 
     public var body: some View {
@@ -23,11 +54,30 @@ public struct MarkdownBlockView: View {
                 block(blocks[index])
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        // A minimum of zero takes the offered width, so an image drawn for a wider view cannot hold it open.
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         .foregroundStyle(palette.fg)
         .tint(palette.link)
         .font(.subheadline)
         .textSelection(.enabled)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .task(id: ImageRequest(images: images, round: store?.imageRound)) { await loadImages() }
+    }
+
+    /// Missing images come first, so frequent refreshes cannot keep them waiting.
+    private func loadImages() async {
+        guard let store else { return }
+        if connection != store.imageRound.connection {
+            connection = store.imageRound.connection
+            drawn.removeAll()
+        }
+        let missing = images.filter { drawn[$0] == nil }
+        let movable = images.filter { drawn[$0] != nil && !imageIsPinned(image: $0) }
+        for image in missing + movable {
+            let picture = await store.drawImage(image)
+            guard !Task.isCancelled else { return }
+            drawn[image] = picture
+        }
     }
 
     @ViewBuilder private func block(_ value: FfiMdBlock) -> some View {
@@ -39,7 +89,7 @@ public struct MarkdownBlockView: View {
         case let .paragraph(parts):
             inline(parts)
         case let .quote(parts):
-            inline(parts).padding(.leading, 10)
+            inline(parts, inset: 10).padding(.leading, 10)
                 .overlay(alignment: .leading) { Rectangle().fill(palette.edge).frame(width: 3) }
         case let .codeBlock(lang, code):
             VStack(alignment: .leading, spacing: 4) {
@@ -65,7 +115,7 @@ public struct MarkdownBlockView: View {
                         } else {
                             Text(ordered ? "\(index + 1)." : "•").foregroundStyle(palette.mute)
                         }
-                        inline(items[index].parts)
+                        inline(items[index].parts, inset: 28)
                     }
                 }
             }
@@ -88,10 +138,65 @@ public struct MarkdownBlockView: View {
         }
     }
 
-    private func inline(_ parts: [FfiMdSpan]) -> some View {
+    @ViewBuilder private func inline(_ parts: [FfiMdSpan], inset: CGFloat = 0) -> some View {
+        let chunks = chunks(parts)
+        if chunks.count > 1 {
+            InlineFlow {
+                ForEach(chunks.indices, id: \.self) { index in chunk(chunks[index], inset: inset) }
+            }
+        } else {
+            chunk(parts, inset: inset)
+        }
+    }
+
+    private func picture(_ part: FfiMdSpan) -> DrawnImage? {
+        part.image.flatMap { drawn[$0] }
+    }
+
+    private func chunks(_ parts: [FfiMdSpan]) -> [[FfiMdSpan]] {
+        var out: [[FfiMdSpan]] = []
+        var afterLink = true
+        for part in parts {
+            let link = part.target != nil && picture(part) != nil
+            if link || afterLink { out.append([part]) } else { out[out.count - 1].append(part) }
+            afterLink = link
+        }
+        return out
+    }
+
+    @ViewBuilder private func chunk(_ parts: [FfiMdSpan], inset: CGFloat) -> some View {
+        if parts.count == 1, let target = parts[0].target, let picture = picture(parts[0]) {
+            Button { open(target) } label: {
+                picture.image(width: width - inset, label: parts[0].text)
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(.isLink)
+        } else {
+            words(parts, inset: inset)
+        }
+    }
+
+    private func open(_ target: FfiMdDestination) {
+        if case let .external(url) = target {
+            if let url = URL(string: url) { openURL(url) }
+        } else if let route = target.route {
+            navigate?(route)
+        }
+    }
+
+    private func words(_ parts: [FfiMdSpan], inset: CGFloat) -> some View {
+        var line: Text?
         var content = AttributedString()
         var targets: [URL: RepoRoute] = [:]
         for (index, part) in parts.enumerated() {
+            if let picture = picture(part) {
+                let height = picture.fitted(to: width - inset).height
+                let image = Text(picture.image(width: width - inset, label: part.text))
+                    .baselineOffset(height > 64 ? 0 : min(0, 6 - height / 2))
+                line = Text("\(line ?? Text(verbatim: ""))\(Text(content))\(image)")
+                content = AttributedString()
+                continue
+            }
             var span = AttributedString(part.text)
             var style: InlinePresentationIntent = []
             if part.bold { style.insert(.stronglyEmphasized) }
@@ -113,7 +218,7 @@ public struct MarkdownBlockView: View {
             }
             content += span
         }
-        return Text(content)
+        return (line.map { Text("\($0)\(Text(content))") } ?? Text(content))
             .fixedSize(horizontal: false, vertical: true)
             .environment(\.openURL, OpenURLAction { [targets] url in
                 if let route = targets[url] {
@@ -122,6 +227,22 @@ public struct MarkdownBlockView: View {
                 }
                 return .systemAction
             })
+    }
+}
+
+private struct ImageRequest: Equatable {
+    let images: [FfiMdImage]
+    let round: ImageRound?
+}
+
+private extension FfiMdBlock {
+    var parts: [FfiMdSpan] {
+        switch self {
+        case let .heading(_, parts), let .paragraph(parts), let .quote(parts): parts
+        case let .list(_, items): items.flatMap(\.parts)
+        case let .table(headers, rows): (headers + rows.flatMap { $0 }).flatMap { $0 }
+        case .codeBlock, .rule: []
+        }
     }
 }
 

@@ -4,9 +4,9 @@ use std::time::Duration;
 use anvil_client::{
     Action, AnvilClient, AnvilStore, AppState, BranchProtection, ClientConfig, ClientError,
     CommitLogKey, CommitSummary, CreateIssueRequest, CreatePrRequest, EventsKey, Issue,
-    IssueComment, LineAnchor, Loadable, MergeConfirmation, MirrorPushRequest, MirrorPushResult,
-    PromotionPair, PromotionStep, PullRequest, SearchKey, StreamUpdate, UpdateIssueRequest,
-    UpdatePrRequest, UpdateProtectionRequest,
+    IssueComment, LineAnchor, Loadable, MdImage, MergeConfirmation, MirrorPushRequest,
+    MirrorPushResult, PromotionPair, PromotionStep, PullRequest, SearchKey, StreamUpdate, SvgImage,
+    UpdateIssueRequest, UpdatePrRequest, UpdateProtectionRequest,
 };
 use tokio::runtime::{Builder, Runtime};
 use tokio::sync::{mpsc, watch};
@@ -221,6 +221,11 @@ impl DesktopBackend {
         F: std::future::Future<Output = Result<T, ClientError>> + Send + 'static,
     {
         OnRuntime(self.runtime.spawn(fut))
+    }
+
+    pub(crate) fn load_image(&self, image: MdImage) -> OnRuntime<Arc<SvgImage>> {
+        let client = self.store().client().clone();
+        self.on_runtime(async move { client.get_image(&image).await })
     }
 
     pub(crate) fn create_pr(&self, repo: &str, req: CreatePrRequest) -> OnRuntime<PullRequest> {

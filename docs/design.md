@@ -101,7 +101,7 @@ Two deliberate differences from drover-ui:
 
 **Live updates.** `/stream` `tick` → refetch the current view (debounced 300ms), keep scroll and composer text. Header dot shows connection state.
 
-**Markdown & escaping.** A small in-repo renderer for a safe subset: paragraphs, headings, lists, task lists, code spans/fences, blockquotes, links, `#123` and sha autolinks. Every input string is escaped first (`esc()` same as drover-ui: `& < > " '`); raw HTML is never passed through; link `href` allowed only for `http:`, `https:`, `mailto:` and same-origin relative paths. Diff and blob text are only ever escaped, never parsed.
+**Markdown & escaping.** A small in-repo renderer for a safe subset: paragraphs, headings, lists, task lists, code spans/fences, blockquotes, links, `#123` and sha autolinks. Every input string is escaped first (`esc()` same as drover-ui: `& < > " '`); raw HTML is never passed through, and an `<img>` tag is read only for `src`, `alt`, `width` and `height`; link `href` allowed only for `http:`, `https:`, `mailto:` and same-origin relative paths. Diff and blob text are only ever escaped, never parsed.
 
 ## 3. Keyboard
 

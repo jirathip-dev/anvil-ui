@@ -529,7 +529,9 @@ fn render_pr_conversation(
     now: i64,
 ) -> AnyView {
     let pr = &bundle.pr;
-    let md_ctx = ctx.md_ctx(Some(&pr.repo), Some(&pr.head_branch), "", BTreeSet::new());
+    let md_ctx = ctx
+        .md_ctx(Some(&pr.repo), Some(&pr.head_branch), "", BTreeSet::new())
+        .at_commit(&pr.head_sha);
     let body_view = if pr.body.trim().is_empty() {
         view! { <div class="empty">"no description"</div> }.into_any()
     } else {
@@ -813,6 +815,7 @@ fn render_pr_files(
 ) -> AnyView {
     let repo = bundle.pr.repo;
     let head_branch = bundle.pr.head_branch;
+    let head_sha = bundle.pr.head_sha;
     let pr_number = bundle.pr.number;
     let can_comment = can_comment_inline(&bundle.pr.state, &bundle.comments);
     let (comments, comments_banner) = match bundle.comments {
@@ -839,6 +842,7 @@ fn render_pr_files(
                     files=(*files).clone()
                     repo=repo.clone()
                     git_ref=head_branch.clone()
+                    commit=head_sha.clone()
                     pr_number=pr_number
                     can_comment=can_comment
                     comments=comments.clone()

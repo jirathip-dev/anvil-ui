@@ -51,7 +51,7 @@ struct PresentationTests {
     @Test("Nested styles and safe links survive the Markdown bridge")
     func markdownRuns() {
         let blocks = markdownBlocks(text: "**Fix _nested_ `#23` [source](src/lib.rs#L4)**",
-                                    repo: "atlas", gitRef: "topic", baseDir: "", knownDirs: [], commitsEnabled: true)
+                                    repo: "atlas", gitRef: "topic", commit: nil, baseDir: "", knownDirs: [], commitsEnabled: true)
         guard case let .paragraph(runs) = blocks.first else {
             Issue.record("Missing formatted paragraph")
             return
@@ -64,7 +64,7 @@ struct PresentationTests {
     @Test("Code spans, nested emphasis and URL labels stay literal across the Markdown bridge")
     func markdownLiterals() {
         let runs = { (text: String) -> [FfiMdSpan] in
-            let blocks = markdownBlocks(text: text, repo: "atlas", gitRef: "topic", baseDir: "",
+            let blocks = markdownBlocks(text: text, repo: "atlas", gitRef: "topic", commit: nil, baseDir: "",
                                         knownDirs: [], commitsEnabled: true)
             guard case let .paragraph(runs) = blocks.first else { return [] }
             return runs
@@ -98,7 +98,7 @@ struct PresentationTests {
         #expect(spans.map(\.text).joined() == diff)
         #expect(spans.filter(\.emphasized).map(\.text).joined() == "😀")
         #expect(spans.contains { $0.role == .number && $0.text == "42" })
-        let article = markdownBlocks(text: "## Cache\n\n```rust\nlet x = 42;\n```", repo: nil, gitRef: nil,
+        let article = markdownBlocks(text: "## Cache\n\n```rust\nlet x = 42;\n```", repo: nil, gitRef: nil, commit: nil,
                                      baseDir: "", knownDirs: [], commitsEnabled: false)
         #expect(article.count == 2)
         guard case .heading(2, _) = article.first, case .codeBlock("rust", _) = article.last else {

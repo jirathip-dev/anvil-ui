@@ -4,18 +4,21 @@ import SwiftUI
 /// Inline comment support hooks passed into `DiffViewerView` for Pull Request files.
 public struct DiffInlineCommentConfig {
     public let groupedByLineKey: [String: [FfiIssueComment]]
+    public let scope: MarkdownScope
     public let canAdd: Bool
     public let draftKeyPrefix: String
     public let onPost: (FfiLineAnchor, String) async throws -> Void
 
     public init(
         comments: [FfiIssueComment],
+        scope: MarkdownScope,
         canAdd: Bool,
         draftKeyPrefix: String,
         onPost: @escaping (FfiLineAnchor, String) async throws -> Void
     ) {
         let groups = groupPrInlineComments(comments: comments)
         self.groupedByLineKey = Dictionary(uniqueKeysWithValues: groups.map { ($0.lineKey, $0.comments) })
+        self.scope = scope
         self.canAdd = canAdd
         self.draftKeyPrefix = draftKeyPrefix
         self.onPost = onPost
@@ -375,7 +378,7 @@ public struct DiffViewerView: View {
             let key = DiffInlineCommentConfig.lineKey(anchor)
             let thread = inlineConfig.groupedByLineKey[key] ?? []
             if !thread.isEmpty {
-                inlineThreadView(comments: thread, showLocation: false)
+                inlineThreadView(comments: thread, scope: inlineConfig.scope, showLocation: false)
             }
             if activeAnchor == anchor {
                 inlineComposerView(anchor: anchor, config: inlineConfig)
@@ -383,7 +386,7 @@ public struct DiffViewerView: View {
         }
     }
 
-    private func inlineThreadView(comments: [FfiIssueComment], showLocation: Bool) -> some View {
+    private func inlineThreadView(comments: [FfiIssueComment], scope: MarkdownScope, showLocation: Bool) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(comments, id: \.id) { comment in
                 VStack(alignment: .leading, spacing: 4) {
@@ -400,7 +403,7 @@ public struct DiffViewerView: View {
                             .anvilMono(11)
                             .foregroundStyle(palette.mute)
                     }
-                    MarkdownBlockView(comment.body)
+                    MarkdownBlockView(comment.body, scope: scope)
                 }
                 .anvilCard(palette)
             }
@@ -417,6 +420,7 @@ public struct DiffViewerView: View {
         )
         return MarkdownComposerView(
             text: binding,
+            scope: config.scope,
             placeholder: "comment on \(anchor.filePath):\(anchor.line)",
             isBusy: inlineBusy,
             errorMessage: inlineError,
@@ -468,7 +472,7 @@ public struct DiffViewerView: View {
                 .flatMap(\.value)
                 .sorted { $0.createdAt < $1.createdAt || ($0.createdAt == $1.createdAt && $0.id < $1.id) }
             if !stray.isEmpty {
-                inlineThreadView(comments: stray, showLocation: true)
+                inlineThreadView(comments: stray, scope: inlineConfig.scope, showLocation: true)
             }
         }
     }

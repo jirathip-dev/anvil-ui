@@ -353,8 +353,26 @@ async fn get_blob(
     State(st): State<FakeState>,
     headers: HeaderMap,
     Path((repo, rest)): Path<(String, String)>,
-) -> Json<Value> {
+) -> Response {
     record(&st, &headers, "blob", json!({ "repo": repo, "rest": rest }));
+    let name = rest.rsplit('/').next().unwrap_or_default();
+    let (binary, too_large, content) = match name {
+        "missing.svg" => return StatusCode::NOT_FOUND.into_response(),
+        "busy.svg" => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+        "photo.png" => (true, false, None),
+        "vast.svg" => (false, true, None),
+        "huge.svg" => (
+            false,
+            false,
+            Some(format!("<svg>{}</svg>", " ".repeat(600_000))),
+        ),
+        "logo.svg" => (
+            false,
+            false,
+            Some(r#"<svg width="20" height="10"/>"#.to_owned()),
+        ),
+        _ => (false, false, Some("pub fn ok() {}".to_owned())),
+    };
     Json(json!({
         "ref": "staging",
         "commit": "1111111",
@@ -362,11 +380,12 @@ async fn get_blob(
         "name": "lib.rs",
         "sha": "3333333",
         "size": 12,
-        "binary": false,
-        "too_large": false,
+        "binary": binary,
+        "too_large": too_large,
         "lines": 1,
-        "content": "pub fn ok() {}"
+        "content": content
     }))
+    .into_response()
 }
 
 #[derive(Deserialize)]

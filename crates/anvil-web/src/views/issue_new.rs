@@ -1,11 +1,10 @@
 use crate::components::{Icon, icon};
-use std::collections::BTreeSet;
 
 use anvil_client::{CreateIssueRequest, Route, parse_labels};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
-use crate::components::{render_composer_body, render_write_preview_tabs};
+use crate::components::{render_repo_composer_body, render_write_preview_tabs};
 use crate::state::AppCtx;
 
 #[derive(Clone, Copy)]
@@ -78,7 +77,7 @@ pub fn IssueNewView(repo: String) -> impl IntoView {
         all: false,
     }
     .to_href();
-    let md_ctx = ctx.md_ctx(Some(&repo), None, "", BTreeSet::new());
+    let md_repo = repo.clone();
     let keys = StoredValue::new((tk.clone(), bk.clone(), lk.clone()));
     let r_sub = repo.clone();
     let submit = move |_| submit_new_issue(ctx, r_sub.clone(), keys, sig);
@@ -89,7 +88,7 @@ pub fn IssueNewView(repo: String) -> impl IntoView {
         <div class="composer">
             {render_draft_input(ctx, sig.title, tk, "title")}
             {render_write_preview_tabs(preview)}
-            {move || render_composer_body(Some(ctx), sig.body, preview.get(), &bk, "description (markdown supported)...", &md_ctx)}
+            {move || render_repo_composer_body(ctx, sig.body, preview, &bk, "description (markdown supported)...", &md_repo)}
             {render_draft_input(ctx, sig.labels, lk, "labels (comma separated, e.g. bug, ui)")}
             {move || sig.err.get().map(|e| view! { <div class="err">{e}</div> })}
             <div class="acts">

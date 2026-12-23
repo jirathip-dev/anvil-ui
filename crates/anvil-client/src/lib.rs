@@ -7,6 +7,7 @@ pub mod http;
 #[cfg(target_arch = "wasm32")]
 mod http_wasm;
 pub mod icons;
+pub mod image;
 pub mod keys;
 pub mod markdown;
 pub mod models;
@@ -38,12 +39,14 @@ pub use helpers::{
 };
 pub use highlight::{HighlightSpan, SyntaxLang, TokenKind, highlight_diff_line, highlight_line};
 pub use http::{AnvilClient, ClientConfig, encode_path, encode_segment};
+pub use image::{MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, SvgImage};
 pub use keys::{
     GO_CHORD_TIMEOUT_MS, GoTarget, HELP_ENTRIES, KeyAction, KeyInput, KeyState, SearchTarget,
     search_target, step,
 };
 pub use markdown::{
-    MdBlock, MdContext, MdLinkTarget, MdListItem, MdSpan, parse_inlines, parse_markdown,
+    MdBlock, MdContext, MdImage, MdImageSource, MdLinkTarget, MdListItem, MdSpan, parse_inlines,
+    parse_markdown,
 };
 pub use models::{
     BASE_CAPABILITIES, Baseline, Blob, Branch, BranchProtection, Capabilities, CheckClass,

@@ -43,6 +43,10 @@ for(const [file,before,after] of [
   [web+"views/prs.rs","check_caption(","local_caption("],
   [gpui+"issues.rs","label_caption(","local_labels("],
   [swift+"Views/PullRequestsView.swift","checkCaption(","localCaption("],
+  [web+"components.rs","svg.data_url()","svg.source()"],
+  [web+"components.rs",".at_commit(fctx.commit)",""],
+  [swift+"Theme/Markdown.swift","commit: pr.headSha","commit: nil"],
+  [swift+"Theme/MarkdownImage.swift","allowsContentJavaScript = false","allowsContentJavaScript = true"],
   [swift+"Views/SheetEdits.swift","interactiveDismissDisabled(","allowSwipe("]
 ]){
   test("reject drift in "+file+" · "+before,()=>{

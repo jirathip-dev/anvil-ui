@@ -6,6 +6,7 @@ use super::AnvilApp;
 use super::input::InputTarget;
 use super::issues::{draft_line_field, issue_md_ctx};
 use super::markdown::render_md_composer;
+use super::prs::pr_markdown;
 use super::sheets::sheet_header;
 use super::style::{bracket_btn, empty_line, error_line, hsla};
 use crate::model::controller::{ActiveSheet, BusyAction, ErrorBanner};
@@ -250,7 +251,14 @@ pub(super) fn render(
     let Some(form) = Editor::current(&app.ui) else {
         return empty_line("Pull request unavailable", palette);
     };
-    let md = issue_md_ctx(state, &form.repo);
+    let md = form
+        .number
+        .and_then(|number| state.repo(&form.repo)?.pr_details.get(&number))
+        .and_then(|detail| detail.pr.data.as_ref())
+        .map_or_else(
+            || issue_md_ctx(state, &form.repo),
+            |pr| pr_markdown(state, pr),
+        );
     let (mut content, allowed) = fields(app, state, &form, palette, cx);
     content = content.child(render_md_composer(
         app,

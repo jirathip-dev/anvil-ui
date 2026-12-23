@@ -7,6 +7,17 @@
 - Markdown display runs combine bold, italic, strikethrough, code and one optional destination.
   Rebuild the Swift bindings with the Rust library when the run representation changes.
   Code spans stay literal. Relative links require a repository and revision.
+- A run may also carry one image, and its text is then the alt text. Clients show that text when the
+  image cannot load, and nothing when it is empty.
+- Image paths resolve against the file's folder at the viewed commit, so an image matches its document
+  while links still follow the branch. Images on other hosts are never loaded; their alt text is a link.
+  Pull request text and its inline comments use the head commit; issue text uses the default branch.
+- An image may span lines in any block. The parser puts it on one line first, so a closing `>` alone on a
+  line ends the tag instead of starting a quote. A blank line still ends an unfinished image.
+- An image pinned to a full commit SHA may be kept. A client asks again for any other image after a refresh.
+- Only SVG is drawn, up to 512 KiB and 760 px a side. The shared client rejects entity declarations and
+  blanks references outside the file before any client draws it. Other formats show their alt text until
+  the server has a raw file route.
 
 ## Client state and reconnects
 

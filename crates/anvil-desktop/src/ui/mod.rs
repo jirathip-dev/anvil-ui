@@ -1,6 +1,7 @@
 mod code;
 mod commits;
 mod diffview;
+mod images;
 mod input;
 mod issues;
 mod markdown;
@@ -44,6 +45,7 @@ use crate::model::theme::Palette;
 
 use self::code::{render_blob, render_tree};
 use self::commits::{render_branches, render_commit, render_commits, render_compare};
+use self::images::ImageSlots;
 use self::input::{InputTarget, apply_text_key};
 use self::issues::{render_issue_detail, render_issue_new, render_issues};
 use self::meta::{render_search_page, render_settings, render_stats};
@@ -161,6 +163,7 @@ impl AnvilApp {
         ) {
             backend.check_for_updates(true);
         }
+        cx.set_global(ImageSlots::new(Arc::clone(&backend)));
 
         Self {
             backend,
@@ -192,6 +195,7 @@ impl AnvilApp {
                 }
             }
             BackendEvent::StreamTick => {
+                cx.global_mut::<ImageSlots>().refresh();
                 self.backend.ensure_route_data(self.ui.route());
                 cx.notify();
             }
@@ -238,9 +242,20 @@ impl AnvilApp {
             self.ui.search_query.clone_from(query);
         }
         if self.ui.navigate(route) {
-            self.active_input = None;
-            self.backend.ensure_route_data(self.ui.route());
-            cx.notify();
+            self.show_new_page(cx);
+        }
+    }
+
+    fn show_new_page(&mut self, cx: &mut Context<Self>) {
+        self.active_input = None;
+        self.backend.ensure_route_data(self.ui.route());
+        Self::drop_images(cx);
+        cx.notify();
+    }
+
+    fn drop_images(cx: &mut Context<Self>) {
+        for old in cx.global_mut::<ImageSlots>().take_all() {
+            cx.drop_image(old.raster, None);
         }
     }
 
@@ -254,17 +269,13 @@ impl AnvilApp {
 
     pub(crate) fn go_back(&mut self, cx: &mut Context<Self>) {
         if self.ui.go_back() {
-            self.active_input = None;
-            self.backend.ensure_route_data(self.ui.route());
-            cx.notify();
+            self.show_new_page(cx);
         }
     }
 
     pub(crate) fn go_forward(&mut self, cx: &mut Context<Self>) {
         if self.ui.go_forward() {
-            self.active_input = None;
-            self.backend.ensure_route_data(self.ui.route());
-            cx.notify();
+            self.show_new_page(cx);
         }
     }
 
@@ -386,6 +397,7 @@ impl AnvilApp {
         let cfg = build_client_config(url.clone(), token, self.ui.effective_actor().to_owned());
         match self.backend.reconnect(cfg) {
             Ok(()) => {
+                Self::drop_images(cx);
                 self.ui.set_persisted_server_url(url);
                 self.save_prefs_quiet();
                 self.settings_error = None;

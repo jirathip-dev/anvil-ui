@@ -2,5 +2,6 @@
 
 mod client_api;
 mod fake_server;
+mod images;
 mod markdown;
 mod reducer;

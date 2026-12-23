@@ -1,6 +1,7 @@
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 
-use super::{MdContext, MdLinkTarget, MdSpan, resolve_link_target};
+use super::image::{Piece, has_img_tag, pieces, resolve_image};
+use super::{MdContext, MdImage, MdImageSource, MdLinkTarget, MdSpan, resolve_link_target};
 
 pub type MdBlock = super::MdBlock<Run>;
 pub type MdListItem = super::MdListItem<Run>;
@@ -18,6 +19,23 @@ pub struct Run {
     pub emphasis: Emphasis,
     pub code: bool,
     pub target: Option<MdLinkTarget>,
+    /// Image to draw in place of `text`, which holds its alt text for when it cannot be drawn.
+    pub image: Option<MdImage>,
+}
+
+impl Run {
+    fn with_image(mut self, alt: String, source: MdImageSource) -> Option<Self> {
+        self.text = alt;
+        match source {
+            MdImageSource::Repo(image) => self.image = Some(image),
+            _ if self.text.is_empty() => return None,
+            MdImageSource::External(url) => {
+                self.target.get_or_insert(MdLinkTarget::External(url));
+            }
+            MdImageSource::Blocked => {}
+        }
+        Some(self)
+    }
 }
 
 /// Preserve the forge's validated link boundaries and resolve nested formatting once for all clients.
@@ -60,6 +78,13 @@ fn runs(spans: Vec<MdSpan>, ctx: &MdContext) -> Vec<Run> {
     let mut out = Vec::with_capacity(spans.len());
     for span in spans {
         let mut run = Run::default();
+        let span = match span {
+            MdSpan::Image { alt, source } => {
+                out.extend(run.with_image(alt, source));
+                continue;
+            }
+            other => other,
+        };
         let styled = match &span {
             MdSpan::Text(_) | MdSpan::Code(_) => false,
             MdSpan::Link { label, .. } => !super::has_allowed_scheme(label),
@@ -87,10 +112,11 @@ fn runs(spans: Vec<MdSpan>, ctx: &MdContext) -> Vec<Run> {
                 run.target = Some(target);
                 label
             }
+            MdSpan::Image { alt, .. } => alt,
         };
         if styled
-            && run.text.contains(['*', '_', '~', '\x60', '['])
-            && let Some(parts) = nested(&run, ctx)
+            && (run.text.contains(['*', '_', '~', '\x60', '[']) || has_img_tag(&run.text))
+            && let Some(parts) = nested(&run, ctx).or_else(|| images_only(&run, ctx))
         {
             out.extend(parts);
         } else {
@@ -100,17 +126,59 @@ fn runs(spans: Vec<MdSpan>, ctx: &MdContext) -> Vec<Run> {
     out
 }
 
+fn split_images(outer: &Run, text: &str, ctx: &MdContext) -> (Vec<Run>, bool) {
+    let mut found = false;
+    let mut out = Vec::new();
+    for piece in pieces(text, ctx) {
+        match piece {
+            Piece::Text(text) => out.push(Run {
+                text: text.to_owned(),
+                ..outer.clone()
+            }),
+            Piece::Image { alt, source } => {
+                found = true;
+                out.extend(outer.clone().with_image(alt, source));
+            }
+        }
+    }
+    (out, found)
+}
+
+fn images_only(outer: &Run, ctx: &MdContext) -> Option<Vec<Run>> {
+    let (out, found) = split_images(outer, &outer.text, ctx);
+    found.then_some(out)
+}
+
 fn nested(outer: &Run, ctx: &MdContext) -> Option<Vec<Run>> {
     let mut out = Vec::new();
     let mut stack = Vec::new();
     let mut style = outer.emphasis.clone();
     let mut target = outer.target.clone();
-    let mut changed = false;
     let mut link_parts = 0;
-    for event in Parser::new_ext(&outer.text, Options::ENABLE_STRIKETHROUGH) {
-        let code = matches!(event, Event::Code(_));
+    let (mut changed, mut drew_image) = (false, false);
+    let mut events = Parser::new_ext(&outer.text, Options::ENABLE_STRIKETHROUGH);
+    while let Some(event) = events.next() {
+        let run = Run {
+            emphasis: style.clone(),
+            target: target.clone(),
+            code: matches!(event, Event::Code(_)),
+            ..Run::default()
+        };
         let text = match event {
-            Event::Start(Tag::Paragraph) | Event::End(TagEnd::Paragraph) => continue,
+            Event::Start(Tag::Paragraph | Tag::HtmlBlock)
+            | Event::End(TagEnd::Paragraph | TagEnd::HtmlBlock) => continue,
+            Event::Start(Tag::Image { dest_url, .. }) => {
+                let alt = image_alt(&mut events);
+                out.extend(run.with_image(alt, resolve_image(&dest_url, None, None, ctx)));
+                drew_image = true;
+                continue;
+            }
+            Event::Html(html) | Event::InlineHtml(html) => {
+                let (parts, found) = split_images(&run, &html, ctx);
+                out.extend(parts);
+                drew_image |= found;
+                continue;
+            }
             Event::Start(Tag::Link { dest_url, .. }) if outer.target.is_none() => {
                 target = Some(resolve_link_target(&dest_url, ctx)?);
                 changed = true;
@@ -122,12 +190,7 @@ fn nested(outer: &Run, ctx: &MdContext) -> Option<Vec<Run>> {
             }
             Event::Start(tag) => {
                 stack.push(style.clone());
-                match tag {
-                    Tag::Strong => style.bold = true,
-                    Tag::Emphasis => style.italic = true,
-                    Tag::Strikethrough => style.strike = true,
-                    _ => return None,
-                }
+                apply_style(&mut style, &tag)?;
                 changed = true;
                 continue;
             }
@@ -139,21 +202,44 @@ fn nested(outer: &Run, ctx: &MdContext) -> Option<Vec<Run>> {
             Event::HardBreak | Event::SoftBreak => "\n".to_owned(),
             _ => return None,
         };
-        changed |= code;
-        if target.is_some() {
-            link_parts += 1;
-            if link_parts > 64 {
-                return None;
-            }
+        changed |= run.code;
+        link_parts += usize::from(run.target.is_some());
+        if link_parts > 64 {
+            return None;
         }
-        out.push(Run {
-            text,
-            emphasis: style.clone(),
-            code,
-            target: target.clone(),
-        });
+        out.push(Run { text, ..run });
     }
-    (changed && !out.is_empty()).then_some(out)
+    (drew_image || (changed && !out.is_empty())).then_some(out)
+}
+
+fn apply_style(style: &mut Emphasis, tag: &Tag<'_>) -> Option<()> {
+    match tag {
+        Tag::Strong => style.bold = true,
+        Tag::Emphasis => style.italic = true,
+        Tag::Strikethrough => style.strike = true,
+        _ => return None,
+    }
+    Some(())
+}
+
+fn image_alt(events: &mut Parser<'_>) -> String {
+    let mut alt = String::new();
+    let mut depth = 1;
+    for event in events {
+        match event {
+            Event::Start(Tag::Image { .. }) => depth += 1,
+            Event::End(TagEnd::Image) => {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+            Event::Text(text) | Event::Code(text) => alt.push_str(&text),
+            Event::SoftBreak | Event::HardBreak => alt.push(' '),
+            _ => {}
+        }
+    }
+    alt
 }
 
 #[cfg(test)]

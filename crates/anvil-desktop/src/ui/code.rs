@@ -55,7 +55,7 @@ pub(crate) fn render_tree(
         ))
         .child(render_tree_entries(app, repo, tree, palette, cx));
     if let Some(readme) = &tree.readme {
-        root = root.child(render_tree_readme(repo, &tree.git_ref, readme, palette, cx));
+        root = root.child(render_tree_readme(repo, tree, readme, palette, cx));
     }
     root.into_any_element()
 }
@@ -175,7 +175,7 @@ fn render_tree_entries(
 
 fn render_tree_readme(
     repo: &str,
-    git_ref: &str,
+    tree: &anvil_client::Tree,
     readme: &anvil_client::Readme,
     palette: &Palette,
     cx: &mut Context<AnvilApp>,
@@ -187,11 +187,12 @@ fn render_tree_readme(
         .to_owned();
     let md_ctx = MdContext {
         repo: Some(repo.to_owned()),
-        git_ref: Some(git_ref.to_owned()),
+        git_ref: Some(tree.git_ref.clone()),
         base_dir,
         commits_enabled: true,
         ..MdContext::default()
-    };
+    }
+    .at_commit(&tree.commit);
     card(palette, false)
         .mt(px(8.0))
         .flex()
@@ -338,7 +339,8 @@ fn render_blob_body(
             base_dir,
             commits_enabled: true,
             ..MdContext::default()
-        };
+        }
+        .at_commit(&blob.commit);
         return card(palette, false)
             .child(render_markdown(content, &md_ctx, palette, "blob-md", cx))
             .into_any_element();

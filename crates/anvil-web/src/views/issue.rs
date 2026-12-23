@@ -1,5 +1,4 @@
 use crate::components::{Icon, icon};
-use std::collections::BTreeSet;
 
 use anvil_client::{
     ClientError, Issue, IssueComment, MdContext, UpdateIssueRequest, ago, parse_labels,
@@ -224,16 +223,7 @@ fn render_issue_detail(
         hydrate_edit_fields(ctx, &issue, edit);
         edit.hydrated.set(true);
     }
-    let default_branch = ctx
-        .cached_repo(&issue.repo)
-        .map(|r| r.default_branch)
-        .filter(|b| !b.is_empty());
-    let md_ctx = ctx.md_ctx(
-        Some(&issue.repo),
-        default_branch.as_deref(),
-        "",
-        BTreeSet::new(),
-    );
+    let md_ctx = ctx.repo_md_ctx(&issue.repo);
     let issue_for_edit = issue.clone();
     let start_edit = move |_| {
         hydrate_edit_fields(ctx, &issue_for_edit, edit);

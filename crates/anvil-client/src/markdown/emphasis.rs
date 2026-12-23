@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use super::{LinkIndex, MdContext, MdSpan, at_word_boundary, try_link};
+use super::{ImageIndex, LinkIndex, MdContext, MdSpan, at_word_boundary, try_link};
 
 #[derive(Debug, Default)]
 pub(super) struct EmphasisIndex {
@@ -11,6 +11,7 @@ pub(super) struct EmphasisIndex {
 
 pub(super) struct Links<'a> {
     pub(super) index: &'a mut LinkIndex,
+    pub(super) images: &'a ImageIndex,
     pub(super) ctx: &'a MdContext,
 }
 
@@ -129,6 +130,10 @@ impl EmphasisIndex {
                 if end > after && abutting.is_none() && bytes.get(after) == Some(&marker) {
                     abutting = self.close_at(delim, after, from, nested_open);
                 }
+                i = end;
+            } else if matches!(b, b'!' | b'<')
+                && let Some(end) = links.images.end_at(i)
+            {
                 i = end;
             } else if b == b'['
                 && let Some(close_bracket) = links.label_end(full, i)

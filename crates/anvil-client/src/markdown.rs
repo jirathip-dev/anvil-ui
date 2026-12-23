@@ -1,19 +1,33 @@
 pub mod display;
 mod emphasis;
+pub(crate) mod image;
 
 use std::collections::{BTreeSet, HashMap};
 
 use emphasis::{EmphasisIndex, Links};
+use image::ImageIndex;
+pub use image::{MdImage, MdImageSource};
 
 /// Context for resolving `#123` issue/PR autolinks, short-SHA commit links, and relative paths.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MdContext {
     pub repo: Option<String>,
     pub git_ref: Option<String>,
+    /// Commit being viewed; images load from it so a moving branch cannot change them.
+    pub commit: Option<String>,
     pub base_dir: String,
     pub commits_enabled: bool,
     /// Optional set of known directory names/paths in the current tree so relative README links without trailing `/` still resolve to `tree` instead of `blob`.
     pub known_dirs: BTreeSet<String>,
+}
+
+impl MdContext {
+    /// Pins images to `commit` while links keep following `git_ref`.
+    #[must_use]
+    pub fn at_commit(mut self, commit: &str) -> Self {
+        self.commit = (!commit.is_empty()).then(|| commit.to_owned());
+        self
+    }
 }
 
 /// Platform-agnostic destination of a parsed Markdown link.
@@ -51,6 +65,7 @@ pub enum MdSpan {
     Strikethrough(String),
     Code(String),
     Link { label: String, target: MdLinkTarget },
+    Image { alt: String, source: MdImageSource },
 }
 
 /// One item in a bullet, numbered, or task list.
@@ -87,6 +102,7 @@ pub enum MdBlock<S = MdSpan> {
 /// Parses Markdown text into safe structured blocks.
 #[must_use]
 pub fn parse_markdown(input: &str, ctx: &MdContext) -> Vec<MdBlock> {
+    let input = image::join_image_lines(input);
     let lines: Vec<&str> = input.lines().collect();
     let mut blocks = Vec::new();
     let mut idx = 0;
@@ -181,17 +197,30 @@ fn is_rule(trimmed: &str) -> bool {
     markers >= 3
 }
 
-fn try_parse_heading(trimmed: &str, ctx: &MdContext) -> Option<MdBlock> {
+fn heading_marker(trimmed: &str) -> Option<(u8, &str)> {
     let hashes = trimmed.bytes().take_while(|&b| b == b'#').count();
     if hashes == 0 || hashes > 6 {
         return None;
     }
     let rest = trimmed.get(hashes..)?.strip_prefix(' ')?;
-    let level = u8::try_from(hashes).unwrap_or(6);
+    Some((u8::try_from(hashes).unwrap_or(6), rest.trim()))
+}
+
+fn try_parse_heading(trimmed: &str, ctx: &MdContext) -> Option<MdBlock> {
+    let (level, rest) = heading_marker(trimmed)?;
     Some(MdBlock::Heading {
         level,
-        spans: parse_inlines(rest.trim(), ctx),
+        spans: parse_inlines(rest, ctx),
     })
+}
+
+fn starts_block(trimmed: &str) -> bool {
+    trimmed.starts_with("```")
+        || trimmed.starts_with("~~~")
+        || trimmed.starts_with('>')
+        || is_rule(trimmed)
+        || heading_marker(trimmed).is_some()
+        || list_marker(trimmed).is_some()
 }
 
 fn parse_blockquote(lines: &[&str], start: usize, ctx: &MdContext) -> (MdBlock, usize) {
@@ -324,12 +353,7 @@ fn parse_paragraph(lines: &[&str], start: usize, ctx: &MdContext) -> (MdBlock, u
     while let Some(&line) = lines.get(idx) {
         let trimmed = line.trim();
         if trimmed.is_empty()
-            || trimmed.starts_with("```")
-            || trimmed.starts_with("~~~")
-            || trimmed.starts_with('>')
-            || is_rule(trimmed)
-            || try_parse_heading(trimmed, ctx).is_some()
-            || list_marker(trimmed).is_some()
+            || starts_block(trimmed)
             || (idx > start && try_parse_table(lines, idx, ctx).is_some())
         {
             break;
@@ -376,10 +400,11 @@ impl InlineCodeIndex {
     }
 }
 
-/// Parses inline Markdown spans (code, bold, italic, strikethrough, links, `#N` and SHA autolinks).
+/// Parses inline Markdown spans (code, bold, italic, strikethrough, links, images, `#N` and SHA autolinks).
 #[must_use]
 pub fn parse_inlines(text: &str, ctx: &MdContext) -> Vec<MdSpan> {
     let inline_codes = InlineCodeIndex::build(text);
+    let images = ImageIndex::build(text, &inline_codes, ctx);
     let mut links = LinkIndex::build(text, ctx);
     let mut emphasis = EmphasisIndex::build(text);
     let mut out = Vec::new();
@@ -410,9 +435,14 @@ pub fn parse_inlines(text: &str, ctx: &MdContext) -> Vec<MdSpan> {
             }
             continue;
         }
-        if let Some((span, consumed)) =
-            try_inline_token(rest, idx, text, &mut links, &mut emphasis, ctx)
-        {
+        if let Some((span, consumed)) = images.token(idx).or_else(|| {
+            let mut links = Links {
+                index: &mut links,
+                images: &images,
+                ctx,
+            };
+            try_inline_token(rest, idx, text, &mut links, &mut emphasis)
+        }) {
             flush_text(&mut out, &mut buf);
             out.push(span);
             idx += consumed;
@@ -442,7 +472,7 @@ fn at_word_boundary(offset: usize, full: &str) -> bool {
 }
 
 fn try_angle_autolink(rest: &str, ctx: &MdContext) -> Option<(MdSpan, usize)> {
-    let close = rest.find('>')?;
+    let close = rest.bytes().take(MAX_URL_LEN + 2).position(|b| b == b'>')?;
     let inner = rest.get(1..close)?;
     if !has_allowed_scheme(inner) {
         return None;
@@ -461,15 +491,15 @@ fn try_inline_token(
     rest: &str,
     offset: usize,
     full: &str,
-    links: &mut LinkIndex,
+    links: &mut Links<'_>,
     emphasis: &mut EmphasisIndex,
-    ctx: &MdContext,
 ) -> Option<(MdSpan, usize)> {
-    if let Some(hit) = emphasis.try_token(full, offset, &mut Links { index: links, ctx }) {
+    if let Some(hit) = emphasis.try_token(full, offset, links) {
         return Some(hit);
     }
+    let ctx = links.ctx;
     if rest.starts_with('[')
-        && let Some(link) = try_link(full, offset, links, ctx)
+        && let Some(link) = try_link(full, offset, links.index, ctx)
     {
         return Some(link);
     }

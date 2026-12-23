@@ -1,11 +1,13 @@
+use std::sync::Arc;
+
 use anvil_client::{
     IssueComment, MdContext, MdLinkTarget,
     markdown::display::{MdBlock, MdListItem, Run, parse_markdown},
 };
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Context, Div, FontStyle, FontWeight, HighlightStyle, InteractiveText, SharedString,
-    StrikethroughStyle, StyledText, UnderlineStyle, div, px,
+    AnyElement, Context, Div, FontStyle, FontWeight, HighlightStyle, InteractiveText, ObjectFit,
+    SharedString, StrikethroughStyle, StyledText, UnderlineStyle, div, img, px,
 };
 
 use crate::model::fmt::ago;
@@ -14,6 +16,7 @@ use crate::model::route::Route;
 use crate::model::theme::Palette;
 
 use super::AnvilApp;
+use super::images::{Drawn, drawn_image};
 use super::input::{InputTarget, text_field_box};
 use super::style::{
     MONO_FONT, bracket_btn, card, empty_line, error_line, hsla, section_heading, styled_code_line,
@@ -205,6 +208,87 @@ fn render_code_block(lang: &str, code: &str, palette: &Palette) -> Div {
 }
 
 fn render_spans(spans: &[Run], palette: &Palette, id: &str, cx: &mut Context<AnvilApp>) -> Div {
+    let images: Vec<Option<Drawn>> = spans
+        .iter()
+        .map(|s| s.image.as_ref().and_then(|image| drawn_image(image, cx)))
+        .collect();
+    let body = div().min_w(px(0.)).flex_1();
+    if images.iter().all(Option::is_none) {
+        return body.child(render_text(spans, palette, id, cx));
+    }
+    let mut row = body.flex().flex_row().flex_wrap().items_center();
+    for (i, (span, drawn)) in spans.iter().zip(images).enumerate() {
+        if let Some(drawn) = drawn {
+            row = row.child(render_image(&drawn, span, &format!("{id}-m{i}"), cx));
+            continue;
+        }
+        for (w, word) in words(&span.text).into_iter().enumerate() {
+            if word == "\n" {
+                row = row.child(div().w_full().h(px(0.)));
+                continue;
+            }
+            let part = Run {
+                text: word.to_owned(),
+                ..span.clone()
+            };
+            row = row.child(div().flex_none().max_w_full().child(render_text(
+                &[part],
+                palette,
+                &format!("{id}-m{i}w{w}"),
+                cx,
+            )));
+        }
+    }
+    row
+}
+
+fn words(text: &str) -> Vec<&str> {
+    text.split_inclusive(['\n', ' '])
+        .flat_map(|word| match word.strip_suffix('\n') {
+            Some(rest) => [rest, "\n"],
+            None => [word, ""],
+        })
+        .filter(|word| !word.is_empty())
+        .collect()
+}
+
+fn render_image(drawn: &Drawn, span: &Run, id: &str, cx: &mut Context<AnvilApp>) -> AnyElement {
+    let picture = img(Arc::clone(&drawn.raster))
+        .w(px(drawn.width))
+        .h(px(drawn.height))
+        .max_w_full()
+        .object_fit(ObjectFit::Contain);
+    let Some(target) = span.target.clone() else {
+        return picture.into_any_element();
+    };
+    let app = cx.weak_entity();
+    div()
+        .id(SharedString::from(id.to_owned()))
+        .max_w_full()
+        .cursor_pointer()
+        .child(picture)
+        .on_click(move |_, _, cx| open_target(&target, &app, cx))
+        .into_any_element()
+}
+
+fn open_target(target: &MdLinkTarget, app: &gpui::WeakEntity<AnvilApp>, cx: &mut gpui::App) {
+    match target {
+        MdLinkTarget::External(url) => cx.open_url(url),
+        MdLinkTarget::Fragment(_) => {}
+        other => {
+            if let Some(route) = Route::from_md_link(other) {
+                drop(app.update(cx, |this, cx| this.navigate_from_content(route, cx)));
+            }
+        }
+    }
+}
+
+fn render_text(
+    spans: &[Run],
+    palette: &Palette,
+    id: &str,
+    cx: &mut Context<AnvilApp>,
+) -> Paragraph {
     let mut text = String::new();
     let mut highlights = Vec::new();
     let mut targets = Vec::new();
@@ -235,14 +319,14 @@ fn render_spans(spans: &[Run], palette: &Palette, id: &str, cx: &mut Context<Anv
         }
         highlights.push((span.text.len(), style, span.code));
     }
-    div().min_w(px(0.)).flex_1().child(Paragraph {
+    Paragraph {
         text,
         highlights,
         targets,
         ranges,
         app: cx.weak_entity(),
         id: SharedString::from(id.to_owned()),
-    })
+    }
 }
 
 #[derive(IntoElement)]
@@ -290,17 +374,8 @@ impl RenderOnce for Paragraph {
         }
         line.child(
             InteractiveText::new(id, words).on_click(ranges, move |index, _, cx| {
-                let Some(target) = targets.get(index) else {
-                    return;
-                };
-                match target {
-                    MdLinkTarget::External(url) => cx.open_url(url),
-                    MdLinkTarget::Fragment(_) => {}
-                    other => {
-                        if let Some(route) = Route::from_md_link(other) {
-                            drop(app.update(cx, |this, cx| this.navigate_from_content(route, cx)));
-                        }
-                    }
+                if let Some(target) = targets.get(index) {
+                    open_target(target, &app, cx);
                 }
             }),
         )
@@ -476,7 +551,16 @@ mod tests {
     use crate::model::theme::Palette;
 
     use super::super::style::{MONO_FONT, UI_FONT, bracket_btn, card, pill};
-    use super::{render_code_block, render_one_span};
+    use super::{render_code_block, render_one_span, words};
+
+    #[test]
+    fn text_beside_an_image_wraps_by_word_and_keeps_line_breaks() {
+        assert_eq!(
+            words(" anvil ui\nnext"),
+            [" ", "anvil ", "ui", "\n", "next"]
+        );
+        assert_eq!(words("").len(), 0);
+    }
 
     #[test]
     fn inline_code_inherits_heading_weight_and_uses_mono_with_byte_lengths() {

@@ -113,6 +113,7 @@ fn render_tree_body(
     branches: Vec<Branch>,
 ) -> AnyView {
     let current_ref = tree.git_ref;
+    let commit = tree.commit;
     let current_path = tree.path;
     let (r_pick, p_pick) = (repo.to_owned(), current_path.clone());
     let on_pick = Callback::new(move |next_ref: String| {
@@ -129,7 +130,7 @@ fn render_tree_body(
         Route::tree(repo, &current_ref, parent).to_href()
     });
     let entries = sort_tree_entries(tree.entries);
-    let readme_view = render_tree_readme(ctx, repo, &current_ref, &entries, tree.readme);
+    let readme_view = render_tree_readme(ctx, repo, (&current_ref, &commit), &entries, tree.readme);
 
     view! {
         <div class="bar">
@@ -154,7 +155,7 @@ fn render_tree_body(
 fn render_tree_readme(
     ctx: AppCtx,
     repo: &str,
-    current_ref: &str,
+    (current_ref, commit): (&str, &str),
     entries: &[TreeEntry],
     readme: Option<anvil_client::Readme>,
 ) -> Option<AnyView> {
@@ -165,7 +166,9 @@ fn render_tree_readme(
         .map(|e| e.path.clone())
         .collect();
     let base_dir = rd.path.rsplit_once('/').map_or("", |(dir, _)| dir);
-    let mc = ctx.md_ctx(Some(repo), Some(current_ref), base_dir, known_dirs);
+    let mc = ctx
+        .md_ctx(Some(repo), Some(current_ref), base_dir, known_dirs)
+        .at_commit(commit);
     let blob_href = Route::blob(repo, current_ref, &rd.path, None).to_href();
     Some(
         view! {
@@ -273,6 +276,7 @@ fn render_blob_body(
     raw_mode: RwSignal<bool>,
 ) -> AnyView {
     let current_ref = blob.git_ref;
+    let commit = blob.commit;
     let path = blob.path;
     let is_md = is_markdown_path(&path);
     let (r_p, p_p) = (repo.to_owned(), path.clone());
@@ -293,7 +297,16 @@ fn render_blob_body(
     } else if blob.too_large {
         view! { <div class="empty">"file is too large to display inline"</div> }.into_any()
     } else if let Some(text) = blob.content {
-        render_blob_content(ctx, repo, &current_ref, &path, text, is_md, line, raw_mode)
+        render_blob_content(
+            ctx,
+            repo,
+            (&current_ref, &commit),
+            &path,
+            text,
+            is_md,
+            line,
+            raw_mode,
+        )
     } else {
         view! { <div class="empty">"empty file"</div> }.into_any()
     };
@@ -323,7 +336,7 @@ fn render_blob_body(
 fn render_blob_content(
     ctx: AppCtx,
     repo: &str,
-    current_ref: &str,
+    (current_ref, commit): (&str, &str),
     path: &str,
     text: String,
     is_md: bool,
@@ -332,6 +345,7 @@ fn render_blob_content(
 ) -> AnyView {
     let r_md = repo.to_owned();
     let ref_md = current_ref.to_owned();
+    let commit_md = commit.to_owned();
     let dir_md = path.rsplit_once('/').map_or("", |(dir, _)| dir).to_owned();
     let text_stored = StoredValue::new(text);
     let lang = anvil_client::SyntaxLang::from_path_or_tag(path);
@@ -339,7 +353,9 @@ fn render_blob_content(
     (move || {
         let body = text_stored.get_value();
         if is_md && !raw_mode.get() {
-            let mc = ctx.md_ctx(Some(&r_md), Some(&ref_md), &dir_md, BTreeSet::new());
+            let mc = ctx
+                .md_ctx(Some(&r_md), Some(&ref_md), &dir_md, BTreeSet::new())
+                .at_commit(&commit_md);
             view! { <div class="card"><MarkdownView text=body ctx=mc /></div> }.into_any()
         } else {
             render_code_table(&body, lang, target_line)

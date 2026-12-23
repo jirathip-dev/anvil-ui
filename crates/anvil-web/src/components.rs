@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashSet};
 use anvil_client::markdown::display::{MdBlock, MdListItem, Run, parse_markdown};
 use anvil_client::{
     BarSegment, Branch, CheckClass, CheckRun, DiffFile, DiffFileStatus, DiffLine, DiffLineKind,
-    DiffMode, EmphasisSpan, IssueComment, LineAnchor, MdContext, MdLinkTarget, Route, ago,
+    DiffMode, EmphasisSpan, IssueComment, LineAnchor, MdContext, MdImage, MdLinkTarget, Route, ago,
     anchor_of, diff_totals, file_line_count, group_inline_comments, split_rows,
 };
 use leptos::prelude::*;
@@ -230,11 +230,35 @@ fn render_md_table(headers: Vec<Vec<Run>>, rows: Vec<Vec<Vec<Run>>>) -> AnyView 
     .into_any()
 }
 
+fn render_md_image(image: MdImage, alt: String) -> AnyView {
+    let Some(ctx) = use_context::<AppCtx>() else {
+        return alt.into_any();
+    };
+    let drawn = RwSignal::new(None::<(String, String, String)>);
+    spawn_local(async move {
+        if let Ok(svg) = ctx.client().get_image(&image).await {
+            let (w, h) = svg.drawn_size(image.width, image.height);
+            drawn.try_set(Some((svg.data_url(), format!("{w:.0}"), format!("{h:.0}"))));
+        }
+    });
+    (move || match drawn.get() {
+        Some((src, width, height)) => view! {
+            <img src=src alt=alt.clone() width=width height=height on:error=move |_| drawn.set(None) />
+        }
+        .into_any(),
+        None => alt.clone().into_any(),
+    })
+    .into_any()
+}
+
 fn render_md_spans(spans: Vec<Run>) -> Vec<AnyView> {
     spans
         .into_iter()
         .map(|span| {
-            let mut label = span.text.into_any();
+            let mut label = match span.image {
+                Some(image) => render_md_image(image, span.text),
+                None => span.text.into_any(),
+            };
             if span.code {
                 label = view! {<code>{label}</code>}.into_any();
             }
@@ -557,6 +581,24 @@ pub(crate) fn render_composer_body(
     .into_any()
 }
 
+/// Renders the write/preview body of a form that belongs to `repo` but to no commit yet.
+pub fn render_repo_composer_body(
+    ctx: AppCtx,
+    text: RwSignal<String>,
+    preview: RwSignal<bool>,
+    draft_key: &str,
+    placeholder: &str,
+    repo: &str,
+) -> AnyView {
+    let is_preview = preview.get();
+    let md_ctx = if is_preview {
+        ctx.repo_md_ctx(repo)
+    } else {
+        MdContext::default()
+    };
+    render_composer_body(Some(ctx), text, is_preview, draft_key, placeholder, &md_ctx)
+}
+
 type FileCommentMap = BTreeMap<(anvil_client::DiffSide, u64), Vec<IssueComment>>;
 
 #[derive(Clone, Copy)]
@@ -564,6 +606,7 @@ struct FileDiffContext<'a> {
     ctx: AppCtx,
     repo: &'a str,
     git_ref: Option<&'a str>,
+    commit: &'a str,
     pr_number: Option<u64>,
     can_comment: bool,
     split: bool,
@@ -576,6 +619,7 @@ pub fn DiffView(
     files: Vec<DiffFile>,
     #[prop(into)] repo: String,
     #[prop(optional)] git_ref: Option<String>,
+    #[prop(optional, into)] commit: String,
     #[prop(optional)] pr_number: Option<u64>,
     #[prop(optional)] can_comment: bool,
     #[prop(optional)] comments: Vec<IssueComment>,
@@ -586,13 +630,7 @@ pub fn DiffView(
     let Some(ctx) = use_context::<AppCtx>() else {
         return view! { <div class="empty">"context unavailable"</div> }.into_any();
     };
-    let trunc_banner = truncated.then(|| {
-        view! {
-            <div class="card warn" role="alert">
-                "diff truncated by the server — displayed changes are incomplete"
-            </div>
-        }
-    });
+    let trunc_banner = truncated.then(render_truncation_banner);
     if files.is_empty() {
         return view! {
             {trunc_banner}
@@ -613,6 +651,7 @@ pub fn DiffView(
     let grouped_stored = StoredValue::new(per_file);
     let repo_stored = StoredValue::new(repo);
     let ref_stored = StoredValue::new(git_ref);
+    let commit_stored = StoredValue::new(commit);
 
     view! {
         {trunc_banner}
@@ -623,10 +662,12 @@ pub fn DiffView(
             let grouped_map = grouped_stored.get_value();
             let repo_name = repo_stored.get_value();
             let head_ref = ref_stored.get_value();
+            let commit = commit_stored.get_value();
             let fctx = FileDiffContext {
                 ctx,
                 repo: &repo_name,
                 git_ref: head_ref.as_deref(),
+                commit: &commit,
                 pr_number,
                 can_comment,
                 split,
@@ -644,6 +685,14 @@ pub fn DiffView(
         }}
     }
     .into_any()
+}
+
+fn render_truncation_banner() -> impl IntoView {
+    view! {
+        <div class="card warn" role="alert">
+            "diff truncated by the server — displayed changes are incomplete"
+        </div>
+    }
 }
 
 fn group_comments_by_file(comments: &[IssueComment]) -> BTreeMap<String, FileCommentMap> {
@@ -808,12 +857,15 @@ fn render_file_diff(
     file_comments: &FileCommentMap,
 ) -> AnyView {
     let mut rendered_keys: HashSet<(anvil_client::DiffSide, u64)> = HashSet::new();
-    let md_ctx = fctx.ctx.md_ctx(
-        Some(fctx.repo),
-        fctx.git_ref,
-        "",
-        std::collections::BTreeSet::new(),
-    );
+    let md_ctx = fctx
+        .ctx
+        .md_ctx(
+            Some(fctx.repo),
+            fctx.git_ref,
+            "",
+            std::collections::BTreeSet::new(),
+        )
+        .at_commit(fctx.commit);
     let rows_view = file
         .hunks
         .iter()

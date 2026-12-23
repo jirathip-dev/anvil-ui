@@ -67,6 +67,7 @@ actor RequestGate {
 }
 
 final class MockAnvilClient: AnvilFfiClientProtocol, @unchecked Sendable {
+    static let svg = "%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2220%22%20height%3D%2210%22%3E%3Crect%20width%3D%2220%22%20height%3D%2210%22%20fill%3D%22%23f00%22%2F%3E%3Cscript%3Edocument.documentElement.innerHTML%3D%27%27%3C%2Fscript%3E%3C%2Fsvg%3E"
     private let lock = NSLock()
     private var _baseUrl: String
     private var _actor: String
@@ -80,6 +81,12 @@ final class MockAnvilClient: AnvilFfiClientProtocol, @unchecked Sendable {
     private var _lastPromoteArgs: (repo: String, baseBranch: String, headBranch: String, typedConfirmation: String)?
 
     private var _loads: [String: Int] = [:]
+    private var _requestedImages: [FfiMdImage] = []
+    var issueComments: [FfiIssueComment] = []
+    var onImageRequest: (@Sendable () -> Void)?
+    var imageGate: RequestGate?
+    /// Paths whose newest version is the wide image.
+    var widened: Set<String> = []
     private var _protectionError: FfiError?
 
     var gate: RequestGate?
@@ -284,6 +291,19 @@ final class MockAnvilClient: AnvilFfiClientProtocol, @unchecked Sendable {
         return FfiBlob(gitRef: "staging", commit: "abcdef1", path: "README.md", name: "README.md", sha: "blob1", size: 12, binary: false, tooLarge: false, lines: 1, content: "# Anvil\n")
     }
 
+    /// Every image the views asked for.
+    var requestedImages: [FfiMdImage] { lock.withLock { _requestedImages } }
+
+    func getImage(image: FfiMdImage) async throws -> FfiImage {
+        lock.withLock { _requestedImages.append(image) }
+        onImageRequest?()
+        await imageGate?.pass()
+        guard image.path.hasSuffix(".svg") else { throw FfiError.InvalidInput(message: "image format is not supported") }
+        let source = image.path == "broken.svg" ? "%3Csvg" : MockAnvilClient.svg
+        let scale: Float = image.path == "wide.svg" || widened.contains(image.path) ? 38 : 1
+        return FfiImage(dataUrl: "data:image/svg+xml,\(source)", width: 20 * scale, height: 10 * scale)
+    }
+
     func listCommits(repo: String, gitRef: String, skip: UInt32, limit: UInt32) async throws -> FfiCommitLog {
         countLoad("commits")
         return FfiCommitLog(gitRef: gitRef, commit: "abcdef1", commits: [], hasMore: false)
@@ -326,7 +346,7 @@ final class MockAnvilClient: AnvilFfiClientProtocol, @unchecked Sendable {
         )
     }
 
-    func listIssueComments(repo: String, number: UInt64) async throws -> [FfiIssueComment] { [] }
+    func listIssueComments(repo: String, number: UInt64) async throws -> [FfiIssueComment] { issueComments }
     func createIssueComment(repo: String, number: UInt64, body: String) async throws -> FfiIssueComment {
         FfiIssueComment(id: 99, repo: repo, number: number, author: actor(), body: body, createdAt: 1_700_000_250, filePath: nil, line: nil, side: nil)
     }

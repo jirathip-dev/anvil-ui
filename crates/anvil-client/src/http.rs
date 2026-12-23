@@ -16,6 +16,8 @@ use crate::error::ClientError;
 use crate::helpers::{
     MergeConfirmation, PromotionPair, PromotionStep, build_promotion_pr_request, open_promotion_pr,
 };
+use crate::image::{ImageCache, SvgImage};
+use crate::markdown::MdImage;
 use crate::models::{
     BASE_CAPABILITIES, Blob, Branch, BranchProtection, Capabilities, CheckRun, CommitDetail,
     CommitLog, CommitSummary, Compare, CreateIssueRequest, CreatePrRequest, ForgeEvent,
@@ -149,6 +151,7 @@ pub struct AnvilClient {
     retry_base: Duration,
     retry_max: Duration,
     max_body_bytes: usize,
+    images: ImageCache,
 }
 
 impl std::fmt::Debug for AnvilClient {
@@ -192,6 +195,7 @@ impl AnvilClient {
             retry_base,
             retry_max,
             max_body_bytes: config.max_body_bytes.max(1024),
+            images: ImageCache::default(),
         })
     }
 
@@ -863,6 +867,20 @@ impl AnvilClient {
     pub async fn get_blob(&self, repo: &str, ref_and_path: &str) -> Result<Blob, ClientError> {
         let path = format!("{}/blob/{}", repo_prefix(repo)?, encode_path(ref_and_path)?);
         self.get_json(&path).await
+    }
+
+    /// Loads a Markdown image from its repository; an error means the caller shows the alt text.
+    pub async fn get_image(&self, image: &MdImage) -> Result<Arc<SvgImage>, ClientError> {
+        if let Some(known) = self.images.get(image) {
+            return known;
+        }
+        let rest = format!("{}/{}", image.git_ref, image.path);
+        let result = match self.get_blob(&image.repo, &rest).await {
+            Ok(blob) => SvgImage::try_from(&blob).map(Arc::new),
+            Err(err) => Err(err),
+        };
+        self.images.put(image, &result);
+        result
     }
 
     /// `GET /api/v1/repos/{repo}/commits/{*git_ref}?limit={limit}&skip={skip}`.

@@ -206,6 +206,7 @@ struct NewPullRequestSheet: View {
                     }
                     MarkdownComposerView(
                         text: $bodyText,
+                        scope: store.markdownScope(repo: repo),
                         placeholder: "description (markdown)",
                         isBusy: isBusy,
                         errorMessage: errorMessage,

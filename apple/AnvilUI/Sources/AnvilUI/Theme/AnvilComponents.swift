@@ -439,6 +439,7 @@ public struct AnvilLoadingView: View {
 public struct MarkdownComposerView<Actions: View>: View {
     @Environment(\.anvilPalette) private var palette
     @Binding public var text: String
+    public let scope: MarkdownScope
     public let placeholder: String
     public let isBusy: Bool
     public let errorMessage: String?
@@ -449,6 +450,7 @@ public struct MarkdownComposerView<Actions: View>: View {
 
     public init(
         text: Binding<String>,
+        scope: MarkdownScope,
         placeholder: String,
         isBusy: Bool = false,
         errorMessage: String? = nil,
@@ -456,6 +458,7 @@ public struct MarkdownComposerView<Actions: View>: View {
         @ViewBuilder actions: @escaping () -> Actions
     ) {
         self._text = text
+        self.scope = scope
         self.placeholder = placeholder
         self.isBusy = isBusy
         self.errorMessage = errorMessage
@@ -485,7 +488,7 @@ public struct MarkdownComposerView<Actions: View>: View {
                             .font(.system(size: 12))
                             .foregroundStyle(palette.mute)
                     } else {
-                        MarkdownBlockView(text)
+                        MarkdownBlockView(text, scope: scope)
                     }
                 }
                 .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .topLeading)
