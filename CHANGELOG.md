@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Milestone releases: a `v0.x.y` tag on `main` publishes the same assets with that version's changelog section as its
+  notes, and the newest one is GitHub's Latest. `build-<sha7>` releases continue; `anvil self-update` and the macOS
+  app's updater follow only those (#76).
 - A thin native SwiftUI (`@Observable`) iPhone and iPad app under `apple/` backed by `crates/anvil-ffi`, with full
   Web UI feature parity (repos, live activity, code browser, issues, PRs with unified/split diffs and inline
   comments, commits, compare, 1-click staging-to-main promote, code stats, search, repo settings, Keychain auth,

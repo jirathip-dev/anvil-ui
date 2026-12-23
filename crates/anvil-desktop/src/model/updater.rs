@@ -1,9 +1,8 @@
-use std::cmp::Ordering;
 use std::fs;
 use std::io::{self, BufWriter, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use reqwest::header::{ACCEPT, USER_AGENT};
@@ -67,60 +66,6 @@ impl BuildInfo {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SemVer {
-    pub major: u64,
-    pub minor: u64,
-    pub patch: u64,
-    pub pre: Option<String>,
-}
-
-impl Ord for SemVer {
-    fn cmp(&self, other: &Self) -> Ordering {
-        self.major
-            .cmp(&other.major)
-            .then_with(|| self.minor.cmp(&other.minor))
-            .then_with(|| self.patch.cmp(&other.patch))
-            .then_with(|| match (&self.pre, &other.pre) {
-                (None, None) => Ordering::Equal,
-                (None, Some(_)) => Ordering::Greater,
-                (Some(_), None) => Ordering::Less,
-                (Some(a), Some(b)) => a.cmp(b),
-            })
-    }
-}
-
-impl PartialOrd for SemVer {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-#[must_use]
-pub(crate) fn parse_semver(raw: &str) -> Option<SemVer> {
-    let trimmed = raw.trim();
-    let without_v = trimmed.strip_prefix('v').unwrap_or(trimmed);
-    let without_build = without_v.split_once('+').map_or(without_v, |(a, _)| a);
-    let (core, pre) = match without_build.split_once('-') {
-        Some((c, p)) if !p.is_empty() => (c, Some(p.to_owned())),
-        Some(_) => return None,
-        None => (without_build, None),
-    };
-    let mut parts = core.split('.');
-    let major = parts.next()?.parse::<u64>().ok()?;
-    let minor = parts.next()?.parse::<u64>().ok()?;
-    let patch = parts.next()?.parse::<u64>().ok()?;
-    if parts.next().is_some() {
-        return None;
-    }
-    Some(SemVer {
-        major,
-        minor,
-        patch,
-        pre,
-    })
-}
-
 #[must_use]
 pub(crate) fn is_hex_sha(s: &str) -> bool {
     (MIN_SHA_PREFIX..=40).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_hexdigit())
@@ -172,18 +117,6 @@ pub(crate) fn compare_release(
         return UpdateComparison::UpToDate;
     }
 
-    let cur_ver = current
-        .build_tag
-        .as_deref()
-        .and_then(parse_semver)
-        .or_else(|| parse_semver(&current.version));
-    if let (Some(rel_ver), Some(cur_ver)) = (parse_semver(tag), cur_ver) {
-        return match rel_ver.cmp(&cur_ver) {
-            Ordering::Greater => UpdateComparison::UpdateAvailable,
-            Ordering::Less | Ordering::Equal => UpdateComparison::UpToDate,
-        };
-    }
-
     UpdateComparison::UpdateAvailable
 }
 
@@ -229,7 +162,7 @@ pub struct AvailableUpdate {
 #[must_use]
 pub(crate) fn select_latest_desktop_release(releases: &[GitHubRelease]) -> Option<AvailableUpdate> {
     for rel in releases {
-        if rel.draft || rel.prerelease {
+        if rel.draft || rel.prerelease || extract_build_sha(&rel.tag_name).is_none() {
             continue;
         }
         let asset_name = macos_app_asset_name(&rel.tag_name);
@@ -785,7 +718,7 @@ pub(crate) async fn download_verify_and_swap(
             live_app.display()
         )
     })?;
-    let seq = STAGE_SEQ.fetch_add(1, AtomicOrdering::Relaxed);
+    let seq = STAGE_SEQ.fetch_add(1, Ordering::Relaxed);
     let pid = std::process::id();
     let stage_dir = parent.join(format!(".anvil-update-{pid}-{seq}"));
     let backup_app = parent.join(format!(".Anvil.app.backup-{pid}-{seq}"));

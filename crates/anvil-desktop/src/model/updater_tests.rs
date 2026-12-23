@@ -19,8 +19,8 @@ use super::updater::{
     InstallStage, ReleaseAsset, SHA256SUMS_ASSET, UpdateComparison, UpdateState, UpdaterConfig,
     check_for_update, check_team_id_match, compare_release, current_app_bundle_path,
     download_verify_and_swap, extract_build_sha, macos_app_asset_name, map_check_outcome,
-    parse_semver, parse_sha256sums, parse_team_identifier, select_latest_desktop_release,
-    shas_match, should_run_startup_update_check, swap_app_bundle_with, validate_tar_entries,
+    parse_sha256sums, parse_team_identifier, select_latest_desktop_release, shas_match,
+    should_run_startup_update_check, swap_app_bundle_with, validate_tar_entries,
     verify_sha256sums_bytes, verify_sha256sums_file,
 };
 
@@ -65,7 +65,7 @@ fn sha256_matches_fips_180_4_vectors_and_streaming() {
 }
 
 #[test]
-fn version_and_sha_comparison_handles_semver_and_build_tags() {
+fn build_comparison_goes_by_commit() {
     let v010_abc = BuildInfo {
         version: "0.1.0".to_owned(),
         commit_sha: Some("abc1234567890abcdef".to_owned()),
@@ -93,54 +93,26 @@ fn version_and_sha_comparison_handles_semver_and_build_tags() {
         compare_release(&v010_dev, "build-abc1234", None),
         UpdateComparison::UpdateAvailable
     );
+
+    let milestone = BuildInfo {
+        build_tag: Some("v0.1.0".to_owned()),
+        ..v010_abc
+    };
     assert_eq!(
-        compare_release(&v010_abc, "v0.2.0", None),
+        compare_release(&milestone, "build-abc1234", None),
+        UpdateComparison::UpToDate
+    );
+    assert_eq!(
+        compare_release(&milestone, "build-def5678", None),
         UpdateComparison::UpdateAvailable
-    );
-    assert_eq!(
-        compare_release(&v010_abc, "v0.2.0", Some("def5678")),
-        UpdateComparison::UpdateAvailable
-    );
-    assert_eq!(
-        compare_release(&v010_abc, "v0.2.0", Some("abc1234567890abcdef")),
-        UpdateComparison::UpToDate
-    );
-    assert_eq!(
-        compare_release(&v010_abc, "v0.0.9", None),
-        UpdateComparison::UpToDate
-    );
-    assert_eq!(
-        compare_release(&v010_abc, "v0.1.0", Some("abc1234")),
-        UpdateComparison::UpToDate
-    );
-    assert_eq!(
-        compare_release(&v010_abc, "v0.1.0", Some("def5678")),
-        UpdateComparison::UpToDate
-    );
-    assert_eq!(
-        compare_release(&v010_dev, "v0.1.0", None),
-        UpdateComparison::UpToDate
     );
 }
 
 #[test]
-fn semver_prerelease_and_sha_helpers() {
-    let v010_rc = BuildInfo {
-        version: "0.1.0".to_owned(),
-        commit_sha: Some("abc1234567890abcdef".to_owned()),
-        build_tag: Some("v0.1.0-rc.1".to_owned()),
-    };
-    assert_eq!(
-        compare_release(&v010_rc, "v0.1.0", Some("def5678")),
-        UpdateComparison::UpdateAvailable
-    );
-
-    let pre = parse_semver("v0.2.0-rc.1");
-    let stable = parse_semver("v0.2.0");
-    assert!(pre < stable);
-    assert!(parse_semver("build-abc1234").is_none());
+fn build_tag_and_sha_helpers() {
     assert_eq!(extract_build_sha("build-abc1234"), Some("abc1234"));
     assert_eq!(extract_build_sha("build-staging-abc1234"), None);
+    assert_eq!(extract_build_sha("v0.1.0"), None);
     assert!(shas_match("abc1234", "ABC1234567890"));
     assert!(!shas_match("abc123", "abc1234"));
     assert!(!shas_match("zzzzzzz", "zzzzzzz"));
@@ -196,19 +168,26 @@ fn fake_release(tag: &str, draft: bool, prerelease: bool, assets: &[&str]) -> Gi
 }
 
 #[test]
-fn select_latest_desktop_release_skips_drafts_prereleases_and_web_only() {
-    let draft_asset = macos_app_asset_name("build-draft01");
-    let pre_asset = macos_app_asset_name("build-staging-1111111");
+fn select_latest_desktop_release_skips_milestones_drafts_prereleases_and_web_only() {
+    let draft_asset = macos_app_asset_name("build-0000000");
+    let pre_asset = macos_app_asset_name("build-1111111");
+    let milestone_asset = macos_app_asset_name("v0.2.0");
     let ok_asset = macos_app_asset_name("build-3333333");
     let releases = vec![
         fake_release(
-            "build-draft01",
+            "v0.2.0",
+            false,
+            false,
+            &[&milestone_asset, SHA256SUMS_ASSET],
+        ),
+        fake_release(
+            "build-0000000",
             true,
             false,
             &[&draft_asset, SHA256SUMS_ASSET],
         ),
         fake_release(
-            "build-staging-1111111",
+            "build-1111111",
             false,
             true,
             &[&pre_asset, SHA256SUMS_ASSET],
@@ -236,6 +215,8 @@ fn select_latest_desktop_release_skips_drafts_prereleases_and_web_only() {
         chosen.as_ref().map(|u| u.asset_name.as_str()),
         Some("Anvil-build-3333333-aarch64.app.tar.gz")
     );
+    let only_milestone = releases.get(..1).unwrap_or_default();
+    assert_eq!(select_latest_desktop_release(only_milestone), None);
 }
 
 #[test]

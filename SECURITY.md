@@ -2,10 +2,10 @@
 
 Please report a vulnerability privately through
 [GitHub's private vulnerability reporting](https://github.com/jirathip-dev/anvil-ui/security/advisories/new), not
-in a public issue. Include what you found, how to reproduce it, the release (`build-<sha7>`, also in the
+in a public issue. Include what you found, how to reproduce it, the release (`build-<sha7>` or `v0.x.y`, also in the
 `.anvil-ui-release` file of an `anvil self-update --ui-dir` install) and the browser.
 
-You get an answer within a week. Only the latest release gets fixes.
+You get an answer within a week. Only the newest build of `main` gets fixes.
 
 ## The security model
 
