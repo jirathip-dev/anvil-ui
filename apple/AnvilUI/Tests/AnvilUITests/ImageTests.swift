@@ -126,7 +126,7 @@ struct ImageTests {
 
     @Test("The README logo crosses the bridge pinned to its commit")
     func bridge() {
-        let blocks = markdownBlocks(text: "# <img src=\"assets/logo/anvil.svg\" width=\"48\" height=\"48\" alt=\"\"> anvil-ui",
+        let blocks = markdownBlocks(text: "# <img src=\"assets/logo/anvil-light.svg\" width=\"48\" height=\"48\" alt=\"\"> anvil-ui",
                                     context: FfiMdContext(repo: "anvil-ui", gitRef: "staging", commit: "abcdef1",
                                                           commitsEnabled: true, source: .file))
         guard case let .heading(1, parts) = blocks.first else {
@@ -134,7 +134,7 @@ struct ImageTests {
             return
         }
         #expect(parts.map(\.text).joined() == " anvil-ui")
-        #expect(parts.first?.image == FfiMdImage(repo: "anvil-ui", gitRef: "abcdef1", path: "assets/logo/anvil.svg",
+        #expect(parts.first?.image == FfiMdImage(repo: "anvil-ui", gitRef: "abcdef1", path: "assets/logo/anvil-light.svg",
                                                  width: 48, height: 48))
     }
 

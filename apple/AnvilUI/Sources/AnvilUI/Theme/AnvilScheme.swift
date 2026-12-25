@@ -56,8 +56,6 @@ public struct AnvilPalette: Equatable, Sendable {
     public var addEmphasis: Color { green.opacity(0.32) }
     public var delEmphasis: Color { red.opacity(0.32) }
 
-    public static let brandNavy = Color(hex: 0x152336)
-
     public static let cleanDark = AnvilPalette(
         isDark: true,
         bg: Color(hex: 0x191B1E),

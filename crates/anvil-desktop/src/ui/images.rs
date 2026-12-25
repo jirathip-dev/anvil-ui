@@ -162,7 +162,7 @@ mod tests {
 
     #[test]
     fn this_readme_logo_draws_at_the_size_the_title_asks_for() -> Result<(), String> {
-        let svg = SvgImage::parse(include_str!("../../../../assets/logo/anvil.svg"))
+        let svg = SvgImage::parse(include_str!("../../../../assets/logo/anvil-light.svg"))
             .map_err(|e| e.to_string())?;
         let drawn = rasterize(&renderer(), &svg, &image("a.svg", Some(48))).ok_or("not drawn")?;
         assert_eq!((drawn.width, drawn.height), (48.0, 48.0));
@@ -175,7 +175,7 @@ mod tests {
     fn a_local_file_named_inside_an_svg_is_never_read() -> Result<(), String> {
         let file = concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../docs/design/g1-preview.png"
+            "/../../docs/design/app-icon.png"
         );
         assert!(std::path::Path::new(file).is_file());
         let source = format!(

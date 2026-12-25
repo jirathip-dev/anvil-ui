@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
+import { checkLogo } from "./logo.mjs";
 
 const root = process.cwd();
 const rel = (p) => path.relative(root, p).split(path.sep).join("/");
@@ -65,7 +66,6 @@ export function checkPwa(rootDir) {
   const out = [];
   const dist = path.join(rootDir, "dist");
   const file = (ref) => path.join(dist, ref);
-  if (!fs.existsSync(path.join(rootDir, "assets/logo/anvil.svg"))) out.push("assets/logo/anvil.svg: master logo missing");
   const html = fs.readFileSync(path.join(dist, "index.html"), "utf8");
   const tags = [...html.matchAll(/<(?:link|meta)\b[^>]*>/g)].map(([t]) =>
     Object.fromEntries([...t.matchAll(/([\w-]+)="([^"]*)"/g)].map(([, k, v]) => [k, v])),
@@ -422,6 +422,7 @@ function main() {
     fail("dist/index.html", 'must load the generated wasm-bindgen module src="/@/anvil_web.js"');
   }
   for (const p of checkPwa(root)) problems.push(p);
+  for (const p of checkLogo(root)) problems.push(p);
 
   if (fs.existsSync(path.join(root, "package.json"))) {
     const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));

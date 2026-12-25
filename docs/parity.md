@@ -12,7 +12,8 @@ motion. System appearance is the default. Light and Dark are the two overrides.
    checkouts. The adapters check their own contract
    without cloning a second repository.
 2. Build the checked-in release with `scripts/build-web.sh` after changing Rust shared
-   with the browser. Run `node scripts/check-ui.mjs` and `node --test scripts/ui.test.mjs`.
+   with the browser. Run `node scripts/check-ui.mjs` and
+   `node --test scripts/ui.test.mjs scripts/logo.test.mjs`.
    The UI gate checks contrast on three backgrounds, generated values and expected adapter calls. Mutation tests deliberately
    disconnect a renderer to check that the gate rejects drift.
 3. Run `cargo nextest run --locked --workspace` and `./.gatekeeper/run check`. Rust tests

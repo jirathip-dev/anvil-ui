@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- iPhone and iPad: **App Icon** in Settings, with Match iPhone (the default), Light and Dark. The browser tab and, on
+  macOS 26 or newer, the Mac app follow the system instead (#101).
 - iPhone haptics: a success when a merge, comment, new item or close is accepted, an error when an action fails, and a
   light tick when the selected tab changes. Live updates stay silent (#91).
 - Markdown images on web, desktop and iOS, from `![alt](path)` and a safe `<img>` subset (`src`, `alt`, `width`,
@@ -61,6 +63,8 @@ All notable changes to this project are documented here. The format follows
 - Enforce the strict Rust and TypeScript comment policy in source and tests.
   Document reconnect behavior and the shared client contracts. See [API contracts](docs/public-contracts.md).
 
+- New logo everywhere: a slate anvil with the branch mark above it, light and dark. It replaces every earlier logo file
+  (#101).
 - Refresh Light and Dark appearance, navigation and Whisper app icons (#66).
 - Single-repo routes now skip eager `/api/v1/repos` fetches and render immediately in parallel with capability
   detection, and `dist/index.html` loads a single zero-dependency bundle (`dist/@/app.bundle.js`, built by

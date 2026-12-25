@@ -8,8 +8,7 @@ They are reviewed in pull requests like the code; there is no separate wiki.
 - [Client parity](parity.md) describes the current web, GPUI and Apple review workflow.
 - [Architecture](architecture.md) covers the Rust client, Leptos build, router and Anvil API.
 - [Original design](design.md) preserves the early layouts, mockups and screenshots.
-- [Logo and installable PWA](pwa.md) covers installation on the Home Screen or Dock.
-- [Earlier G1 app icon](g1-icon.md) documents the previous artwork.
+- [Logo, app icons and installing](pwa.md) covers the icon on each platform and how to change it.
 - [Native iPhone & iPad app](../apple/README.md): the thin SwiftUI (`@Observable`) client over `anvil-ffi`,
   local tests, simulator builds, and TestFlight archiving.
 
@@ -17,8 +16,6 @@ They are reviewed in pull requests like the code; there is no separate wiki.
 
 - [Mockups](design/mockups.html), rendered to the PNGs in [design/](design/), and screenshots of the built UI in
   [design/impl/](design/impl/).
-- [Logo proposals](design/logo-proposals.html) and their sources in [design/logos/](design/logos/). The original logo
-  is [assets/logo/anvil.svg](../assets/logo/anvil.svg).
 
 ## Elsewhere
 
