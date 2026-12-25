@@ -1,11 +1,12 @@
 mod live;
+mod merge;
 
 use std::sync::Arc;
 
 use anvil_client::{
     Action, AnvilClient, AnvilStore, ClientConfig, CreateIssueRequest, CreatePrRequest, LineAnchor,
-    MergeConfirmation, MirrorPushRequest, PromotionPair, UpdateIssueRequest, UpdatePrRequest,
-    UpdateProtectionRequest, diff_totals,
+    MergeConfirmation, MergeOffers, MirrorPushRequest, PromotionPair, UpdateIssueRequest,
+    UpdatePrRequest, UpdateProtectionRequest, diff_totals,
 };
 
 use crate::error::FfiError;
@@ -23,6 +24,7 @@ use crate::stream::{AnvilEventListener, PromoteListener, StateObserver, StreamSu
 #[derive(uniffi::Object)]
 pub struct AnvilFfiClient {
     store: AnvilStore,
+    offers: Arc<MergeOffers>,
 }
 
 #[uniffi::export]
@@ -39,6 +41,7 @@ impl AnvilFfiClient {
         config.token = token;
         let client = AnvilClient::new(config)?;
         Ok(Arc::new(Self {
+            offers: Arc::new(MergeOffers::new(client.clone())),
             store: AnvilStore::new(client),
         }))
     }
@@ -61,6 +64,7 @@ impl AnvilFfiClient {
         config.retry_max_ms = retry_max_ms;
         let client = AnvilClient::new(config)?;
         Ok(Arc::new(Self {
+            offers: Arc::new(MergeOffers::new(client.clone())),
             store: AnvilStore::new(client),
         }))
     }
@@ -451,26 +455,6 @@ impl AnvilFfiClient {
         runtime::run(async move {
             Ok(store
                 .create_pr_comment(&repo, number, &body, core_anchor.as_ref())
-                .await?
-                .into())
-        })
-        .await
-    }
-
-    /// Merges the PR only while its head is still `expected_head`; otherwise fails with `FfiError::HeadChanged`.
-    pub async fn merge_pr(
-        &self,
-        repo: String,
-        number: u64,
-        base_branch: String,
-        expected_head: String,
-        typed_confirmation: String,
-    ) -> Result<FfiPullRequest, FfiError> {
-        let store = self.store.clone();
-        let confirmation = MergeConfirmation::build(base_branch, &typed_confirmation, None)?;
-        runtime::run(async move {
-            Ok(store
-                .merge_pr(&repo, number, &expected_head, &confirmation)
                 .await?
                 .into())
         })

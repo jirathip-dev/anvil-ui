@@ -522,7 +522,7 @@ public final class AnvilAppStore {
 
     // MARK: - Thin FFI Action Pass-Throughs
 
-    private func requireClient() throws -> any AnvilFfiClientProtocol {
+    func requireClient() throws -> any AnvilFfiClientProtocol {
         guard let client else {
             throw FfiError.Local(message: "Not connected to an Anvil server.")
         }

@@ -65,6 +65,7 @@ In the app, open **Settings** (`⌘,`) to configure:
 - **Code browser**: branch picker, breadcrumb navigation, directory trees, file viewer with line numbers, and rendered `README.md`.
 - **Issues**: open/closed/all filter, client search, detail view, markdown composer with Preview, create/edit/close/reopen, and comment thread.
 - **Pull requests**: list/new/detail, Conversation + Files (unified & split diff with intra-line emphasis and inline line comments + stray comments) + Checks, and protected-branch merge confirmation (`main`/`master`).
+- **Swipe a pull request**: Files, and Merge while `AnvilFfiClient.mergeOffers` lists it. Merge opens the same confirmation as the detail page, and a full swipe runs nothing. The system lists swipe actions for VoiceOver. `SwipeCard` keeps the soft card from iOS 27; earlier versions swipe in a system list.
 - **Commits & Compare**: day-grouped commit log, commit detail + diff, compare two refs (`base...head`), and 1-click **Promote `staging` → `main`** with live `PromoteListener` step progress.
 - **Branches, Code Stats & Search**: branch list with default/protected badges and quick compare/promote links, Code Stats breakdowns (languages, prod/test/docs, Gatekeeper baselines, largest files, hotspots), and repo-scoped + cross-repo code/file search.
 - **Repo Settings**: branch protection rule editor and manual mirror push with parsed secret leak-check hit cards.

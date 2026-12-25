@@ -14,6 +14,8 @@ public struct PullRequestsView: View {
     @State private var isLoading = false
     @State private var errorMessage: String?
     @State private var showNewPR = false
+    @State private var offers = MergeOffers()
+    @State private var mergeTarget: MergeTarget?
 
     public init(store: AnvilAppStore, repo: String, onNavigate: @escaping (RepoRoute) -> Void) {
         self.store = store
@@ -31,68 +33,76 @@ public struct PullRequestsView: View {
     }
 
     public var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: Metrics.row) {
-                HStack(spacing: Metrics.inline) {
-                    Picker("State", selection: $openOnly) {
-                        Text("Open").tag(true)
-                        Text("All").tag(false)
-                    }
-                    .pickerStyle(.segmented)
-                    .frame(maxWidth: 180)
-
-                    Spacer()
-
-                    Button {
-                        showNewPR = true
-                    } label: {
-                        Label("New PR", systemImage: "plus")
-                            .font(.system(size: 12, weight: .semibold))
-                    }
-                    .anvilPrimary()
-                }
-
-                if !prs.isEmpty {
-                    FilterFieldBar(text: $query, placeholder: "Filter pull requests")
-                }
-
-                if isLoading && prs.isEmpty {
-                    AnvilLoadingView("loading pull requests…")
-                } else if let errorMessage {
-                    AnvilErrorBanner(errorMessage) {
-                        Task { await load() }
-                    }
-                } else if filtered.isEmpty {
-                    AnvilEmptyState(openOnly ? "no open prs" : "no prs")
-                } else {
-                    VStack(spacing: 0) {
-                        ForEach(filtered, id: \.number) { pr in
-                            Button {
-                                onNavigate(.pullRequest(repo: repo, number: pr.number))
-                            } label: {
-                                row(pr)
-                            }
-                            .buttonStyle(.plain)
-
-                            if pr.number != filtered.last?.number {
-                                Divider().overlay(palette.line)
-                            }
-                        }
-                    }
-                    .anvilRows()
-                }
+        SwipeCard(items: errorMessage == nil ? filtered : [], id: \.number) {
+            header
+        } row: { pr in
+            Button {
+                onNavigate(.pullRequest(repo: repo, number: pr.number))
+            } label: {
+                row(pr)
             }
-            .padding(Metrics.sheet)
+            .buttonStyle(.plain)
+            .modifier(actions(pr))
         }
         .background(palette.bg)
         .refreshable { await load() }
         .liveLoad(store, id: "\(repo):\(openOnly)", load: load)
+        .task(id: repo) { await offers.follow(store, repo: repo) }
         .sheet(isPresented: $showNewPR) {
             NewPullRequestSheet(store: store, repo: repo) { created in
                 Task { await load() }
                 onNavigate(.pullRequest(repo: repo, number: created.number))
             }
         }
+        .sheet(item: $mergeTarget) { target in
+            let reload = { _ = Task { await load() } }
+            MergePullRequestSheet(store: store, target: target, onMerged: { _ in }, onLoadNewCommits: reload, onRefused: reload)
+        }
+    }
+
+    @ViewBuilder
+    private var header: some View {
+        HStack(spacing: Metrics.inline) {
+            Picker("State", selection: $openOnly) {
+                Text("Open").tag(true)
+                Text("All").tag(false)
+            }
+            .pickerStyle(.segmented)
+            .frame(maxWidth: 180)
+
+            Spacer()
+
+            Button {
+                showNewPR = true
+            } label: {
+                Label("New PR", systemImage: "plus")
+                    .font(.system(size: 12, weight: .semibold))
+            }
+            .anvilPrimary()
+        }
+
+        if !prs.isEmpty {
+            FilterFieldBar(text: $query, placeholder: "Filter pull requests")
+        }
+
+        if isLoading && prs.isEmpty {
+            AnvilLoadingView("loading pull requests…")
+        } else if let errorMessage {
+            AnvilErrorBanner(errorMessage) {
+                Task { await load() }
+            }
+        } else if filtered.isEmpty {
+            AnvilEmptyState(openOnly ? "no open prs" : "no prs")
+        }
+    }
+
+    private func actions(_ pr: FfiPullRequest) -> PullRequestActions {
+        let runs = checksBySha[pr.headSha]
+        let target = MergeTarget(pr: pr, checks: HeadChecks(runs: runs, loading: false))
+        return PullRequestActions(
+            files: { onNavigate(.pullRequest(repo: repo, number: pr.number, initialTab: .files)) },
+            merge: offers.allows(pr, runs: runs) ? { mergeTarget = target } : nil
+        )
     }
 
     private func row(_ pr: FfiPullRequest) -> some View {
@@ -112,26 +122,27 @@ public struct PullRequestsView: View {
         errorMessage = nil
         defer { isLoading = false }
         do {
-            let loaded = try await store.listPullRequests(repo: repo, openOnly: openOnly)
-            prs = loaded
+            prs = try await store.listPullRequests(repo: repo, openOnly: openOnly)
             // Match Web UI bound: fetch checks only for up to 30 open PRs.
-            let shas = Array(Set(loaded.filter { $0.state == "open" }.prefix(30).map(\.headSha)))
-            await withTaskGroup(of: (String, [FfiCheckRun]?).self) { group in
-                for sha in shas {
-                    group.addTask {
-                        let runs = try? await store.listChecks(repo: repo, sha: sha)
-                        return (sha, runs)
-                    }
+            let rows = await withTaskGroup(of: FfiShownPull?.self, returning: [FfiShownPull].self) { group in
+                for pr in prs.filter({ $0.state == "open" }).prefix(30) {
+                    group.addTask { await loadChecks(pr) }
                 }
-                for await (sha, runs) in group {
-                    if let runs {
-                        checksBySha[sha] = runs
-                    }
-                }
+                var rows: [FfiShownPull] = []
+                for await case let row? in group { rows.append(row) }
+                return rows
             }
+            guard !Task.isCancelled else { return }
+            offers.update(rows)
         } catch {
             errorMessage = AnvilFormatter.errorMessage(error)
         }
+    }
+
+    private func loadChecks(_ pr: FfiPullRequest) async -> FfiShownPull? {
+        guard let runs = try? await store.listChecks(repo: repo, sha: pr.headSha) else { return nil }
+        checksBySha[pr.headSha] = runs
+        return FfiShownPull(pr: pr, runs: runs)
     }
 }
 

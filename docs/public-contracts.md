@@ -24,6 +24,17 @@
 
 ## Client state and reconnects
 
+- `MergeOffers::among` decides which pull requests of a list may offer Merge: each is open and not a draft, it has
+  checks and all passed, no required check is missing, and it cannot conflict with its base. Unless the base is `main`
+  or `master`, `drover/checks` is required too, even where the protection rules do not list it, because
+  `merge-reviewed` always asks for it. That is stricter than an older server without that route, which the client only
+  recognises when it merges: there a pull request without `drover/checks` is merged from its detail page.
+- Anvil reports a conflict only when it merges, so `MergeOffers` compares both sides since their merge base. A base with
+  no new commits is safe. Otherwise the two sides must change different files, without renames or a cut-off comparison.
+  Anything unproven is a no; the detail page can still request the merge, and the server decides.
+- A comparison carries the full diff, so its answer is kept for that pair of base and head commits, and a refresh
+  compares again only when one of them moved. One call reads the protection rules once and the tip of each base once. A
+  request that failed is not kept.
 - Keep merge eligibility, check classification and settings parsing in the
   shared client. Swift receives these decisions through UniFFI so a change to
   protection applies to every native view.

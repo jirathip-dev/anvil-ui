@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- iPhone and iPad: swipe a pull request to open its files, or to merge it. Merge shows only for an open pull request
+  whose checks all passed and that cannot conflict with its base, and it opens the usual confirmation. If the pull
+  request changed in the meantime, nothing is merged and the row refreshes. VoiceOver lists the same actions (#100).
 - iPhone and iPad: **App Icon** in Settings, with Match iPhone (the default), Light and Dark. The browser tab and, on
   macOS 26 or newer, the Mac app follow the system instead (#101).
 - iPhone haptics: a success when a merge, comment, new item or close is accepted, an error when an action fails, and a

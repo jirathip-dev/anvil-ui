@@ -12,6 +12,7 @@ pub mod keys;
 pub mod live;
 pub mod look;
 pub mod markdown;
+mod merge_offer;
 pub mod models;
 pub mod presentation;
 pub mod route;
@@ -52,6 +53,7 @@ pub use markdown::{
     MdBlock, MdContext, MdImage, MdImageSource, MdLinkTarget, MdListItem, MdSource, MdSpan,
     parse_inlines, parse_markdown,
 };
+pub use merge_offer::{MergeOffers, ShownPull};
 pub use models::{
     BASE_CAPABILITIES, Baseline, Blob, Branch, BranchProtection, Capabilities, CheckClass,
     CheckRun, CheckSummary, ChecksSummary, CommitDetail, CommitLog, CommitSummary, Compare,

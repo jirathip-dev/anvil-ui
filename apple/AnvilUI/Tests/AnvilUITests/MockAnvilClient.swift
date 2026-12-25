@@ -94,6 +94,10 @@ final class MockAnvilClient: AnvilFfiClientProtocol, @unchecked Sendable {
     var checksGate: RequestGate?
     var checksError: FfiError?
     var checkState = "pass"
+    /// What the core says about merging any pull request with checks.
+    var offered = true
+    /// Holds the answer about merging open.
+    var offerGate: RequestGate?
     /// Holds only the capability check open.
     var supportGate: RequestGate?
     /// Branches that moved since the screens loaded them.
@@ -460,6 +464,14 @@ final class MockAnvilClient: AnvilFfiClientProtocol, @unchecked Sendable {
         await checksGate?.pass()
         if let checksError { throw checksError }
         return [FfiCheckRun(repo: repo, sha: sha, name: "ci", state: checkState, summary: "ok", updatedAt: 1_700_000_100)]
+    }
+
+    func mergeOffers(repo: String, pulls: [FfiShownPull]) async -> [UInt64] {
+        guard !pulls.isEmpty else { return [] }
+        let numbers = offered ? pulls.map(\.pr.number) : []
+        countLoad("offer")
+        await offerGate?.pass()
+        return numbers
     }
 
     func getProtection(repo: String) async throws -> FfiBranchProtection {

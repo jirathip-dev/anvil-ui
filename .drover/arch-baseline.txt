@@ -13,7 +13,7 @@ crates/anvil-client/src/state.rs 1339
 crates/anvil-client/src/state/cache.rs 639
 crates/anvil-client/src/state/store.rs 798
 crates/anvil-client/tests/client_api.rs 902
-crates/anvil-client/tests/fake_server.rs 942
+crates/anvil-client/tests/fake_server.rs 917
 crates/anvil-client/tests/markdown.rs 2593
 crates/anvil-client/tests/reducer.rs 799
 crates/anvil-desktop/src/model/backend.rs 603
@@ -28,7 +28,6 @@ crates/anvil-desktop/src/ui/meta.rs 903
 crates/anvil-desktop/src/ui/mod.rs 1409
 crates/anvil-desktop/src/ui/prs.rs 935
 crates/anvil-desktop/src/ui/sheets.rs 1045
-crates/anvil-ffi/src/client.rs 603
 crates/anvil-ffi/src/models/browse.rs 796
 crates/anvil-web/src/browser.rs 936
 crates/anvil-web/src/components.rs 1390

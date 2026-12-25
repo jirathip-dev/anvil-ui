@@ -30,6 +30,8 @@ struct MergePullRequestSheet: View {
     let target: MergeTarget
     let onMerged: (FfiPullRequest) -> Void
     let onLoadNewCommits: () -> Void
+    /// Runs when a merge is refused, because the PR on the screen below may have changed.
+    var onRefused: () -> Void = {}
 
     @State private var typed = ""
     @State private var isBusy = false
@@ -108,8 +110,10 @@ struct MergePullRequestSheet: View {
             typed = ""
             headMoved = true
             errorMessage = message
+            onRefused()
         case let .failed(message):
             errorMessage = message
+            onRefused()
         }
     }
 }

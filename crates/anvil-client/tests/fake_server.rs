@@ -1,4 +1,5 @@
 mod branch;
+mod compare;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::convert::Infallible;
@@ -19,6 +20,7 @@ use tokio::sync::{Notify, broadcast, oneshot};
 use tokio::task::JoinHandle;
 
 use branch::{list_branches, list_checks, list_commits};
+use compare::compare;
 
 #[derive(Default)]
 #[allow(
@@ -45,6 +47,7 @@ pub struct Recorded {
     pub no_repos: bool,
     pub branch_head: Option<&'static str>,
     pub dropped: BTreeSet<&'static str>,
+    pub compares: BTreeMap<String, Value>,
 }
 
 pub struct GateSlot {
@@ -406,34 +409,6 @@ async fn get_commit(
         map.insert("diff_truncated".into(), json!(false));
     }
     Json(obj)
-}
-
-async fn compare(
-    State(st): State<FakeState>,
-    headers: HeaderMap,
-    Path((repo, spec)): Path<(String, String)>,
-) -> Json<Value> {
-    record(
-        &st,
-        &headers,
-        "compare",
-        json!({ "repo": repo, "spec": spec }),
-    );
-    Json(json!({
-        "base": "main",
-        "head": "staging",
-        "base_sha": "0000000",
-        "head_sha": "aaaaaaa",
-        "merge_base": "0000000",
-        "three_dot": spec.contains("..."),
-        "ahead_by": 1,
-        "behind_by": 0,
-        "commits": [sample_commit_json()],
-        "files": [],
-        "stats": { "files_changed": 1, "additions": 2, "deletions": 1 },
-        "diff": "",
-        "diff_truncated": false
-    }))
 }
 
 #[derive(Deserialize)]

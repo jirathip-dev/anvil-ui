@@ -7,4 +7,5 @@ mod live;
 mod markdown;
 mod markdown_flow;
 mod merge;
+mod merge_offer;
 mod reducer;

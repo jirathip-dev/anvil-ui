@@ -705,7 +705,7 @@ impl AnvilClient {
         }
         pr.require_ready_for_merge()?;
         pr.require_head(expected_head)?;
-        let merged = if confirmation.allow_main() {
+        let merged = if crate::merge_offer::reviewed_check(confirmation.base_branch()).is_none() {
             self.post_merge_pr(repo, number, confirmation).await
         } else {
             self.post_merge_reviewed(repo, number, expected_head, confirmation)
