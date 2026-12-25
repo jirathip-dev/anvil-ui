@@ -4,6 +4,7 @@ pub mod commits;
 pub mod events;
 pub mod issue;
 pub mod issue_new;
+pub mod issue_page;
 pub mod issues;
 pub mod pr;
 mod pr_new;

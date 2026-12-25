@@ -79,6 +79,7 @@ public struct PullRequestsView: View {
                             }
                         }
                     }
+                    .anvilRows()
                 }
             }
             .padding(Metrics.sheet)
@@ -95,24 +96,11 @@ public struct PullRequestsView: View {
     }
 
     private func row(_ pr: FfiPullRequest) -> some View {
-        let runs = checksBySha[pr.headSha] ?? []
-        let symbol = switch pr.displayState {
-        case "merged": "arrow.triangle.merge"
-        case "closed": "xmark.circle"
-        case "draft": "pencil"
-        default: "arrow.triangle.pull"
-        }
-        return WorkRow(symbol: symbol, number: pr.number, title: pr.title, state: pr.displayState,
-                       age: AnvilFormatter.ago(pr.updatedAt)) {
-            if !runs.isEmpty {
-                HStack(spacing: 5) {
-                    CheckActivity(runs: runs, live: store.connectionState == .live && pr.state == "open")
-                    Text(checkCaption(runs: runs)).foregroundStyle(palette.checkTone(runs)).fontWeight(.medium)
-                }
-                .layoutPriority(2)
-            }
+        WorkRow(mark: pullMark(state: pr.displayState), number: pr.number, title: pr.title,
+                age: AnvilFormatter.ago(pr.updatedAt), checks: checksBySha[pr.headSha] ?? [],
+                live: store.connectionState == .live && pr.state == "open") {
             if let issue = pr.issue {
-                InlineFact("circle.circle", "#\(issue)").foregroundStyle(palette.link).layoutPriority(1)
+                InlineFact("circle.circle", "#\(issue)").layoutPriority(1).help("Linked issue")
             }
             Label("\(pr.headBranch) → \(pr.baseBranch)", systemImage: "arrow.triangle.branch")
                 .truncationMode(.middle)
@@ -187,8 +175,7 @@ struct NewPullRequestSheet: View {
                     TextField("Title", text: $title)
                         .font(.system(size: 14, weight: .semibold))
                         .padding(10)
-                        .background(palette.card, in: RoundedRectangle(cornerRadius: 8))
-                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(palette.edge, lineWidth: 1))
+                        .sunk()
 
                     TextField("Linked issue # (optional)", text: $issueText)
                         .font(.system(size: 13))
@@ -196,11 +183,10 @@ struct NewPullRequestSheet: View {
                         .keyboardType(.numberPad)
                         #endif
                         .padding(10)
-                        .background(palette.card, in: RoundedRectangle(cornerRadius: 8))
-                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(palette.edge, lineWidth: 1))
+                        .sunk()
 
                     if let detail = form.error, !headBranch.isEmpty || !issueText.isEmpty {
-                        Text(detail).font(.caption).foregroundStyle(palette.amber)
+                        Text(detail).font(.caption).foregroundStyle(palette.mute)
                     }
                     MarkdownComposerView(
                         text: $bodyText,

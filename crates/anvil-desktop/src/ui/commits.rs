@@ -12,6 +12,7 @@ use crate::model::theme::Palette;
 use super::AnvilApp;
 use super::code::ref_switcher;
 use super::diffview::render_diff_files;
+use super::soft::{Soft, soft_list};
 use super::style::{
     MONO_FONT, bracket_btn, card, empty_line, hsla, list_row, load_gate, pill, section_heading,
     state_color,
@@ -155,7 +156,7 @@ pub(crate) fn render_commit(
         .child(render_commit_meta(repo, c, palette, now_secs, cx));
     if !c.body.trim().is_empty() {
         root = root.child(
-            card(palette, false)
+            card(palette)
                 .font_family(MONO_FONT)
                 .text_size(px(12.0))
                 .child(c.body.trim().to_owned()),
@@ -386,12 +387,12 @@ fn render_compare_promote(
     }
     let label = format!("promote {} → {}…", pair.from, pair.to);
     Some(
-        card(palette, true)
+        card(palette)
             .flex()
             .flex_row()
             .items_center()
             .justify_between()
-            .child(div().text_color(hsla(palette.warn)).child("⛨ protected"))
+            .child(div().text_color(hsla(palette.mute)).child("⛨ protected"))
             .child(
                 bracket_btn("cmp-promote", label, palette, false, true, false).on_click(
                     cx.listener(|this, _, _, cx| {
@@ -437,19 +438,13 @@ pub(crate) fn render_branches(
     if let Some(promo) = promote_shortcut_card(repo, &list, palette, cx) {
         root = root.child(promo);
     }
-    for (idx, br) in list.iter().enumerate() {
-        root = root.child(render_branch_row(
-            app,
-            repo,
-            br,
-            idx,
-            def_name.as_deref(),
-            palette,
-            now_secs,
-            cx,
-        ));
-    }
-    root.into_any_element()
+    let def = def_name.as_deref();
+    let rows = list
+        .iter()
+        .enumerate()
+        .map(|(idx, br)| render_branch_row(app, repo, br, idx, def, palette, now_secs, cx));
+    root.child(soft_list(palette, rows.collect()))
+        .into_any_element()
 }
 
 fn render_branches_fallback(
@@ -462,15 +457,11 @@ fn render_branches_fallback(
         return load_gate(Some(&state.repos), palette)
             .unwrap_or_else(|| empty_line("no such repo", palette));
     };
-    let mut root = div().flex().flex_col();
-    for (idx, name) in repo_info.branches.iter().enumerate() {
-        root = root.child(
-            list_row(format!("br-s-{idx}"), app.ui.selected_row == idx, palette).child(
-                branch_name_marks(name, name == &repo_info.default_branch, palette),
-            ),
-        );
-    }
-    root.into_any_element()
+    let rows = repo_info.branches.iter().enumerate().map(|(idx, name)| {
+        let marks = branch_name_marks(name, name == &repo_info.default_branch, palette);
+        list_row(format!("br-s-{idx}"), app.ui.selected_row == idx, palette).child(marks)
+    });
+    soft_list(palette, rows.collect()).into_any_element()
 }
 
 #[allow(
@@ -555,12 +546,12 @@ fn render_branch_actions(
                 .on_click(cx.listener(move |this, _, _, cx| this.navigate(cmp_target.clone(), cx)))
                 .child(
                     div()
-                        .text_color(hsla(palette.ok))
+                        .text_color(hsla(palette.info))
                         .child(format!("↑{}", br.ahead)),
                 )
                 .child(
                     div()
-                        .text_color(hsla(palette.bad))
+                        .text_color(hsla(palette.info))
                         .child(format!("↓{}", br.behind)),
                 ),
         );
@@ -589,9 +580,13 @@ fn render_commit_rows(
 ) -> Div {
     let mut box_el = div().flex().flex_col();
     let mut last_day = String::new();
+    let mut rows = Vec::new();
     for (idx, c) in commits.iter().enumerate() {
         let d = day(c.author_time);
         if d != last_day {
+            if !rows.is_empty() {
+                box_el = box_el.child(soft_list(palette, std::mem::take(&mut rows)));
+            }
             box_el = box_el.child(section_heading(d.clone(), palette));
             last_day = d;
         }
@@ -604,7 +599,7 @@ fn render_commit_rows(
         } else {
             c.short_sha.clone()
         };
-        box_el = box_el.child(
+        rows.push(
             list_row(format!("cm-{idx}"), app.ui.selected_row == idx, palette)
                 .on_click(cx.listener(move |this, _, _, cx| this.navigate(target.clone(), cx)))
                 .child(
@@ -633,7 +628,7 @@ fn render_commit_rows(
                 ),
         );
     }
-    box_el
+    box_el.child(soft_list(palette, rows))
 }
 
 fn render_pager(
@@ -691,7 +686,7 @@ fn branch_name_marks(name: &str, is_default: bool, palette: &Palette) -> Div {
         row = row.child(pill("default", hsla(palette.mute)));
     }
     if is_protected_base(name) {
-        row = row.child(div().text_color(hsla(palette.warn)).child("⛨"));
+        row = row.child(div().text_color(hsla(palette.mute)).child("⛨"));
     }
     row
 }
@@ -721,11 +716,10 @@ fn promote_shortcut_card(
     Some(
         div()
             .id("br-promote-shortcut")
-            .p(px(10.0))
-            .rounded(px(8.0))
-            .bg(hsla(palette.card))
-            .border_1()
-            .border_color(hsla(palette.edge))
+            .px(px(14.0))
+            .py(px(12.0))
+            .rounded(px(anvil_client::look::CARD_RADIUS))
+            .raised(palette)
             .cursor_pointer()
             .flex()
             .flex_row()

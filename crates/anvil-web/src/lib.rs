@@ -9,6 +9,9 @@ pub mod browser;
 pub mod components;
 mod default_branch;
 mod live;
+pub mod marks;
+#[cfg(target_arch = "wasm32")]
+mod scroll;
 pub mod state;
 pub mod views;
 
@@ -30,6 +33,7 @@ pub fn start() {
     };
     root.set_text_content(Some(""));
     mount_to(root, app::App).forget();
+    scroll::follow();
 }
 
 #[cfg(test)]
@@ -123,8 +127,24 @@ mod tests {
                 "--r",
                 "--p",
                 "--c",
+                "--open",
+                "--check",
+                "--lift-a",
+                "--lift-b",
+                "--add-bg",
+                "--add-em",
+                "--del-bg",
+                "--del-em",
+                "--hl",
+                "--kw",
+                "--ty",
+                "--st",
+                "--nu",
+                "--mc",
+                "--raised",
+                "--sunk",
             ]
         );
-        assert_eq!(dark.bg_hex(), "#191b1e");
+        assert_eq!(dark.bg_hex(), "#161616");
     }
 }

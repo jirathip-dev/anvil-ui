@@ -126,36 +126,7 @@ pub fn syntax_runs(
     .collect()
 }
 
-/// Rendering and navigation both come from the same event description as web and GPUI.
-#[derive(Debug, uniffi::Record)]
-pub struct FfiActivityRow {
-    pub detail: String,
-    pub sha: Option<String>,
-    pub issue: Option<u64>,
-    pub pull: Option<u64>,
-    pub check_class: Option<FfiCheckClass>,
-}
-
-#[uniffi::export]
-#[must_use]
-pub fn activity_row(event: crate::models::FfiForgeEvent) -> FfiActivityRow {
-    use anvil_client::Route;
-    let row = anvil_client::describe_event(&core_event(event));
-    let (issue, pull) = match row.target {
-        Some(Route::IssueDetail { number, .. }) => (Some(number), None),
-        Some(Route::PrDetail { number, .. }) => (None, Some(number)),
-        _ => (None, None),
-    };
-    FfiActivityRow {
-        detail: row.detail,
-        sha: row.sha,
-        issue,
-        pull,
-        check_class: row.check_class.map(Into::into),
-    }
-}
-
-fn core_event(event: crate::models::FfiForgeEvent) -> anvil_client::ForgeEvent {
+pub(crate) fn core_event(event: crate::models::FfiForgeEvent) -> anvil_client::ForgeEvent {
     anvil_client::ForgeEvent {
         seq: event.seq,
         ts: event.ts,
@@ -231,13 +202,6 @@ pub fn check_is_active(run: FfiCheckRun, live: bool, now: i64) -> bool {
     anvil_client::presentation::check_active(&run.into(), live, now)
 }
 
-#[uniffi::export]
-#[must_use]
-pub fn check_caption(runs: Vec<FfiCheckRun>) -> String {
-    let checks: Vec<CheckRun> = runs.into_iter().map(Into::into).collect();
-    anvil_client::presentation::check_caption(&checks)
-}
-
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct FfiLabelCaption {
     pub names: String,
@@ -260,14 +224,6 @@ pub fn label_caption(labels: Vec<String>) -> FfiLabelCaption {
 pub fn check_status_note(runs: Option<Vec<FfiCheckRun>>) -> String {
     let checks = runs.map(|items| items.into_iter().map(CheckRun::from).collect::<Vec<_>>());
     anvil_client::presentation::check_note(checks.as_deref())
-}
-
-/// Distinguish a passing result, an active wait, failure and missing evidence.
-#[uniffi::export]
-#[must_use]
-pub fn check_status_tone(runs: Option<Vec<FfiCheckRun>>) -> FfiCheckClass {
-    let checks = runs.map(|items| items.into_iter().map(CheckRun::from).collect::<Vec<_>>());
-    anvil_client::presentation::check_tone(checks.as_deref()).into()
 }
 
 #[derive(Clone, Debug, uniffi::Record)]

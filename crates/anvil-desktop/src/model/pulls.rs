@@ -1,3 +1,5 @@
+use anvil_client::look::{Tone, checks_tone};
+use anvil_client::presentation::check_note;
 use anvil_client::{
     AppState, CheckRun, ClientError, CreatePrRequest, Loadable, PR_TIMELINE_EVENT_LIMIT,
     PrTimelineEntry, PullRequest, UpdatePrRequest,
@@ -132,7 +134,7 @@ impl UiState {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ChecksView<'a> {
     Loading,
-    Unavailable(Option<&'a str>),
+    Unavailable(&'a str),
     Ready(&'a [CheckRun]),
 }
 
@@ -141,10 +143,10 @@ impl<'a> ChecksView<'a> {
         let Some(entry) = entry else {
             return Self::Loading;
         };
-        match entry.data.as_deref() {
-            Some(runs) if entry.error.is_none() && !entry.stale => Self::Ready(runs),
-            _ if entry.loading || (entry.data.is_none() && entry.error.is_none()) => Self::Loading,
-            _ => Self::Unavailable(entry.error.as_deref()),
+        match (entry.data.as_deref(), entry.error.as_deref()) {
+            (Some(runs), None) => Self::Ready(runs),
+            (_, Some(error)) if !entry.loading => Self::Unavailable(error),
+            _ => Self::Loading,
         }
     }
 
@@ -153,6 +155,13 @@ impl<'a> ChecksView<'a> {
             Self::Ready(runs) => Some(runs),
             Self::Loading | Self::Unavailable(_) => None,
         }
+    }
+
+    pub(crate) fn evidence(self) -> (Tone, String) {
+        if self == Self::Loading {
+            return (Tone::Quiet, "loading checks…".to_owned());
+        }
+        (checks_tone(self.runs()), check_note(self.runs()))
     }
 }
 

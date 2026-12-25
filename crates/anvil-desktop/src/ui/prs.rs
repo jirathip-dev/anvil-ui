@@ -1,3 +1,4 @@
+use anvil_client::look::{checks_mark, pull_mark};
 use anvil_client::{
     AppState, CheckRun, IssueComment, MdContext, PrDetailState, PrTimelineKind, PullRequest,
     classify_check_state, group_inline_comments, is_protected_base, sort_checks,
@@ -15,9 +16,10 @@ use super::AnvilApp;
 use super::diffview::{InlineDiffContext, render_diff_files};
 use super::input::{InputTarget, text_field_box};
 use super::markdown::{comment_composer_shell, render_comment_card, render_markdown};
+use super::soft::{WorkRow, mark_icon, soft_list};
 use super::style::{
     Icon, MONO_FONT, bracket_btn, card, check_color, empty_line, error_line, fact, hsla,
-    label_pills, list_row, load_gate, pill, section_heading, signal, state_color,
+    label_pills, load_gate, pill, section_heading, signal, state_color,
 };
 
 #[must_use]
@@ -62,25 +64,20 @@ pub(crate) fn render_prs(
             .into_any_element();
     }
 
-    let mut list = div().flex().flex_col().child(toolbar);
-    for (idx, pr) in visible.iter().enumerate() {
-        let checks = state
-            .repo(repo)
-            .and_then(|r| r.checks.get(&pr.head_sha))
-            .filter(|c| c.error.is_none() && !c.stale)
-            .and_then(|c| c.data.as_deref())
-            .unwrap_or(&[]);
-        list = list.child(render_pr_row(
-            pr,
-            checks,
-            idx == app.ui.selected_row,
-            state.connection == anvil_client::ConnectionState::Live,
-            palette,
-            now_secs,
-            cx,
-        ));
-    }
-    list.into_any_element()
+    let live = state.connection == anvil_client::ConnectionState::Live;
+    let rows = visible.iter().enumerate().map(|(idx, pr)| {
+        let checks = ChecksView::of(state.repo(repo).and_then(|r| r.checks.get(&pr.head_sha)));
+        let checks = checks.runs().unwrap_or(&[]);
+        let selected = idx == app.ui.selected_row;
+        render_pr_row(pr, checks, selected, live, palette, now_secs, cx)
+    });
+    let list = soft_list(palette, rows.collect());
+    div()
+        .flex()
+        .flex_col()
+        .child(toolbar)
+        .child(list)
+        .into_any_element()
 }
 
 fn filter_visible_prs<'a>(prs: &'a [PullRequest], query: &str) -> Vec<&'a PullRequest> {
@@ -121,7 +118,7 @@ fn render_pr_toolbar(
                 "New PR",
                 palette,
                 false,
-                false,
+                true,
                 app.ui.busy.is_some(),
             )
             .on_click(cx.listener(|this, _, _, cx| this.open_pull_editor(None, cx))),
@@ -144,48 +141,26 @@ fn render_pr_toolbar(
         )
 }
 
-fn pull_facts(
-    pr: &PullRequest,
-    checks: &[CheckRun],
-    live: bool,
-    palette: &Palette,
-    now_secs: i64,
-    cx: &mut Context<AnvilApp>,
-) -> Div {
-    let state = pr.display_state();
-    let num = pr.number;
-    let moving = pr.state == "open"
-        && checks
-            .iter()
-            .any(|run| anvil_client::presentation::check_active(run, live, now_secs));
-    super::style::work_facts(state, palette)
-        .when(moving, |el| {
-            el.child(signal(
-                &format!("running-{num}"),
+fn pull_facts(pr: &PullRequest, palette: &Palette) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .min_w(px(0.))
+        .gap(px(12.0))
+        .when_some(pr.issue, |e, n| {
+            e.child(fact(
+                (Icon::Issue, "Linked issue"),
+                format!("#{n}"),
                 hsla(palette.link),
-                true,
-                cx,
             ))
         })
-        .when(!checks.is_empty(), |el| {
-            let tone = anvil_client::presentation::check_tone(Some(checks));
-            el.child(
-                pill(
-                    anvil_client::presentation::check_caption(checks),
-                    check_color(palette, tone),
-                )
-                .flex_shrink_0(),
-            )
-        })
-        .when_some(pr.issue, |e, n| {
-            e.child(fact(Icon::Issue, format!("#{n}"), hsla(palette.link)))
-        })
-        .child(super::style::glyph(Icon::Branch, hsla(palette.mute), 14.))
         .child(
-            div()
-                .min_w(px(0.))
-                .truncate()
-                .child(format!("{} → {}", pr.head_branch, pr.base_branch)),
+            fact(
+                (Icon::Branch, "Source and target branch"),
+                format!("{} → {}", pr.head_branch, pr.base_branch),
+                hsla(palette.mute),
+            )
+            .truncate(),
         )
 }
 
@@ -200,21 +175,17 @@ fn render_pr_row(
 ) -> gpui::Stateful<Div> {
     let repo = pr.repo.clone();
     let num = pr.number;
-    let state = pr.display_state();
-    let body = div()
-        .flex_1()
-        .min_w(px(0.))
-        .flex()
-        .flex_col()
-        .gap(px(4.))
-        .child(super::style::work_title(
-            num,
-            &pr.title,
-            ago(pr.updated_at, now_secs),
-            palette,
-        ))
-        .child(pull_facts(pr, checks, live, palette, now_secs, cx));
-    list_row(format!("pr-row-{num}"), selected, palette)
+    let row = WorkRow {
+        id: format!("pr-row-{num}"),
+        selected,
+        mark: pull_mark(pr.display_state()),
+        number: num,
+        title: &pr.title,
+        age: ago(pr.updated_at, now_secs),
+        checks: checks_mark(checks),
+        running: pr.checks_running(checks, live, now_secs),
+    };
+    row.render(pull_facts(pr, palette), palette, cx)
         .on_click(cx.listener(move |this, _, _, cx| {
             this.navigate(
                 Route::PrDetail {
@@ -226,13 +197,6 @@ fn render_pr_row(
                 cx,
             );
         }))
-        .items_start()
-        .child(div().pt(px(1.)).child(super::style::glyph(
-            anvil_client::presentation::pull_icon(state),
-            state_color(palette, state),
-            18.,
-        )))
-        .child(body)
 }
 
 #[must_use]
@@ -317,9 +281,7 @@ fn render_pr_header(
     } else {
         pr.base_branch.clone()
     };
-    let moving = checks
-        .iter()
-        .any(|r| anvil_client::presentation::check_active(r, live, now_secs));
+    let moving = pr.checks_running(checks, live, now_secs);
     div()
         .flex()
         .flex_col()
@@ -339,7 +301,7 @@ fn render_pr_header(
                 .text_color(hsla(palette.mute))
                 .flex_wrap()
                 .child(fact(
-                    Icon::Branch,
+                    (Icon::Branch, "Source and target branch"),
                     format!("{} → {target}", pr.head_branch),
                     hsla(palette.info),
                 ))
@@ -427,7 +389,7 @@ fn render_pr_conversation(
         .flex_col()
         .gap(px(12.0));
     main_col = main_col
-        .child(render_merge_box(pr, checks.runs(), palette, cx))
+        .child(render_merge_box(pr, checks, palette, cx))
         .child(section_heading("Description", palette));
     if pr.body.trim().is_empty() {
         main_col = main_col.child(empty_line("No description", palette));
@@ -487,7 +449,7 @@ fn render_pr_timeline(
                 ("pushed".to_owned(), Some(sha), hsla(palette.mute))
             }
             PrTimelineKind::Merged { merge_sha } => {
-                ("merged".to_owned(), Some(merge_sha), hsla(palette.merged))
+                ("merged".to_owned(), Some(merge_sha), hsla(palette.ok))
             }
             PrTimelineKind::CheckUpdated { name, state, class } => {
                 (format!("{name} {state}"), None, check_color(palette, class))
@@ -550,7 +512,7 @@ fn render_inline_summary(
             .take(80)
             .collect();
         box_el = box_el.child(
-            card(palette, false)
+            card(palette)
                 .id(SharedString::from(format!("inl-sum-{cid}")))
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -594,7 +556,7 @@ fn render_inline_summary(
 }
 
 fn render_closed_merge_box(pr: &PullRequest, palette: &Palette) -> Div {
-    let mut msg = card(palette, false)
+    let mut msg = card(palette)
         .flex()
         .flex_row()
         .items_center()
@@ -615,22 +577,20 @@ fn render_closed_merge_box(pr: &PullRequest, palette: &Palette) -> Div {
 
 fn render_merge_box(
     pr: &PullRequest,
-    checks: Option<&[CheckRun]>,
+    checks: ChecksView<'_>,
     palette: &Palette,
     cx: &mut Context<AnvilApp>,
 ) -> Div {
+    let (tone, mut note) = checks.evidence();
     if pr.display_state() == "draft" {
-        return div().text_color(hsla(palette.warn)).child(format!(
-            "Draft · Mark ready before merging · {}",
-            anvil_client::presentation::check_note(checks)
-        ));
+        return div()
+            .text_color(hsla(palette.mute))
+            .child(format!("Draft · Mark ready before merging · {note}"));
     }
     if pr.state != "open" {
         return render_closed_merge_box(pr, palette);
     }
     let protected = is_protected_base(&pr.base_branch);
-    let mut note = anvil_client::presentation::check_note(checks);
-    let warn = protected || anvil_client::presentation::check_warning(checks);
     if protected {
         note = format!(
             "{note} · {} is protected. Type the branch name to confirm.",
@@ -638,7 +598,7 @@ fn render_merge_box(
         );
     }
     let head_sha = pr.head_sha.clone();
-    card(palette, warn)
+    card(palette)
         .flex()
         .flex_row()
         .items_center()
@@ -647,24 +607,15 @@ fn render_merge_box(
         .child(
             div()
                 .text_size(px(12.0))
-                .text_color(check_color(
-                    palette,
-                    anvil_client::presentation::check_tone(checks),
-                ))
+                .text_color(hsla(palette.tone(tone)))
                 .child(note),
         )
         .child(
-            bracket_btn(
-                "open-merge-sheet",
-                "merge (m)",
-                palette,
-                false,
-                protected,
-                false,
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.open_merge_sheet(head_sha.clone(), protected, cx);
-            })),
+            bracket_btn("open-merge-sheet", "merge (m)", palette, false, true, false).on_click(
+                cx.listener(move |this, _, _, cx| {
+                    this.open_merge_sheet(head_sha.clone(), protected, cx);
+                }),
+            ),
         )
 }
 
@@ -693,8 +644,8 @@ fn render_pr_composer(
                 "pr-comment-submit",
                 if busy { "posting…" } else { "comment" },
                 palette,
-                can_post,
                 false,
+                true,
                 !can_post,
             )
             .when(can_post, |el| {
@@ -711,7 +662,7 @@ fn render_pr_rail(pr: &PullRequest, palette: &Palette, cx: &mut Context<AnvilApp
         repo: pr.repo.clone(),
         sha: pr.head_sha.clone(),
     };
-    let mut rail = card(palette, false)
+    let mut rail = card(palette)
         .w(px(250.0))
         .flex()
         .flex_col()
@@ -827,11 +778,7 @@ fn render_pr_checks(
         ChecksView::Loading => return empty_line("loading checks…", palette),
         ChecksView::Unavailable(error) => {
             let note = anvil_client::presentation::check_note(None);
-            return error_line(
-                error.map_or_else(|| note.clone(), |e| format!("{note}: {e}")),
-                palette,
-            )
-            .into_any_element();
+            return error_line(format!("{note}: {error}"), palette).into_any_element();
         }
     };
     let sorted = sort_checks(checks);
@@ -925,10 +872,13 @@ fn pr_title(pr: &PullRequest, palette: &Palette, cx: &mut Context<AnvilApp>) -> 
         .flex_wrap()
         .items_center()
         .gap(px(8.0))
-        .child(super::style::glyph(
-            anvil_client::presentation::pull_icon(pr.display_state()),
-            state_color(palette, pr.display_state()),
-            18.,
+        .child(mark_icon(
+            "pr-state",
+            &pull_mark(pr.display_state()),
+            18.0,
+            false,
+            palette,
+            cx,
         ))
         .child(
             div()

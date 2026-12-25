@@ -8,6 +8,8 @@ pub(crate) mod sha256;
 pub(crate) mod updater;
 
 #[cfg(test)]
+mod checks_live_tests;
+#[cfg(test)]
 mod live_tests;
 #[cfg(test)]
 mod pulls_tests;

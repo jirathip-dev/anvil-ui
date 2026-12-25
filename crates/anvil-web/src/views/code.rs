@@ -147,14 +147,16 @@ fn render_tree_body(
             <a class="btn" href=commits_href>"commits"</a>
         </div>
         <Crumbs repo=repo.to_owned() git_ref=current_ref.clone() path=current_path />
-        {parent_href.map(|href| view! {
-            <a class="row" href=href><span class="main"><span class="rt">{icon(Icon::Back)}"Parent directory"</span></span></a>
-        })}
-        {if entries.is_empty() {
-            view! { <div class="empty">"empty directory"</div> }.into_any()
-        } else {
-            entries.into_iter().map(|e| render_tree_entry(repo, &current_ref, e)).collect_view().into_any()
-        }}
+        <div class="soft">
+            {parent_href.map(|href| view! {
+                <a class="row" href=href><span class="main"><span class="rt">{icon(Icon::Back)}"Parent directory"</span></span></a>
+            })}
+            {if entries.is_empty() {
+                view! { <div class="empty">"empty directory"</div> }.into_any()
+            } else {
+                entries.into_iter().map(|e| render_tree_entry(repo, &current_ref, e)).collect_view().into_any()
+            }}
+        </div>
         {readme_view}
     }
     .into_any()

@@ -65,7 +65,7 @@ public struct LanguageStripView: View {
                         }
                         Spacer()
                         if let testPct {
-                            StatePill("prod \(AnvilFormatter.percent(100 - testPct)) / test \(AnvilFormatter.percent(testPct))", tone: .neutral)
+                            StatePill("prod \(AnvilFormatter.percent(100 - testPct)) / test \(AnvilFormatter.percent(testPct))", tone: .quiet)
                         }
                     }
                 }
@@ -133,7 +133,7 @@ public struct StatsView: View {
                                 onNavigate(.tree(repo: repo, refAndPath: report.gitRef))
                             }
                             .anvilMono(12, weight: .semibold)
-                            .buttonStyle(.bordered)
+                            .buttonStyle(.soft)
                         }
                     }
 
@@ -242,7 +242,7 @@ public struct StatsView: View {
                 }
             }
             if let testPct = AnvilFormatter.testCodePercent(loc) {
-                StatePill("test \(AnvilFormatter.percent(testPct)) of code", tone: .ok)
+                StatePill("test \(AnvilFormatter.percent(testPct)) of code", tone: .quiet)
             }
         }
         .anvilCard(palette)
@@ -256,7 +256,7 @@ public struct StatsView: View {
         let checksText: (String, Color) = {
             if checks.total == 0 { return ("none", palette.mute) }
             if checks.failed > 0 { return ("failing \(checks.failed)/\(checks.total)", palette.red) }
-            if checks.pending > 0 { return ("pending \(checks.pending)/\(checks.total)", palette.amber) }
+            if checks.pending > 0 { return ("pending \(checks.pending)/\(checks.total)", palette.checking) }
             return ("passing \(checks.passed)/\(checks.total)", palette.green)
         }()
 

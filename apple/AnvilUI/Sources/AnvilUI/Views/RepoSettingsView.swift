@@ -263,11 +263,7 @@ private struct LabeledField: View {
                 #endif
                 .padding(.horizontal, 10)
                 .padding(.vertical, 8)
-                .background(palette.bg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(palette.edge, lineWidth: 1)
-                )
+                .sunk()
         }
     }
 }

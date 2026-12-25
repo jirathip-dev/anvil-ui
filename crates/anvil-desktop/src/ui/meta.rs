@@ -201,7 +201,7 @@ fn render_line_match(
                 div()
                     .px(px(2.0))
                     .rounded(px(2.0))
-                    .bg(hsla(palette.mark_bg))
+                    .bg(hsla(palette.hl_bg))
                     .text_color(hsla(palette.fg))
                     .child(seg),
             );
@@ -391,10 +391,10 @@ fn render_stats_loc(report: &StatsReport, palette: &Palette) -> Div {
     let loc = &report.stats.loc;
     let total = loc.total_loc.max(1);
     let bar_items = [
-        (ratio_f32(loc.prod_loc, total), palette.accent),
-        (ratio_f32(loc.test_loc, total), palette.ok),
-        (ratio_f32(loc.docs_loc, total), palette.info),
-        (ratio_f32(loc.config_loc, total), palette.warn),
+        (ratio_f32(loc.prod_loc, total), palette.mute),
+        (ratio_f32(loc.test_loc, total), palette.checking),
+        (ratio_f32(loc.docs_loc, total), palette.link),
+        (ratio_f32(loc.config_loc, total), palette.edge),
     ];
     div()
         .flex()
@@ -416,7 +416,7 @@ fn render_stats_loc(report: &StatsReport, palette: &Palette) -> Div {
                 .child(format!("config {}", format_count(loc.config_loc)))
                 .child(pill(
                     format!("test {} of code", format_pct(loc.test_pct)),
-                    hsla(palette.ok),
+                    hsla(palette.mute),
                 )),
         )
 }
@@ -432,7 +432,7 @@ fn render_stats_quality(report: &StatsReport, palette: &Palette) -> Div {
             .ceiling
             .map_or_else(|| "—".to_owned(), |c| format!("{c:.2}"));
         row = row.child(
-            card(palette, false)
+            card(palette)
                 .min_w(px(180.0))
                 .child(
                     div()
@@ -450,7 +450,7 @@ fn render_stats_quality(report: &StatsReport, palette: &Palette) -> Div {
     }
     for b in &gk.baselines {
         row = row.child(
-            card(palette, false)
+            card(palette)
                 .min_w(px(180.0))
                 .child(
                     div()
@@ -639,8 +639,8 @@ fn render_protection_footer(
                 "prot-save",
                 if busy { "saving…" } else { "save" },
                 palette,
-                !busy,
                 false,
+                true,
                 busy,
             )
             .when(!busy, |el| {
@@ -674,7 +674,7 @@ fn render_protection_card(
     cx: &mut Context<AnvilApp>,
 ) -> Div {
     let slot = state.repo(repo).map(|r| &r.protection);
-    let mut box_el = card(palette, false)
+    let mut box_el = card(palette)
         .flex()
         .flex_col()
         .gap(px(10.0))
@@ -757,8 +757,8 @@ fn render_mirror_footer(
             "mirror-push",
             if busy { "pushing…" } else { "push" },
             palette,
-            !busy,
             false,
+            true,
             busy,
         )
         .when(!busy, |el| {
@@ -794,7 +794,7 @@ fn render_mirror_card(
         .as_ref()
         .filter(|e| e.action == BusyAction::MirrorPush);
 
-    let mut box_el = card(palette, false)
+    let mut box_el = card(palette)
         .flex()
         .flex_col()
         .gap(px(10.0))
@@ -840,7 +840,7 @@ fn render_mirror_error(message: &str, palette: &Palette) -> Div {
     let Some(hits) = parse_leak_hits(message) else {
         return error_line(message.to_owned(), palette);
     };
-    let mut box_el = card(palette, true).flex().flex_col().gap(px(4.0)).child(
+    let mut box_el = card(palette).flex().flex_col().gap(px(4.0)).child(
         div()
             .text_size(px(12.0))
             .font_weight(FontWeight::BOLD)
@@ -851,7 +851,7 @@ fn render_mirror_error(message: &str, palette: &Palette) -> Div {
         box_el = box_el.child(
             div()
                 .text_size(px(11.0))
-                .text_color(hsla(palette.warn))
+                .text_color(hsla(palette.bad))
                 .child(format!("• {hit}")),
         );
     }

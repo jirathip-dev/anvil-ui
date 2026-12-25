@@ -36,43 +36,40 @@ public struct RepoDetailView: View {
     }
 
     public var body: some View {
-        VStack(spacing: 0) {
-            sectionBar
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(palette.bg)
-
-            if section == .code, let statsReport = store.repoStatsStrip[repo] {
-                LanguageStripView(report: statsReport) {
-                    tab.wrappedValue = .stats
-                }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 8)
-                .background(palette.bg)
+        Group {
+            switch section {
+            case .code:
+                CodeTreeView(store: store, repo: repo, onNavigate: onNavigate)
+            case .pulls:
+                PullRequestsView(store: store, repo: repo, onNavigate: onNavigate)
+            case .issues:
+                IssuesView(store: store, repo: repo, onNavigate: onNavigate)
+            case .commits:
+                CommitsLogView(store: store, repo: repo, onNavigate: onNavigate)
+            case .branches:
+                BranchesView(store: store, repo: repo, onNavigate: onNavigate)
+            case .stats:
+                StatsView(store: store, repo: repo, onNavigate: onNavigate)
+            case .settings:
+                RepoSettingsView(store: store, repo: repo)
+                    .id(repo)
             }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .softTopBar(palette) {
+            VStack(spacing: 0) {
+                sectionBar
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
 
-            Divider().overlay(palette.line)
-
-            Group {
-                switch section {
-                case .code:
-                    CodeTreeView(store: store, repo: repo, onNavigate: onNavigate)
-                case .pulls:
-                    PullRequestsView(store: store, repo: repo, onNavigate: onNavigate)
-                case .issues:
-                    IssuesView(store: store, repo: repo, onNavigate: onNavigate)
-                case .commits:
-                    CommitsLogView(store: store, repo: repo, onNavigate: onNavigate)
-                case .branches:
-                    BranchesView(store: store, repo: repo, onNavigate: onNavigate)
-                case .stats:
-                    StatsView(store: store, repo: repo, onNavigate: onNavigate)
-                case .settings:
-                    RepoSettingsView(store: store, repo: repo)
-                        .id(repo)
+                if section == .code, let statsReport = store.repoStatsStrip[repo] {
+                    LanguageStripView(report: statsReport) {
+                        tab.wrappedValue = .stats
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 8)
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(palette.bg)
         .navigationTitle(repo)
@@ -130,7 +127,7 @@ public struct RepoDetailView: View {
                         Text(more.contains(section) ? section.title : "More")
                         Image(systemName: "chevron.down").imageScale(.small)
                     }
-                    .foregroundStyle(more.contains(section) ? palette.link : palette.mute)
+                    .foregroundStyle(more.contains(section) ? palette.fg : palette.mute)
                     .frame(minHeight: 44)
                 }
             }
@@ -157,10 +154,10 @@ public struct RepoDetailView: View {
                 if count > 0, !compact { Text("\(count)").monospacedDigit() }
             }
             .font(.subheadline.weight(active ? .semibold : .medium))
-            .foregroundStyle(active ? palette.link : palette.mute)
+            .foregroundStyle(active ? palette.fg : palette.mute)
             .padding(.horizontal, compact ? 7 : 10)
             .padding(.vertical, 7)
-            .background(active ? palette.link.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 9))
+            .background(active ? Color.gray.opacity(0.17) : .clear, in: RoundedRectangle(cornerRadius: 9))
             .frame(minWidth: 44, minHeight: 44)
             .contentShape(Rectangle())
         }

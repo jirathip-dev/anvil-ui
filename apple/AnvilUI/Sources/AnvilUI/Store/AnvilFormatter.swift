@@ -139,35 +139,6 @@ public enum AnvilFormatter {
         return loc.testPct.isFinite ? loc.testPct : nil
     }
 
-    /// Parsed display description and navigation target for one `FfiForgeEvent`.
-    public struct EventDescription: Equatable, Sendable {
-        public enum Target: Equatable, Hashable, Sendable {
-            case issue(repo: String, number: UInt64)
-            case pullRequest(repo: String, number: UInt64)
-        }
-
-        /// Human-readable detail text. Never contains a commit SHA; see `sha`.
-        public let detail: String
-        /// Shortened commit SHA shown after `detail`, rendered monospace by the views.
-        public let sha: String?
-        public let target: Target?
-        public let checkClass: FfiCheckClass?
-
-        public init(detail: String, sha: String? = nil, target: Target?, checkClass: FfiCheckClass?) {
-            self.detail = detail
-            self.sha = sha
-            self.target = target
-            self.checkClass = checkClass
-        }
-    }
-
-    public static func describeEvent(_ event: FfiForgeEvent) -> EventDescription {
-        let row = activityRow(event: event)
-        let target = row.issue.map { EventDescription.Target.issue(repo: event.repo, number: $0) }
-            ?? row.pull.map { EventDescription.Target.pullRequest(repo: event.repo, number: $0) }
-        return EventDescription(detail: row.detail, sha: row.sha, target: target, checkClass: row.checkClass)
-    }
-
     /// Computes latest event timestamp per repo for dashboard sorting (`dist/@/views/repos.js`).
     public static func lastActivityByRepo(_ events: [FfiForgeEvent]) -> [String: Int64] {
         var result: [String: Int64] = [:]

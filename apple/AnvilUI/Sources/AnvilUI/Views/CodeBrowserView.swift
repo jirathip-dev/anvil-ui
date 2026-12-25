@@ -73,7 +73,7 @@ public struct CodeTreeView: View {
                             Label("Log", systemImage: "clock.arrow.circlepath")
                                 .font(.system(size: 12, weight: .semibold))
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.soft)
                     }
 
                     PathBreadcrumbsView(repo: repo, gitRef: tree.gitRef, path: tree.path, leafIsFile: false, onNavigate: onNavigate)
@@ -89,7 +89,7 @@ public struct CodeTreeView: View {
                                 }
                             }
                         }
-                        .anvilCard(palette)
+                        .anvilRows()
                     }
 
                     if let readme = tree.readme {
@@ -247,7 +247,7 @@ public struct CodeBlobView: View {
                                     showSource.toggle()
                                 }
                                 .anvilMono(12, weight: .semibold)
-                                .buttonStyle(.bordered)
+                                .buttonStyle(.soft)
                             }
                         }
 
@@ -275,7 +275,7 @@ public struct CodeBlobView: View {
                                         HStack(alignment: .top, spacing: 10) {
                                             Text("\(lineNo)")
                                                 .anvilMono(11)
-                                                .foregroundStyle(highlighted ? palette.amber : palette.mute)
+                                                .foregroundStyle(highlighted ? palette.fg : palette.mute)
                                                 .frame(minWidth: 40, alignment: .trailing)
                                             Text(palette.source(clean, path: blob.path))
                                                 .anvilMono(12)
@@ -285,12 +285,13 @@ public struct CodeBlobView: View {
                                         }
                                         .padding(.horizontal, 8)
                                         .padding(.vertical, 2)
-                                        .background(highlighted ? palette.amber.opacity(0.18) : Color.clear)
+                                        .background(highlighted ? palette.hit : Color.clear)
                                         .id(lineNo)
                                     }
                                 }
                             }
-                            .anvilCard(palette)
+                            .sharpEdges()
+                            .sourceCard(palette)
                         }
                     }
                 }
@@ -371,5 +372,6 @@ struct PathBreadcrumbsView: View {
                 }
             }
         }
+        .sharpEdges()
     }
 }

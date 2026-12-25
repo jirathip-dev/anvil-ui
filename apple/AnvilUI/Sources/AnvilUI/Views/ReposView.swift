@@ -54,6 +54,7 @@ public struct ReposView: View {
                             }
                         }
                     }
+                    .anvilRows()
                 }
             }
             .padding(16)
@@ -87,8 +88,8 @@ struct RepoSummaryRow: View {
                     if !repo.defaultBranch.isEmpty {
                         InlineFact("arrow.triangle.branch", repo.defaultBranch).foregroundStyle(palette.cyan)
                     }
-                    InlineFact("arrow.triangle.pull", AnvilFormatter.plural(repo.openPrs, "PR"))
-                    InlineFact("circle.circle", AnvilFormatter.plural(repo.openIssues, "issue"))
+                    InlineFact("arrow.triangle.pull", AnvilFormatter.plural(repo.openPrs, "PR")).help("Open pull requests")
+                    InlineFact("circle.circle", AnvilFormatter.plural(repo.openIssues, "issue")).help("Open issues")
                 }
                 .foregroundStyle(palette.mute)
             }

@@ -108,7 +108,7 @@ public struct SearchView: View {
                                     }
                                 }
                             }
-                            .anvilCard(palette)
+                            .anvilRows()
                         }
 
                         if !groupedMatches.isEmpty {

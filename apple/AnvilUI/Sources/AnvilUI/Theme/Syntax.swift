@@ -10,12 +10,12 @@ extension AnvilPalette {
             var span = AttributedString(run.text)
             let color: Color = switch run.role {
             case .plain: fg
-            case .keyword: purple
-            case .typeName: cyan
-            case .literal: green
+            case .keyword: codeKeyword
+            case .typeName: codeType
+            case .literal: codeString
             case .comment: mute
-            case .number: amber
-            case .macro: link
+            case .number: codeNumber
+            case .macro: codeMacro
             }
             span.foregroundColor = color
             if run.emphasized {

@@ -1,6 +1,6 @@
 use anvil_client::{
-    AppState, CheckRun, PromotionStep, SearchKey, SearchResult, classify_check_state,
-    is_protected_base, open_promotion_pr, promotion_pair, sort_checks,
+    AppState, PromotionStep, SearchKey, SearchResult, classify_check_state, is_protected_base,
+    open_promotion_pr, promotion_pair, sort_checks,
 };
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Div, FontWeight, SharedString, div, px};
@@ -9,6 +9,7 @@ use crate::model::config::{DiffMode, SchemeChoice};
 use crate::model::controller::{ActiveSheet, BusyAction};
 use crate::model::fmt::short_sha;
 use crate::model::keys::HELP_ENTRIES;
+use crate::model::pulls::ChecksView;
 use crate::model::route::{PrTab, Route};
 use crate::model::theme::{Palette, RgbaColor};
 
@@ -37,7 +38,7 @@ pub(crate) fn render_sheet(
             ActiveSheet::Promote => render_promote_sheet(app, state, palette, cx),
         }
     };
-    let modal = card(palette, false)
+    let modal = card(palette)
         .p(px(anvil_client::presentation::SHEET_SPACE))
         .id("sheet-card")
         .occlude()
@@ -83,11 +84,11 @@ fn close_prompt(sheet: ActiveSheet, palette: &Palette, cx: &mut Context<AnvilApp
                 .justify_end()
                 .gap(px(10.))
                 .child(
-                    bracket_btn("keep-editing", "Keep editing", palette, true, false, false)
+                    bracket_btn("keep-editing", "Keep editing", palette, false, true, false)
                         .on_click(cx.listener(|this, _, _, cx| this.close_sheet(cx))),
                 )
                 .child(
-                    bracket_btn("discard", label, palette, false, true, false).on_click(
+                    bracket_btn("discard", label, palette, false, false, false).on_click(
                         cx.listener(move |this, _, _, cx| this.close_sheet_if(sheet, cx)),
                     ),
                 ),
@@ -174,7 +175,7 @@ fn render_settings_sheet(
         ))
         .child(
             div().flex().flex_row().justify_end().child(
-                bracket_btn("cfg-reconnect", "reconnect", palette, true, false, false)
+                bracket_btn("cfg-reconnect", "reconnect", palette, false, true, false)
                     .on_click(cx.listener(|this, _, _, cx| this.apply_server_reconnect(cx))),
             ),
         )
@@ -270,7 +271,7 @@ fn render_updates_body(
         UpdateState::Available(update) => render_available_update_row(update, palette, cx),
         UpdateState::Installing { tag, stage } => render_update_row(
             &format!("updating to {tag}: {}", stage.label()),
-            hsla(palette.warn),
+            hsla(palette.mute),
             None,
         ),
         UpdateState::Restarting { tag } => render_update_row(
@@ -319,8 +320,8 @@ fn render_available_update_row(
                         "upd-install",
                         "install & relaunch",
                         palette,
-                        true,
                         false,
+                        true,
                         false,
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -597,7 +598,7 @@ fn render_confirm_field(
         .child(
             div()
                 .text_size(px(12.0))
-                .text_color(hsla(palette.warn))
+                .text_color(hsla(palette.needs_you))
                 .child(prompt),
         )
         .child(
@@ -641,8 +642,8 @@ fn render_merge_actions(
                 "merge-confirm-btn",
                 btn_label,
                 palette,
+                false,
                 can_merge,
-                protected,
                 !can_merge,
             )
             .when(can_merge, |el| {
@@ -668,24 +669,16 @@ fn render_head_moved_actions(palette: &Palette, cx: &mut Context<AnvilApp>) -> D
                 "merge-load-new",
                 "load new commits",
                 palette,
-                true,
                 false,
+                true,
                 false,
             )
             .on_click(cx.listener(|this, _, _, cx| this.load_new_commits(cx))),
         )
 }
 
-fn head_checks<'a>(
-    state: &'a AppState,
-    repo: &str,
-    sha: &str,
-) -> Option<&'a [anvil_client::CheckRun]> {
-    state
-        .repo(repo)
-        .and_then(|r| r.checks.get(sha))
-        .filter(|c| c.error.is_none() && !c.stale)
-        .and_then(|c| c.data.as_deref())
+fn head_checks<'a>(state: &'a AppState, repo: &str, sha: &str) -> ChecksView<'a> {
+    ChecksView::of(state.repo(repo).and_then(|r| r.checks.get(sha)))
 }
 
 fn render_merge_sheet(
@@ -809,7 +802,7 @@ fn render_promote_actions(
                     "promote-go",
                     if busy { "promoting…" } else { "promote" },
                     palette,
-                    can_go,
+                    false,
                     true,
                     !can_go,
                 )
@@ -977,7 +970,7 @@ fn render_promote_progress(
             .child("2/3 opening promotion PR…"),
         PromotionStep::Merge { pr_number } => div()
             .text_size(px(12.0))
-            .text_color(hsla(palette.warn))
+            .text_color(hsla(palette.mute))
             .child(format!("3/3 merging PR #{pr_number}…")),
         PromotionStep::Done {
             pr_number,
@@ -1026,12 +1019,13 @@ fn render_promote_progress(
     }
 }
 
-fn render_checks_preview(checks: Option<&[CheckRun]>, palette: &Palette) -> Div {
-    let Some(checks) = checks.filter(|runs| !runs.is_empty()) else {
+fn render_checks_preview(checks: ChecksView<'_>, palette: &Palette) -> Div {
+    let Some(checks) = checks.runs().filter(|runs| !runs.is_empty()) else {
+        let (tone, note) = checks.evidence();
         return div()
             .text_size(px(11.0))
-            .text_color(hsla(palette.mute))
-            .child(anvil_client::presentation::check_note(checks));
+            .text_color(hsla(palette.tone(tone)))
+            .child(note);
     };
     let sorted = sort_checks(checks);
     let mut box_el = div().flex().flex_col().gap(px(3.0));

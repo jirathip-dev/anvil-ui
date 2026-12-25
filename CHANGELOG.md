@@ -56,6 +56,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- A new look on web, macOS and iPhone. It uses Drover's Graphite greys and state colors in Light and Dark, soft raised
+  cards and buttons, sunken search fields, and one soft pill for the top buttons. The tab bar floats, shrinks while you
+  scroll down and grows back when you scroll up. PR and Activity rows show normal states as one colored icon with a
+  spoken label and a tooltip. Words stay for failed checks and rare events. The commit code moved to the detail page, and
+  so did the actor where that page names them. Amber now only means that something needs you (#98).
 - Prioritize repository work on Web, GPUI and iOS. PR and issue rows show the title, state and the most
   important check or labels. Open a row for the full details. Code and Stats show language information.
   Sheets protect unsaved changes and pending submissions. Markdown preserves nested formatting (#72).

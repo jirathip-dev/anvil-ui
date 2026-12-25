@@ -74,7 +74,10 @@ async fn fetch_route_after_repos(store: &AnvilStore, route: &Route) {
         } => fetch_pr_detail(store, repo, *number, *tab).await,
         Route::Issues { repo, all } => fetch_issues(store, repo, !*all).await,
         Route::IssueNew { .. } => {}
-        Route::IssueDetail { repo, number } => fetch_issue_detail(store, repo, *number).await,
+        Route::IssueDetail { repo, number } => {
+            fetch_issue_detail(store, repo, *number).await;
+            ensure_events(store, Some(repo), anvil_client::PR_TIMELINE_EVENT_LIMIT).await;
+        }
         Route::Search { repo, query } => fetch_search(store, repo.as_deref(), query).await,
         Route::Stats { repo, git_ref } => fetch_stats(store, repo, git_ref.as_deref()).await,
         Route::Settings { repo } => fetch_settings(store, repo).await,

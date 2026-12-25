@@ -90,6 +90,10 @@ final class MockAnvilClient: AnvilFfiClientProtocol, @unchecked Sendable {
     private var _protectionError: FfiError?
 
     var gate: RequestGate?
+    /// Holds the checks of a commit open.
+    var checksGate: RequestGate?
+    var checksError: FfiError?
+    var checkState = "pass"
     /// Holds only the capability check open.
     var supportGate: RequestGate?
     /// Branches that moved since the screens loaded them.
@@ -452,7 +456,10 @@ final class MockAnvilClient: AnvilFfiClientProtocol, @unchecked Sendable {
     }
 
     func listChecks(repo: String, sha: String) async throws -> [FfiCheckRun] {
-        [FfiCheckRun(repo: repo, sha: sha, name: "ci", state: "pass", summary: "ok", updatedAt: 1_700_000_100)]
+        countLoad("checks:\(sha)")
+        await checksGate?.pass()
+        if let checksError { throw checksError }
+        return [FfiCheckRun(repo: repo, sha: sha, name: "ci", state: checkState, summary: "ok", updatedAt: 1_700_000_100)]
     }
 
     func getProtection(repo: String) async throws -> FfiBranchProtection {

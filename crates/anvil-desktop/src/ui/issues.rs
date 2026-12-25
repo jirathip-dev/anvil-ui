@@ -1,3 +1,4 @@
+use anvil_client::look::{issue_mark, issue_opener};
 use anvil_client::{AppState, Issue, IssueDetailState, MdContext};
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Div, FontWeight, div, px};
@@ -14,9 +15,9 @@ use super::input::{InputTarget, text_field_box};
 use super::markdown::{
     comment_composer_shell, render_comment_card, render_markdown, render_md_composer,
 };
+use super::soft::{WorkRow, mark_icon, soft_list};
 use super::style::{
-    Icon, bracket_btn, empty_line, error_line, hsla, label_pills, list_row, load_gate, pill,
-    section_heading, state_color,
+    bracket_btn, empty_line, error_line, hsla, label_pills, load_gate, pill, section_heading,
 };
 
 #[must_use]
@@ -65,17 +66,16 @@ pub(crate) fn render_issues(
             .into_any_element();
     }
 
-    let mut list = div().flex().flex_col().child(toolbar);
-    for (idx, issue) in visible.iter().enumerate() {
-        list = list.child(render_issue_row(
-            issue,
-            idx == app.ui.selected_row,
-            palette,
-            now_secs,
-            cx,
-        ));
-    }
-    list.into_any_element()
+    let rows = visible.iter().enumerate().map(|(idx, issue)| {
+        render_issue_row(issue, idx == app.ui.selected_row, palette, now_secs, cx)
+    });
+    let list = soft_list(palette, rows.collect());
+    div()
+        .flex()
+        .flex_col()
+        .child(toolbar)
+        .child(list)
+        .into_any_element()
 }
 
 fn render_issues_toolbar(
@@ -139,7 +139,7 @@ fn render_issues_filter_buttons(
                 .on_click(cx.listener(move |this, _, _, cx| this.navigate(all_route.clone(), cx))),
         )
         .child(
-            bracket_btn("iss-new", "new", palette, false, false, false)
+            bracket_btn("iss-new", "new", palette, false, true, false)
                 .on_click(cx.listener(move |this, _, _, cx| this.navigate(new_route.clone(), cx))),
         )
 }
@@ -155,38 +155,25 @@ fn render_issue_row(
         repo: issue.repo.clone(),
         number: issue.number,
     };
-    let mark = if issue.state == "closed" {
-        Icon::Check
-    } else {
-        Icon::Issue
-    };
     let labels = anvil_client::presentation::label_caption(&issue.labels);
-    let body = div()
+    let row = WorkRow {
+        id: format!("iss-row-{}", issue.number),
+        selected,
+        mark: issue_mark(&issue.state),
+        number: issue.number,
+        title: &issue.title,
+        age: ago(issue.updated_at, now_secs),
+        checks: None,
+        running: false,
+    };
+    let facts = div()
         .flex()
-        .flex_col()
-        .gap(px(4.))
         .min_w(px(0.))
-        .flex_1()
-        .child(super::style::work_title(
-            issue.number,
-            &issue.title,
-            ago(issue.updated_at, now_secs),
-            palette,
-        ))
-        .child(
-            super::style::work_facts(&issue.state, palette)
-                .child(div().truncate().min_w(px(0.)).child(labels.names))
-                .children(labels.more.map(|count| div().flex_none().child(count))),
-        );
-    list_row(format!("iss-row-{}", issue.number), selected, palette)
+        .gap(px(12.0))
+        .child(div().truncate().min_w(px(0.)).child(labels.names))
+        .children(labels.more.map(|count| div().flex_none().child(count)));
+    row.render(facts, palette, cx)
         .on_click(cx.listener(move |this, _, _, cx| this.navigate(target.clone(), cx)))
-        .items_start()
-        .child(div().pt(px(1.)).child(super::style::glyph(
-            mark,
-            state_color(palette, &issue.state),
-            18.,
-        )))
-        .child(body)
 }
 
 pub(super) fn issue_md_ctx(state: &AppState, repo: &str) -> MdContext {
@@ -281,8 +268,8 @@ fn render_issue_new_actions(
                 "new-iss-create",
                 if busy { "creating…" } else { "create" },
                 palette,
-                can_submit,
                 false,
+                true,
                 !can_submit,
             )
             .when(can_submit, |el| {
@@ -315,7 +302,10 @@ pub(crate) fn render_issue_detail(
     };
 
     let md_ctx = issue_md_ctx(state, repo);
-    let header = render_issue_header(app, issue, palette, now_secs, cx);
+    let opener = state
+        .events_for(Some(repo), anvil_client::PR_TIMELINE_EVENT_LIMIT)
+        .and_then(|events| issue_opener(events.data.as_deref()?, number));
+    let header = render_issue_header(app, issue, opener, palette, now_secs, cx);
     let body = if app.ui.editing_issue {
         render_issue_edit_form(app, issue, &md_ctx, palette, cx)
     } else {
@@ -332,7 +322,8 @@ pub(crate) fn render_issue_detail(
         .into_any_element()
 }
 
-fn issue_title(issue: &Issue, palette: &Palette) -> Div {
+fn issue_title(issue: &Issue, palette: &Palette, cx: &gpui::App) -> Div {
+    let mark = issue_mark(&issue.state);
     div()
         .flex()
         .flex_row()
@@ -341,11 +332,7 @@ fn issue_title(issue: &Issue, palette: &Palette) -> Div {
         .gap(px(8.0))
         .min_w(px(0.))
         .flex_1()
-        .child(super::style::glyph(
-            Icon::Issue,
-            state_color(palette, &issue.state),
-            18.,
-        ))
+        .child(mark_icon("issue-state", &mark, 18.0, false, palette, cx))
         .child(
             div()
                 .font_weight(FontWeight::BOLD)
@@ -360,15 +347,13 @@ fn issue_title(issue: &Issue, palette: &Palette) -> Div {
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(issue.title.clone()),
         )
-        .child(pill(
-            issue.state.clone(),
-            state_color(palette, &issue.state),
-        ))
+        .child(pill(issue.state.clone(), hsla(palette.tone(mark.tone))))
 }
 
 fn render_issue_header(
     app: &AnvilApp,
     issue: &Issue,
+    opener: Option<String>,
     palette: &Palette,
     now_secs: i64,
     cx: &mut Context<AnvilApp>,
@@ -387,7 +372,7 @@ fn render_issue_header(
                 .items_center()
                 .justify_between()
                 .gap(px(12.0))
-                .child(issue_title(issue, palette))
+                .child(issue_title(issue, palette, cx))
                 .child(render_issue_header_actions(app, issue, palette, cx)),
         )
         .child(
@@ -400,6 +385,7 @@ fn render_issue_header(
                 .text_size(px(12.0))
                 .text_color(hsla(palette.mute))
                 .child(format!("opened {}", ago(issue.created_at, now_secs)))
+                .children(opener.map(|actor| format!("by {actor}")))
                 .when_some(issue.closed_at, |el, ts| {
                     el.child(format!("closed {}", ago(ts, now_secs)))
                 })
@@ -531,8 +517,8 @@ fn render_issue_edit_actions(
                 "iss-edit-save",
                 if busy { "saving…" } else { "save" },
                 palette,
-                can_save,
                 false,
+                true,
                 !can_save,
             )
             .when(can_save, |el| {
@@ -636,8 +622,8 @@ fn render_issue_composer(
                     "iss-post",
                     if busy { "posting…" } else { "comment" },
                     palette,
-                    !busy && has_text,
                     false,
+                    true,
                     busy || !has_text,
                 )
                 .when(!busy && has_text, |el| {

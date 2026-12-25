@@ -27,6 +27,12 @@ impl PullRequest {
         self.display_state() == "open"
     }
 
+    /// Is a check on this pull request running now? A closed or merged one is never waiting for checks.
+    #[must_use]
+    pub fn checks_running(&self, runs: &[CheckRun], live: bool, now: i64) -> bool {
+        self.state == "open" && runs.iter().any(|run| check_active(run, live, now))
+    }
+
     pub(crate) fn require_head(&self, expected_head: &str) -> Result<(), ClientError> {
         if expected_head.is_empty() {
             return Err(ClientError::InvalidInput {
@@ -171,12 +177,6 @@ fn pr_title_error() -> ClientError {
     }
 }
 
-/// A successful empty response is neutral. Unknown, failed or pending evidence needs attention.
-#[must_use]
-pub fn check_warning(runs: Option<&[CheckRun]>) -> bool {
-    runs.is_none_or(|items| !items.is_empty() && check_tone(runs) != CheckClass::Ok)
-}
-
 /// Lead with the most important check result. Never infer success from an empty list.
 #[must_use]
 pub fn check_caption(runs: &[CheckRun]) -> String {
@@ -210,17 +210,6 @@ pub fn label_caption(labels: &[String]) -> LabelCaption {
             names: labels.join(" · "),
             more: None,
         },
-    }
-}
-
-#[must_use]
-pub fn pull_icon(state: &str) -> crate::icons::Icon {
-    use crate::icons::Icon;
-    match state {
-        "merged" => Icon::Merge,
-        "draft" => Icon::Edit,
-        "closed" => Icon::Close,
-        _ => Icon::Pull,
     }
 }
 
@@ -266,14 +255,6 @@ mod tests {
             }
         );
         assert_eq!(label_caption(&labels[..2]).more, None);
-        assert_eq!(
-            pull_icon(pull_state("merged", true)),
-            crate::icons::Icon::Merge
-        );
-        assert_eq!(
-            pull_icon(pull_state("open", true)),
-            crate::icons::Icon::Edit
-        );
     }
 
     #[test]
@@ -381,9 +362,6 @@ mod tests {
             check_caption(&[run.clone(), failed.clone(), passed.clone()]),
             "1 failed"
         );
-        assert!(check_warning(None));
-        assert!(!check_warning(Some(&[])));
-        assert!(check_warning(Some(std::slice::from_ref(&run))));
         assert_eq!(check_tone(None), CheckClass::Other);
         assert_eq!(check_tone(Some(&[])), CheckClass::Other);
         assert_eq!(
@@ -435,5 +413,22 @@ mod tests {
             assert!(!check_active(&run, false, 112));
             assert!(!check_active(&run, true, 99));
         }
+    }
+
+    #[test]
+    fn checks_only_run_on_an_open_pull_request() -> Result<(), serde_json::Error> {
+        let runs = [serde_json::from_value::<CheckRun>(serde_json::json!({
+            "repo": "demo", "sha": "a", "name": "build", "state": "running", "updated_at": 100
+        }))?];
+        for (state, running) in [("open", true), ("closed", false), ("merged", false)] {
+            let pr: PullRequest = serde_json::from_value(serde_json::json!({
+                "repo": "demo", "number": 1, "title": "x", "state": state,
+                "head_branch": "a", "base_branch": "b", "head_sha": "a",
+                "created_at": 1, "updated_at": 1
+            }))?;
+            assert_eq!(pr.checks_running(&runs, true, 112), running, "{state}");
+            assert!(!pr.checks_running(&runs, false, 112));
+        }
+        Ok(())
     }
 }

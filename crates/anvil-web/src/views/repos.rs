@@ -77,7 +77,7 @@ fn render_repos_list(
     if filtered.is_empty() {
         return view! { <div class="empty">"no matching repositories"</div> }.into_any();
     }
-    filtered
+    let rows = filtered
         .into_iter()
         .map(|r| {
             let href = Route::repo_home(&r.name, has_browse).to_href();
@@ -96,6 +96,6 @@ fn render_repos_list(
                 </a>
             }
         })
-        .collect_view()
-        .into_any()
+        .collect_view();
+    view! { <div class="soft">{rows}</div> }.into_any()
 }

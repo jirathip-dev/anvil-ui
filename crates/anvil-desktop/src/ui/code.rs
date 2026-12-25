@@ -9,8 +9,10 @@ use crate::model::theme::Palette;
 
 use super::AnvilApp;
 use super::markdown::render_markdown;
+use super::soft::soft_list;
 use super::style::{
-    MONO_FONT, bracket_btn, card, empty_line, hsla, list_row, load_gate, styled_code_line,
+    Icon, MONO_FONT, bracket_btn, card, empty_line, glyph, hsla, list_row, load_gate,
+    styled_code_line,
 };
 
 #[must_use]
@@ -114,6 +116,54 @@ fn render_tree_header(
         )
 }
 
+fn tree_row(
+    idx: usize,
+    item: &anvil_client::TreeEntry,
+    selected: bool,
+    palette: &Palette,
+) -> gpui::Stateful<Div> {
+    let is_dir = item.kind == "tree";
+    let label = if is_dir {
+        format!("{}/", item.name)
+    } else {
+        item.name.clone()
+    };
+    let (icon, tint) = match item.kind.as_str() {
+        "tree" => (Icon::Folder, palette.link),
+        "commit" => (Icon::Commit, palette.info),
+        _ => (Icon::File, palette.mute),
+    };
+    let right = match item.kind.as_str() {
+        "blob" => item.size.map_or_else(String::new, format_size),
+        "commit" => short_sha(&item.sha),
+        _ => String::new(),
+    };
+    let color = if item.kind == "commit" {
+        palette.info
+    } else {
+        palette.mute
+    };
+    list_row(format!("te-{idx}"), selected, palette)
+        .child(
+            div()
+                .flex()
+                .flex_1()
+                .items_center()
+                .gap(px(8.0))
+                .text_size(px(13.0))
+                .when(is_dir, |el| el.font_weight(FontWeight::SEMIBOLD))
+                .child(glyph(icon, hsla(tint), 16.0))
+                .child(label),
+        )
+        .child(
+            div()
+                .text_size(px(11.0))
+                .text_color(hsla(color))
+                .when(item.kind == "commit", |el| el.font_family(MONO_FONT))
+                .child(right),
+        )
+}
+
 fn render_tree_entries(
     app: &AnvilApp,
     repo: &str,
@@ -130,47 +180,23 @@ fn render_tree_entries(
             .cmp(&u8::from(b.kind != "tree"))
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });
-    let mut list = div().flex().flex_col();
+    let mut rows = Vec::new();
     for (idx, item) in entries.iter().enumerate() {
-        let is_dir = item.kind == "tree";
-        let label = if is_dir {
-            format!("▸ {}/", item.name)
-        } else {
-            item.name.clone()
-        };
-        let right = match item.kind.as_str() {
-            "blob" => item.size.map_or_else(String::new, format_size),
-            "commit" => short_sha(&item.sha),
-            _ => String::new(),
-        };
-        let color = if item.kind == "commit" {
-            palette.info
-        } else {
-            palette.mute
-        };
-        let row = list_row(format!("te-{idx}"), app.ui.selected_row == idx, palette)
-            .child(div().text_size(px(13.0)).child(label))
-            .child(
-                div()
-                    .text_size(px(11.0))
-                    .text_color(hsla(color))
-                    .when(item.kind == "commit", |el| el.font_family(MONO_FONT))
-                    .child(right),
-            );
+        let row = tree_row(idx, item, app.ui.selected_row == idx, palette);
         if item.kind == "commit" {
-            list = list.child(row);
+            rows.push(row);
         } else {
-            let target = if is_dir {
+            let target = if item.kind == "tree" {
                 Route::tree(repo, &tree.git_ref, &item.path)
             } else {
                 Route::blob(repo, &tree.git_ref, &item.path, None)
             };
-            list = list.child(
+            rows.push(
                 row.on_click(cx.listener(move |this, _, _, cx| this.navigate(target.clone(), cx))),
             );
         }
     }
-    list.into_any_element()
+    soft_list(palette, rows).into_any_element()
 }
 
 fn render_tree_readme(
@@ -194,7 +220,7 @@ fn render_tree_readme(
         ..MdContext::default()
     }
     .at_commit(&tree.commit);
-    card(palette, false)
+    card(palette)
         .mt(px(8.0))
         .flex()
         .flex_col()
@@ -343,7 +369,7 @@ fn render_blob_body(
             ..MdContext::default()
         }
         .at_commit(&blob.commit);
-        return card(palette, false)
+        return card(palette)
             .child(render_markdown(content, &md_ctx, palette, "blob-md", cx))
             .into_any_element();
     }
@@ -362,9 +388,9 @@ fn render_blob_code_lines(
     let trimmed = content.strip_suffix('\n').unwrap_or(content);
     let mut table = div()
         .w_full()
-        .rounded(px(8.0))
+        .rounded(px(anvil_client::look::CONTROL_RADIUS))
         .border_1()
-        .border_color(hsla(palette.edge))
+        .border_color(hsla(palette.line))
         .bg(hsla(palette.bg))
         .py(px(6.0))
         .font_family(MONO_FONT)

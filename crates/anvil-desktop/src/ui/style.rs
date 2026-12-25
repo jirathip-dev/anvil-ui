@@ -1,4 +1,5 @@
 pub(crate) use anvil_client::icons::Icon;
+use anvil_client::look::{self, state_tone};
 use anvil_client::{CheckClass, Loadable};
 use anvil_client::{icons, presentation};
 use gpui::prelude::*;
@@ -8,6 +9,8 @@ use gpui::{
 
 use crate::model::highlight::{HighlightSpan, TokenKind};
 use crate::model::theme::{Palette, RgbaColor};
+
+use super::soft::Soft;
 
 pub(crate) const UI_FONT: &str = ".SystemUIFont";
 
@@ -72,22 +75,12 @@ pub(crate) fn styled_code_line(
 
 #[must_use]
 pub(crate) fn check_color(palette: &Palette, class: CheckClass) -> Hsla {
-    match class {
-        CheckClass::Ok => hsla(palette.ok),
-        CheckClass::Warn => hsla(palette.warn),
-        CheckClass::Bad => hsla(palette.bad),
-        CheckClass::Other => hsla(palette.mute),
-    }
+    hsla(palette.tone(class.into()))
 }
 
 #[must_use]
 pub(crate) fn state_color(palette: &Palette, state: &str) -> Hsla {
-    match state {
-        "open" => hsla(palette.ok),
-        "merged" => hsla(palette.merged),
-        "closed" => hsla(palette.bad),
-        _ => hsla(palette.mute),
-    }
+    hsla(palette.tone(state_tone(state)))
 }
 
 #[must_use]
@@ -145,7 +138,6 @@ pub(crate) fn tool(
     name: &'static str,
     palette: &Palette,
 ) -> gpui::Stateful<Div> {
-    let hover = hsla(palette.card);
     div()
         .flex()
         .flex_row()
@@ -156,12 +148,19 @@ pub(crate) fn tool(
         .justify_center()
         .cursor_pointer()
         .child(glyph(icon, hsla(palette.fg), 17.0))
-        .hover(move |v| v.bg(hover))
+        .hover(Soft::veiled)
         .aria_label(name)
-        .tooltip(move |_, cx| cx.new(|_| Tip(name)).into())
+        .tooltip(tooltip(name))
 }
 
-struct Tip(&'static str);
+pub(crate) fn tooltip(
+    text: impl Into<SharedString>,
+) -> impl Fn(&mut gpui::Window, &mut gpui::App) -> gpui::AnyView {
+    let text = text.into();
+    move |_, cx| cx.new(|_| Tip(text.clone())).into()
+}
+
+struct Tip(SharedString);
 
 impl gpui::Render for Tip {
     fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
@@ -172,7 +171,7 @@ impl gpui::Render for Tip {
             .bg(gpui::black())
             .text_color(gpui::white())
             .text_size(px(12.))
-            .child(self.0)
+            .child(self.0.clone())
     }
 }
 
@@ -182,25 +181,20 @@ pub(crate) fn bracket_btn(
     label: impl Into<String>,
     palette: &Palette,
     active: bool,
-    warn: bool,
+    primary: bool,
     disabled: bool,
 ) -> gpui::Stateful<Div> {
+    let filled = primary && !disabled;
     let fg = if disabled {
         hsla(palette.mute)
+    } else if filled {
+        hsla(palette.bg)
     } else if active {
         hsla(palette.link)
-    } else if warn {
-        hsla(palette.warn)
     } else {
         hsla(palette.accent)
     };
-    let bg = if active {
-        hsla(palette.link.with_alpha(0x20))
-    } else {
-        hsla(RgbaColor::rgba(0, 0))
-    };
     let text = label.into();
-    let hover = hsla(palette.card);
     let icon = match text.to_ascii_lowercase().as_str() {
         "new" | "new issue" | "new pr" => Some(Icon::Plus),
         "edit" => Some(Icon::Edit),
@@ -218,14 +212,16 @@ pub(crate) fn bracket_btn(
         .gap(px(5.))
         .items_center()
         .id(id.into())
-        .px(px(6.0))
-        .py(px(3.0))
-        .rounded(px(4.0))
-        .bg(bg)
+        .px(px(10.0))
+        .py(px(5.0))
+        .rounded(px(look::CONTROL_RADIUS))
+        .raised(palette)
+        .when(active && !filled, |el| el.pressed(palette))
+        .when(filled, |el| el.bg(hsla(palette.fg)))
         .text_color(fg)
         .text_size(px(12.0))
         .when(!disabled, |el| {
-            el.cursor_pointer().hover(move |v| v.bg(hover))
+            el.cursor_pointer().hover(|el| el.opacity(0.88))
         })
         .when_some(icon, |el, icon| el.child(glyph(icon, fg, 14.0)))
         .child(text)
@@ -268,14 +264,12 @@ pub(crate) fn section_heading(title: impl Into<SharedString>, palette: &Palette)
 }
 
 #[must_use]
-pub(crate) fn card(palette: &Palette, warn: bool) -> Div {
-    let border = if warn { palette.warn } else { palette.edge };
+pub(crate) fn card(palette: &Palette) -> Div {
     div()
-        .p(px(12.0))
-        .rounded(px(8.0))
-        .bg(hsla(palette.card))
-        .border_1()
-        .border_color(hsla(border))
+        .px(px(14.0))
+        .py(px(12.0))
+        .rounded(px(look::CARD_RADIUS))
+        .raised(palette)
 }
 
 #[must_use]
@@ -344,20 +338,21 @@ pub(crate) fn list_row(
     selected: bool,
     palette: &Palette,
 ) -> gpui::Stateful<Div> {
-    let bg = if selected {
-        hsla(palette.link.with_alpha(0x18))
+    let (bg, line) = if selected {
+        (palette.link.with_alpha(0x18), RgbaColor::rgba(0, 0))
     } else {
-        hsla(RgbaColor::rgba(0, 0))
+        (RgbaColor::rgba(0, 0), palette.line)
     };
     div()
         .id(id.into())
         .w_full()
+        .when(selected, |row| row.rounded(px(look::CONTROL_RADIUS)))
         .min_h(px(44.0))
         .px(px(presentation::INLINE_SPACE))
         .py(px(presentation::ROW_SPACE))
-        .bg(bg)
+        .bg(hsla(bg))
         .border_b_1()
-        .border_color(hsla(palette.line))
+        .border_color(hsla(line))
         .flex()
         .flex_row()
         .items_center()
@@ -370,54 +365,19 @@ pub(crate) fn list_row(
 pub(crate) fn label_pills(labels: &[String], palette: &Palette) -> Div {
     let mut row = div().flex().flex_row().flex_wrap().gap(px(4.0));
     for label in labels {
-        row = row.child(pill(label.clone(), hsla(palette.merged)));
+        row = row.child(pill(label.clone(), hsla(palette.info)));
     }
     row
 }
 
-pub(crate) fn work_title(number: u64, title: &str, age: String, palette: &Palette) -> Div {
+pub(crate) fn fact(
+    (icon, tip): (Icon, &'static str),
+    label: impl Into<SharedString>,
+    color: Hsla,
+) -> gpui::Stateful<Div> {
     div()
-        .flex()
-        .items_center()
-        .gap(px(presentation::INLINE_SPACE))
-        .text_size(px(14.))
-        .text_color(hsla(palette.fg))
-        .child(
-            div()
-                .font_weight(FontWeight::BOLD)
-                .flex_shrink_0()
-                .child(format!("#{number}")),
-        )
-        .child(
-            div()
-                .min_w(px(0.))
-                .flex_1()
-                .truncate()
-                .child(title.to_owned()),
-        )
-        .child(
-            div()
-                .flex_shrink_0()
-                .text_color(hsla(palette.mute))
-                .text_size(px(12.))
-                .child(age),
-        )
-}
-
-pub(crate) fn work_facts(state: &str, palette: &Palette) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .min_w(px(0.))
-        .gap(px(presentation::ROW_SPACE))
-        .text_size(px(12.))
-        .text_color(hsla(palette.mute))
-        .overflow_hidden()
-        .child(pill(state.to_owned(), state_color(palette, state)).flex_shrink_0())
-}
-
-pub(crate) fn fact(icon: Icon, label: impl Into<SharedString>, color: Hsla) -> Div {
-    div()
+        .id(tip)
+        .tooltip(tooltip(tip))
         .flex()
         .flex_row()
         .min_w(px(0.))

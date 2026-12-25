@@ -233,7 +233,7 @@ fn fields(
                 content = content.child(
                     div()
                         .text_size(px(12.0))
-                        .text_color(hsla(palette.warn))
+                        .text_color(hsla(palette.mute))
                         .child(e.to_string()),
                 );
             }
@@ -294,15 +294,8 @@ pub(super) fn render(
                         .on_click(cx.listener(|this, _, _, cx| this.close_sheet(cx))),
                 )
                 .child(
-                    bracket_btn(
-                        "save-pull",
-                        action,
-                        palette,
-                        allowed && !busy,
-                        false,
-                        !allowed || busy,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| this.save_pull_editor(cx))),
+                    bracket_btn("save-pull", action, palette, false, true, !allowed || busy)
+                        .on_click(cx.listener(|this, _, _, cx| this.save_pull_editor(cx))),
                 ),
         )
         .into_any_element()

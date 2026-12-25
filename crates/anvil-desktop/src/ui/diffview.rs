@@ -50,9 +50,8 @@ pub(crate) fn render_diff_files(
         .child(render_diff_header(files, mode, palette, cx));
     if truncated {
         root = root.child(
-            card(palette, true)
+            card(palette)
                 .text_size(px(12.0))
-                .text_color(hsla(palette.warn))
                 .child("diff truncated by the server"),
         );
     }
@@ -146,12 +145,12 @@ fn render_file_section(
     let force_open = inline.is_some_and(|ctx| file_has_target_comment(file, ctx));
     let is_open = app.ui.is_diff_file_open(&file.path, lines, force_open);
     let border = if app.ui.selected_file == idx {
-        palette.accent
+        palette.mute
     } else {
-        palette.edge
+        palette.line
     };
     let mut section = div()
-        .rounded(px(8.0))
+        .rounded(px(anvil_client::look::CONTROL_RADIUS))
         .overflow_hidden()
         .border_1()
         .border_color(hsla(border))
@@ -644,7 +643,7 @@ fn render_inline_composer(
         "comment on {}:{}  (⌘↵ to send)",
         anchor.file_path, anchor.line
     );
-    let mut box_el = card(palette, false)
+    let mut box_el = card(palette)
         .mx(px(12.0))
         .my(px(6.0))
         .flex()
@@ -701,7 +700,7 @@ fn render_inline_composer_actions(
             )),
         )
         .child(
-            bracket_btn("lc-send", "comment", palette, false, false, busy).on_click(cx.listener(
+            bracket_btn("lc-send", "comment", palette, false, true, busy).on_click(cx.listener(
                 move |this, _, _, cx| {
                     this.submit_inline_comment(
                         repo.clone(),

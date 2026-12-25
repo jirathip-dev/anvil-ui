@@ -251,10 +251,11 @@ fn HeaderBar() -> impl IntoView {
                     }
                 }}
             </div>
+            <span class="tools">
             {move || {
                 let (cls, title) = match ctx.conn.get() {
                     ConnectionState::Live => ("live", "Live"),
-                    ConnectionState::Reconnecting => ("retry", "Reconnecting"),
+                    ConnectionState::Reconnecting => ("", "Reconnecting"),
                     ConnectionState::Offline => ("down", "Offline"),
                     ConnectionState::Off => ("", "Paused"),
                 };
@@ -267,6 +268,7 @@ fn HeaderBar() -> impl IntoView {
             }}
             <button class="tool" type="button" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts" on:click=move |_| ctx.sheet.set(Some(ActiveSheet::Help))>{icon(Icon::Help)}</button>
             <button class="tool" type="button" title="Preferences" aria-label="Preferences" on:click=move |_| ctx.sheet.set(Some(ActiveSheet::Settings))>{icon(Icon::Preferences)}</button>
+            </span>
         </header>
         {move || {
             let wr = ctx.web_route.get();
@@ -374,7 +376,7 @@ fn NavTab(
     badge: Option<u64>,
 ) -> impl IntoView {
     view! {
-        <a href=href class:on=active aria-current=active.then_some("page")>
+        <a href=href title=label class:on=active aria-current=active.then_some("page")>
             {icon(glyph)}
             <span class="t">{label}</span>
             {badge.map(|n| view! { <span class="n">{format!(" {n}")}</span> })}

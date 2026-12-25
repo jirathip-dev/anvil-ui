@@ -1,16 +1,16 @@
-use anvil_client::{AppState, EventDescription, ForgeEvent, SAVED_LIST_NOTE};
+use anvil_client::look::{Tone, event_row};
+use anvil_client::{AppState, ForgeEvent, SAVED_LIST_NOTE};
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Div, FontWeight, Hsla, div, px};
+use gpui::{AnyElement, Context, Div, FontWeight, div, px};
 
-use crate::model::fmt::{ago, describe_event, filter_matches, plural};
+use crate::model::fmt::{ago, filter_matches, plural};
 use crate::model::route::Route;
 use crate::model::theme::Palette;
 
 use super::AnvilApp;
 use super::input::{InputTarget, text_field_box};
-use super::style::{
-    Icon, MONO_FONT, check_color, empty_line, error_line, fact, hsla, list_row, load_gate,
-};
+use super::soft::{mark_slot, mark_words, soft_list};
+use super::style::{Icon, empty_line, error_line, fact, hsla, list_row, load_gate};
 
 fn sorted_repos(
     state: &AppState,
@@ -79,20 +79,13 @@ pub(crate) fn render_repos(
             .child(empty_line("no repos", palette))
             .into_any_element();
     }
-    for (idx, repo) in filtered.iter().enumerate() {
+    let rows = filtered.iter().enumerate().map(|(idx, repo)| {
         let ts = activity.get(&repo.name).copied();
-        root = root.child(render_repo_row(
-            repo,
-            idx == app.ui.selected_row,
-            idx,
-            has_browse,
-            ts,
-            palette,
-            now_secs,
-            cx,
-        ));
-    }
-    root.into_any_element()
+        let selected = idx == app.ui.selected_row;
+        render_repo_row(repo, selected, idx, has_browse, ts, palette, now_secs, cx)
+    });
+    root.child(soft_list(palette, rows.collect()))
+        .into_any_element()
 }
 
 #[allow(
@@ -132,18 +125,18 @@ fn render_repo_row(
                         .gap(px(12.))
                         .when(!repo.default_branch.is_empty(), |e| {
                             e.child(fact(
-                                Icon::Branch,
+                                (Icon::Branch, "Default branch"),
                                 repo.default_branch.clone(),
                                 hsla(palette.info),
                             ))
                         })
                         .child(fact(
-                            Icon::Pull,
+                            (Icon::Pull, "Open pull requests"),
                             plural(repo.open_prs, "PR"),
                             hsla(palette.mute),
                         ))
                         .child(fact(
-                            Icon::Issue,
+                            (Icon::Issue, "Open issues"),
                             plural(repo.open_issues, "issue"),
                             hsla(palette.mute),
                         )),
@@ -157,28 +150,52 @@ fn render_repo_row(
         )
 }
 
-fn render_event_summary(
+fn render_event_row(
     ev: &ForgeEvent,
-    desc: &EventDescription,
-    detail_color: Hsla,
+    idx: usize,
+    selected: bool,
+    can_browse: bool,
     palette: &Palette,
-) -> Div {
-    div()
-        .flex()
-        .flex_row()
-        .flex_wrap()
-        .gap(px(6.0))
-        .text_size(px(13.0))
-        .child(div().font_weight(FontWeight::BOLD).child(ev.repo.clone()))
-        .child(div().text_color(hsla(palette.mute)).child(ev.kind.clone()))
-        .child(div().text_color(detail_color).child(desc.detail.clone()))
-        .when_some(desc.sha.clone(), |row, sha| {
-            row.child(
-                div()
-                    .font_family(MONO_FONT)
-                    .text_color(detail_color)
-                    .child(sha),
-            )
+    now_secs: i64,
+    cx: &mut Context<AnvilApp>,
+) -> gpui::Stateful<Div> {
+    let row = event_row(ev, can_browse);
+    let id = format!("ev-{idx}");
+    let color = if row.mark.tone == Tone::Failed {
+        palette.bad
+    } else {
+        palette.mute
+    };
+    let actor = row.actor.map(|actor| format!("· {actor}"));
+    list_row(id.clone(), selected, palette)
+        .child(mark_slot(&id, &row.mark, palette, cx))
+        .child(
+            div()
+                .flex()
+                .flex_1()
+                .flex_wrap()
+                .min_w(px(0.0))
+                .gap(px(6.0))
+                .text_size(px(13.0))
+                .text_color(hsla(color))
+                .child(
+                    div()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(hsla(palette.fg))
+                        .child(ev.repo.clone()),
+                )
+                .children(mark_words(&row.mark, palette))
+                .child(row.text)
+                .children(actor),
+        )
+        .child(
+            div()
+                .text_size(px(12.0))
+                .text_color(hsla(palette.mute))
+                .child(ago(ev.ts, now_secs)),
+        )
+        .when_some(row.target, |el, target| {
+            el.on_click(cx.listener(move |this, _, _, cx| this.navigate(target.clone(), cx)))
         })
 }
 
@@ -198,39 +215,10 @@ pub(crate) fn render_events(
     if events.is_empty() {
         return empty_line("no events", palette);
     }
-    let mut root = div().flex().flex_col();
-    for (idx, ev) in events.iter().enumerate() {
-        let desc = describe_event(ev);
-        let detail_color = desc
-            .check_class
-            .map_or_else(|| hsla(palette.fg), |c| check_color(palette, c));
-        let row = list_row(format!("ev-{idx}"), app.ui.selected_row == idx, palette)
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.0))
-                    .child(render_event_summary(ev, &desc, detail_color, palette))
-                    .child(
-                        div()
-                            .text_size(px(12.0))
-                            .text_color(hsla(palette.mute))
-                            .child(ev.actor.clone()),
-                    ),
-            )
-            .child(
-                div()
-                    .text_size(px(12.0))
-                    .text_color(hsla(palette.mute))
-                    .child(ago(ev.ts, now_secs)),
-            );
-        if let Some(target) = desc.target {
-            root = root.child(
-                row.on_click(cx.listener(move |this, _, _, cx| this.navigate(target.clone(), cx))),
-            );
-        } else {
-            root = root.child(row);
-        }
-    }
-    root.into_any_element()
+    let can_browse = state.capabilities.supports_browse();
+    let rows = events.iter().enumerate().map(|(idx, ev)| {
+        let selected = app.ui.selected_row == idx;
+        render_event_row(ev, idx, selected, can_browse, palette, now_secs, cx)
+    });
+    soft_list(palette, rows.collect()).into_any_element()
 }

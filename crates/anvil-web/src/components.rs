@@ -2,9 +2,9 @@ use std::collections::{BTreeMap, HashSet};
 
 use anvil_client::markdown::display::{MdBlock, MdListItem, Run, parse_markdown};
 use anvil_client::{
-    BarSegment, Branch, CheckClass, CheckRun, DiffFile, DiffFileStatus, DiffLine, DiffLineKind,
-    DiffMode, EmphasisSpan, IssueComment, LineAnchor, MdContext, MdImage, MdLinkTarget, Route, ago,
-    anchor_of, diff_totals, file_line_count, group_inline_comments, split_rows,
+    BarSegment, Branch, DiffFile, DiffFileStatus, DiffLine, DiffLineKind, DiffMode, EmphasisSpan,
+    IssueComment, LineAnchor, MdContext, MdImage, MdLinkTarget, Route, ago, anchor_of, diff_totals,
+    file_line_count, group_inline_comments, split_rows,
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -15,79 +15,6 @@ pub use anvil_client::icons::Icon;
 
 pub fn icon(key: Icon) -> impl IntoView {
     view! {<svg class="icon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d=anvil_client::icons::named(key)/></svg>}
-}
-
-/// Schedule only the expiry of this check. The page's coarse age clock is independent.
-#[component]
-pub fn Working(runs: Vec<CheckRun>) -> impl IntoView {
-    use anvil_client::presentation::{STALE_SECONDS, check_active};
-    let Some(ctx) = use_context::<AppCtx>() else {
-        return ().into_any();
-    };
-    let now = crate::browser::now_secs();
-    let Some(latest) = runs
-        .iter()
-        .filter(|r| check_active(r, true, now))
-        .max_by_key(|r| r.updated_at)
-        .cloned()
-    else {
-        return ().into_any();
-    };
-    let expired = RwSignal::new(false);
-    let ms = u64::try_from(STALE_SECONDS + 1 - now.saturating_sub(latest.updated_at))
-        .unwrap_or_default()
-        * 1000;
-    let _expiry = StoredValue::new_local(crate::browser::set_timeout(ms, move || {
-        expired.try_set(true);
-    }));
-    view! {{move || (!expired.get() && check_active(&latest,ctx.conn.get()==anvil_client::ConnectionState::Live,crate::browser::now_secs())).then(|| view! {
-        <span class="working" title="Checks running" role="img" aria-label="Checks running"><i></i><i></i><i></i></span>
-    })}}.into_any()
-}
-
-#[component]
-pub fn WorkRow(
-    href: String,
-    glyph: Icon,
-    number: u64,
-    title: String,
-    age: String,
-    state: String,
-    children: Children,
-) -> impl IntoView {
-    view! {
-        <a class="row work" href=href title=title.clone()>
-            <span class=format!("mark {state}")>{icon(glyph)}</span>
-            <span class="main">
-                <span class="work-title"><b>{format!("#{number}")}</b><span class="clip">{title.clone()}</span></span>
-                <span class="facts"><StateTag state=state/>{children()}</span>
-            </span>
-            <span class="age">{age}</span>
-        </a>
-    }
-}
-
-pub fn check_class(runs: Option<&[CheckRun]>) -> &'static str {
-    match anvil_client::presentation::check_tone(runs) {
-        CheckClass::Ok => "ok",
-        CheckClass::Bad => "ba",
-        CheckClass::Warn => "wa",
-        CheckClass::Other => "m",
-    }
-}
-
-/// Renders a state badge (`open`, `merged`, `closed`, `pass`, `fail`, `pending`, etc.).
-#[component]
-pub fn StateTag(#[prop(into)] state: String) -> impl IntoView {
-    let cls = match state.as_str() {
-        "open" => "tag open",
-        "merged" => "tag merged",
-        "closed" | "fail" | "failed" | "failure" | "error" => "tag bad",
-        "pass" | "passed" | "success" => "tag ok",
-        "pending" | "running" | "queued" | "warn" => "tag warn",
-        _ => "tag",
-    };
-    view! { <span class=cls>{state}</span> }
 }
 
 /// Renders issue/PR labels as `.lbl` pills.
@@ -439,7 +366,7 @@ pub fn TitleBodyEditor(
                 <button type="button" on:click=move |_| on_cancel.run(())>"cancel"</button>
                 <button
                     type="button"
-                    data-submit="1"
+                    data-submit="1" class="primary"
                     disabled=move || busy.get() || title.get().trim().is_empty()
                     on:click=move |_| on_save.run(())
                 >
@@ -523,7 +450,7 @@ pub fn MdComposer(
                 {cancel.map(|cb| view! { <button type="button" on:click=move |_| cb.run(())>"cancel"</button> })}
                 <button
                     type="button"
-                    data-submit="1"
+                    data-submit="1" class="primary"
                     disabled=move || local_busy.get() || text.get().trim().is_empty()
                     on:click=move |_| do_submit()
                 >
@@ -687,7 +614,7 @@ pub fn DiffView(
 
 fn render_truncation_banner() -> impl IntoView {
     view! {
-        <div class="card warn" role="alert">
+        <div class="card" role="alert">
             "diff truncated by the server — displayed changes are incomplete"
         </div>
     }

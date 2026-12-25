@@ -78,6 +78,7 @@ public struct IssuesView: View {
                             }
                         }
                     }
+                    .anvilRows()
                 }
             }
             .padding(16)
@@ -94,8 +95,8 @@ public struct IssuesView: View {
     }
 
     private func row(_ issue: FfiIssue) -> some View {
-        WorkRow(symbol: issue.state == "closed" ? "checkmark.circle" : "circle.circle", number: issue.number,
-                title: issue.title, state: issue.state, age: AnvilFormatter.ago(issue.updatedAt)) {
+        WorkRow(mark: issueMark(state: issue.state), number: issue.number, title: issue.title,
+                age: AnvilFormatter.ago(issue.updatedAt)) {
             let labels = labelCaption(labels: issue.labels)
             Text(labels.names)
             if let more = labels.more {
@@ -150,8 +151,7 @@ struct NewIssueSheet: View {
                     TextField("Title", text: titleBinding)
                         .font(.system(size: 14, weight: .semibold))
                         .padding(10)
-                        .background(palette.card, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(palette.edge, lineWidth: 1))
+                        .sunk()
 
                     MarkdownComposerView(
                         text: bodyBinding,
@@ -171,8 +171,7 @@ struct NewIssueSheet: View {
                         .textInputAutocapitalization(.never)
                         #endif
                         .padding(10)
-                        .background(palette.card, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(palette.edge, lineWidth: 1))
+                        .sunk()
                 }
                 .disabled(isBusy)
                 .padding(16)

@@ -3,6 +3,7 @@ import {readFileSync} from "node:fs";
 import {test} from "node:test";
 import {checkAdapters,core,web,gpui,swift,ffi} from "./parity.mjs";
 import {design} from "./design.mjs";
+import {checkTextOpacity} from "./check-ui.mjs";
 import {fixture,reply} from "./mock-forge.mjs";
 
 const lightness=hex=>hex.match(/../g).map(v=>parseInt(v,16)/255)
@@ -10,8 +11,15 @@ const lightness=hex=>hex.match(/../g).map(v=>parseInt(v,16)/255)
   .reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i],0);
 for(const mode of ['dark','light']){
   const palette=design[mode];
-  for(const role of ['text','muted','reference','role','model','success','warning','error']){
-    for(const base of ['background','surface','code']){
+  const marks=['muted','building','checking','success','error'];
+  const code=['text','muted','codeKeyword','codeType','codeString','codeNumber','codeMacro'];
+  const cards=['background','surface','code','raisedTop','raisedBottom'];
+  const lines=['addLine','addMark','delLine','delMark'];
+  for(const [roles,bases] of [
+    [['text','reference','role','model','warning','technical',...marks],cards],
+    [code,[...cards,...lines]],[marks,['addLine','delLine']],
+  ])for(const role of roles){
+    for(const base of bases){
       test(mode+' '+role+' legible on '+base,()=>{
         const a=lightness(palette[role]),b=lightness(palette[base]);
         assert((Math.max(a,b)+.05)/(Math.min(a,b)+.05)>=4.5,role+' has insufficient contrast');
@@ -22,10 +30,10 @@ for(const mode of ['dark','light']){
 test("all clients use shared presentation behavior and syntax roles",()=>checkAdapters());
 for(const [file,before,after] of [
   [core+"presentation.rs","STALE_SECONDS: i64 = 45","STALE_SECONDS: i64 = 46"],
-  [core+"theme.rs","syn_number: seed.warn","syn_number: seed.mute"],
-  [web+"components.rs","<i></i><i></i><i></i>","<i></i>"],
+  [core+"theme.rs","syn_number: RgbaColor::rgb(0x00eb_bd7d)","syn_number: RgbaColor::rgb(0x00eb_bd7e)"],
+  [web+"marks.rs","<i></i><i></i><i></i>","<i></i>"],
   ["dist/@/app.css","prefers-reduced-motion:no-preference","prefers-reduced-motion:reduce"],
-  ["dist/@/app.css",".syn-keyword{color:var(--p)}",".syn-keyword{color:var(--mute)}"],
+  ["dist/@/app.css",".syn-keyword{color:var(--kw)}",".syn-keyword{color:var(--mute)}"],
   ["dist/@/app.css",".md :is(p,li){white-space:pre-line}",""],
   [web+"views/code.rs","source: MdSource::File","source: MdSource::Discussion"],
   [web+"live.rs","loads().idle()","loads().begin()"],
@@ -47,17 +55,27 @@ for(const [file,before,after] of [
   ["crates/anvil-desktop/src/model/pulls.rs","PR_TIMELINE_EVENT_LIMIT","100"],
   [swift+"Views/PullRequestDetailView.swift","validatePrEdit(","localEdit("],
   [swift+"Views/PullRequestDetailView.swift","pullTimeline(","localTimeline("],
-  [web+"views/pr.rs","check_warning(","assumeGreen("],
+  [web+"views/pr.rs","checks_tone(","assume_green("],
   [gpui+"meta.rs","stats_slot(state, repo, git_ref)","stats_slot(state, repo, None)"],
   [gpui+"style.rs","cx.reduce_motion()","false"],
   [gpui+"pr_editor.rs","pr_create_request(","local_parse("],
-  [swift+"Theme/Syntax.swift","case .number: amber","case .number: mute"],
+  [swift+"Theme/Syntax.swift","case .number: codeNumber","case .number: mute"],
   [swift+"Views/DiffViewerView.swift","palette.source(","plain("],
-  [swift+"Theme/AnvilComponents.swift","checkIsActive(","guessActive("],
+  [swift+"Theme/StateMark.swift","checkIsActive(","guessActive("],
   [ffi+"markdown.rs","parse_markdown(","local_parser("],
-  [web+"views/prs.rs","check_caption(","local_caption("],
+  [web+"marks.rs","look::checks_mark(","local_mark("],
   [gpui+"issues.rs","label_caption(","local_labels("],
-  [swift+"Views/PullRequestsView.swift","checkCaption(","localCaption("],
+  [swift+"Views/PullRequestsView.swift","pullMark(","localMark("],
+  [web+"views/events.rs","event_row(","local_row("],
+  [gpui+"repos.rs","event_row(","local_row("],
+  [swift+"Views/EventsView.swift","activityRow(","localRow("],
+  [swift+"Theme/StateMark.swift",".accessibilityLabel(mark.label)",""],
+  [gpui+"soft.rs","look::raised(","local_shadow("],
+  ["dist/@/app.css",".st-need{color:var(--a)}",".st-need,.st-check{color:var(--a)}"],
+  ["dist/@/app.css",".btn:not(.primary,:active):hover",".btn:not(.primary):hover"],
+  ["dist/@/app.css",":not(.primary,.tool,.lc,:active):hover",":not(.primary,.tool,.lc):hover"],
+  ["dist/@/app.css","button.tool:not(:active):hover","button.tool:hover"],
+  ["dist/@/app.css","button.tool:active{background:var(--l)}",""],
   [web+"components.rs","svg.data_url()","svg.source()"],
   [web+"components.rs",".at_commit(fctx.commit)",""],
   [swift+"Theme/Markdown.swift","commit: pr.headSha","commit: nil"],
@@ -65,6 +83,20 @@ for(const [file,before,after] of [
   [swift+"Views/SheetEdits.swift","interactiveDismissDisabled(","allowSwipe("],
   [core+"http.rs","pr.require_head(expected_head)?;",""],
   [web+"views/sheets.rs","pr_number, &head_sha,","pr_number, &live_sha,"],
+  [gpui+"sheets.rs",'"discard", label, palette, false, false, false','"discard", label, palette, false, true, false'],
+  [gpui+"prs.rs","checks.evidence()","local_note(checks)"],
+  [gpui+"prs.rs","pr.checks_running(","any_running("],
+  [web+"views/prs.rs","checks=runs open=open","checks=runs open=true"],
+  [web+"views/sheets.rs","match state_tone(&run.state)","match local_tone(&run.state)"],
+  [swift+"Views/IssueDetailView.swift","StatePill.forIssue(","StatePill.forState("],
+  [swift+"Theme/HeadChecks.swift","self == .loading ? .quiet : checksTone(","checksTone("],
+  [swift+"Theme/HeadChecks.swift",".liveLoad(store, id: sha, load: load)",""],
+  [swift+"Views/BranchesCompareView.swift","ConfirmChecks(store: store,","CheckSummary(store: store,"],
+  [swift+"Views/PullRequestDetailView.swift","checks: headChecks)","checks: .unavailable)"],
+  [swift+"Views/PullRequestsView.swift","Text(detail).font(.caption).foregroundStyle(palette.mute)","Text(detail).font(.caption).foregroundStyle(palette.red)"],
+  [gpui+"issues.rs","palette,\n                false,\n                true,\n                !can_submit","palette,\n                can_submit,\n                false,\n                !can_submit"],
+  [gpui+"sheets.rs","palette,\n                false,\n                true,\n                false","palette,\n                true,\n                false,\n                false"],
+  [web+"views/issue_new.rs",'data-submit="1" class="primary"','data-submit="1"'],
   [gpui+"mod.rs","&pinned.head_sha","&live_head"],
   [swift+"Store/AnvilAppStore.swift","expectedHead: target.pr.headSha","expectedHead: liveHead"],
   [swift+"Views/PullRequestDetailView.swift",".sheet(item: $mergeTarget)",".sheet(isPresented: $showMergeSheet)"]
@@ -75,6 +107,14 @@ for(const [file,before,after] of [
     assert.throws(()=>checkAdapters(path=>path===file?original.replaceAll(before,after):readFileSync(path,"utf8")),assert.AssertionError);
   });
 }
+test("readable text keeps its full strength",()=>{
+  const css=readFileSync("dist/@/app.css","utf8");
+  assert.deepEqual(checkTextOpacity(css),[]);
+  for(const rule of ["td.ln{color:var(--mute);opacity:.8}",".primary:hover{opacity:.88}","@media (hover:none){td.ln{opacity:80%}}",
+    "td.ln{opacity:var(--soft)}","@keyframes blink{50%{opacity:.5}}","button[disabled],td.ln{opacity:.6}"])
+    assert.equal(checkTextOpacity(css+rule).length,1,rule);
+  assert.deepEqual(checkTextOpacity(css+"td.ln{opacity:0}tr:hover td.ln{opacity:1}"),[]);
+});
 test("synthetic forge covers active, failed, draft, closed and merged PRs",()=>{
   const get=(path,state)=>reply(new URL("https://forge.test/api/v1/repos/atlas/"+path),state);
   assert.equal(get("prs/12").draft,true);

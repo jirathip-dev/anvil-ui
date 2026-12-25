@@ -2,7 +2,7 @@ use crate::components::{Icon, icon};
 use anvil_client::{Issue, Route, ago, filter_matches};
 use leptos::prelude::*;
 
-use crate::components::WorkRow;
+use crate::marks::WorkRow;
 use crate::state::AppCtx;
 
 /// Renders `/:repo/issues` with open/all toggle, `[new]` button, and live filter.
@@ -72,7 +72,7 @@ fn render_issues_list(repo: &str, issues: Vec<Issue>, query: &str, now: i64) -> 
     if filtered.is_empty() {
         return view! { <div class="empty">"no issues"</div> }.into_any();
     }
-    filtered
+    let rows = filtered
         .into_iter()
         .map(|issue| {
             let href = Route::IssueDetail {
@@ -82,14 +82,14 @@ fn render_issues_list(repo: &str, issues: Vec<Issue>, query: &str, now: i64) -> 
             .to_href();
             let age = ago(issue.updated_at, now);
             let labels = anvil_client::presentation::label_caption(&issue.labels);
-            let glyph = if issue.state == "closed" { Icon::Check } else { Icon::Issue };
+            let mark = anvil_client::look::issue_mark(&issue.state);
             view! {
-                <WorkRow href=href glyph=glyph number=issue.number title=issue.title state=issue.state age=age>
+                <WorkRow href=href mark=mark number=issue.number title=issue.title age=age>
                     <span class="clip">{labels.names}</span>
                     {labels.more.map(|count| view! { <span class="count">{count}</span> })}
                 </WorkRow>
             }
         })
-        .collect_view()
-        .into_any()
+        .collect_view();
+    view! { <div class="soft">{rows}</div> }.into_any()
 }

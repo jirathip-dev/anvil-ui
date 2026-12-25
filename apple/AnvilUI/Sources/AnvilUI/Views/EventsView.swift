@@ -28,7 +28,7 @@ public struct EventsView: View {
                 } else {
                     VStack(spacing: 0) {
                         ForEach(store.events, id: \.seq) { event in
-                            EventRowView(event: event, showRepo: true) { route in
+                            EventRowView(event: event, canBrowse: store.capabilities.supportsBrowse) { route in
                                 onNavigate(route)
                             }
                             if event.seq != store.events.last?.seq {
@@ -36,6 +36,7 @@ public struct EventsView: View {
                             }
                         }
                     }
+                    .anvilRows()
                 }
             }
             .padding(16)
@@ -50,76 +51,35 @@ public struct EventsView: View {
 struct EventRowView: View {
     @Environment(\.anvilPalette) private var palette
     let event: FfiForgeEvent
-    let showRepo: Bool
+    let canBrowse: Bool
     let onNavigate: (RepoRoute) -> Void
 
-
-
-    private var symbol: String {
-        switch event.kind {
-        case "pr.merged": "arrow.triangle.merge"
-        case "pr.commented", "issue.commented": "bubble.left"
-        case "pr.opened", "pr.synchronize", "pr.edited": "arrow.triangle.pull"
-        case "issue.opened", "issue.updated": "circle.circle"
-        case "check.updated": "checkmark.circle"
-        default: "waveform.path.ecg"
+    var body: some View {
+        let row = activityRow(event: event, canBrowse: canBrowse)
+        if let route = row.route(repo: event.repo) {
+            Button { onNavigate(route) } label: { content(row) }.buttonStyle(.plain)
+        } else {
+            content(row)
         }
     }
 
-    var body: some View {
-        let described = AnvilFormatter.describeEvent(event)
-        let rowContent = HStack(alignment: .top, spacing: Metrics.inline) {
-            Image(systemName: symbol)
-                .foregroundStyle(described.checkClass == nil ? palette.link : palette.runColor(described.checkClass))
-                .font(.subheadline)
-                .accessibilityHidden(true)
+    private func content(_ row: FfiActivityRow) -> some View {
+        HStack(spacing: Metrics.inline) {
+            StateIcon(mark: row.mark).font(.body).frame(minWidth: Metrics.slot, alignment: .leading)
             VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .firstTextBaseline) {
-                    if showRepo { Text(event.repo).font(.subheadline.weight(.semibold)) }
-                    if !described.detail.isEmpty {
-                        Text(described.detail).font(.subheadline)
-                            .foregroundStyle(palette.runColor(described.checkClass))
-                    }
-                    if let sha = described.sha {
-                        Text(sha)
-                            .anvilMono(12)
-                            .foregroundStyle(palette.runColor(described.checkClass))
-                    }
-                }
-                Text("\(event.kind) · \(event.actor)").font(.caption).foregroundStyle(palette.mute)
+                Text(event.repo).font(.subheadline.weight(.semibold)).foregroundStyle(palette.fg)
+                Text([row.mark.words, row.text, row.actor.map { "· \($0)" }].compactMap(\.self).joined(separator: " "))
+                    .font(.caption)
+                    .foregroundStyle(row.mark.tone == .failed ? palette.red : palette.mute)
+                    .lineLimit(2)
             }
             .multilineTextAlignment(.leading)
             Spacer(minLength: 0)
-            Text(AnvilFormatter.ago(event.ts)).font(.caption).foregroundStyle(palette.mute).fixedSize()
+            Text(AnvilFormatter.ago(event.ts)).font(.caption).monospacedDigit()
+                .foregroundStyle(palette.mute).fixedSize()
         }
         .padding(.vertical, Metrics.row)
         .contentShape(Rectangle())
-
-        if let target = described.target {
-            Button {
-                switch target {
-                case let .issue(repo, number):
-                    onNavigate(.issue(repo: repo, number: number))
-                case let .pullRequest(repo, number):
-                    onNavigate(.pullRequest(repo: repo, number: number))
-                }
-            } label: {
-                rowContent
-            }
-            .buttonStyle(.plain)
-        } else {
-            rowContent
-        }
-    }
-}
-
-extension AnvilPalette {
-    func runColor(_ checkClass: FfiCheckClass?) -> Color {
-        switch checkClass {
-        case .ok: green
-        case .warn: amber
-        case .bad: red
-        case .other, nil: fg
-        }
+        .accessibilityElement(children: .combine)
     }
 }

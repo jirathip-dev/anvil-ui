@@ -225,7 +225,7 @@ pub enum ActiveSheet {
         head_sha: String,
         pr_title: String,
         checks_note: String,
-        checks_warn: bool,
+        checks_tone: anvil_client::look::Tone,
     },
     Promote {
         repo: String,

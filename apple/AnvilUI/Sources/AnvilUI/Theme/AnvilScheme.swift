@@ -46,48 +46,85 @@ public struct AnvilPalette: Equatable, Sendable {
     public let accent: Color
     public let link: Color
     public let green: Color
-    public let amber: Color
+    public let open: Color
+    public let checking: Color
+    public let needsYou: Color
     public let red: Color
     public let purple: Color
     public let cyan: Color
-
-    public var addBackground: Color { green.opacity(0.14) }
-    public var delBackground: Color { red.opacity(0.14) }
-    public var addEmphasis: Color { green.opacity(0.32) }
-    public var delEmphasis: Color { red.opacity(0.32) }
+    public let raisedTop: Color
+    public let raisedBottom: Color
+    public let addBackground: Color
+    public let addEmphasis: Color
+    public let delBackground: Color
+    public let delEmphasis: Color
+    public let hit: Color
+    public let codeKeyword: Color
+    public let codeType: Color
+    public let codeString: Color
+    public let codeNumber: Color
+    public let codeMacro: Color
 
     public static let cleanDark = AnvilPalette(
         isDark: true,
-        bg: Color(hex: 0x191B1E),
-        card: Color(hex: 0x22262B),
-        edge: Color(hex: 0x474D55),
-        line: Color(hex: 0x363A40),
-        fg: Color(hex: 0xF1F2F3),
-        mute: Color(hex: 0xA6AFB8),
-        accent: Color(hex: 0xF1F2F3),
-        link: Color(hex: 0x8BBCFF),
-        green: Color(hex: 0x86D0A2),
-        amber: Color(hex: 0xEBBD7D),
+        bg: Color(hex: 0x161616),
+        card: Color(hex: 0x212121),
+        edge: Color(hex: 0x4A4A4A),
+        line: Color(hex: 0x2E2E2E),
+        fg: Color(hex: 0xF4F4F4),
+        mute: Color(hex: 0xA6A6A6),
+        accent: Color(hex: 0xF4F4F4),
+        link: Color(hex: 0xC2CAD3),
+        green: Color(hex: 0x8FD09B),
+        open: Color(hex: 0x8AB8F2),
+        checking: Color(hex: 0x6DD0C6),
+        needsYou: Color(hex: 0xF0B45C),
         red: Color(hex: 0xFB998E),
-        purple: Color(hex: 0xBBAAFA),
-        cyan: Color(hex: 0x76C6C8)
+        purple: Color(hex: 0xB9A6F7),
+        cyan: Color(hex: 0xB4C0C0),
+        raisedTop: Color(hex: 0x262626),
+        raisedBottom: Color(hex: 0x1F1F1F),
+        addBackground: Color(hex: 0x1B2C20),
+        addEmphasis: Color(hex: 0x21412B),
+        delBackground: Color(hex: 0x33211F),
+        delEmphasis: Color(hex: 0x552A26),
+        hit: Color(hex: 0x33383D),
+        codeKeyword: Color(hex: 0xBBAAFA),
+        codeType: Color(hex: 0x76C6C8),
+        codeString: Color(hex: 0x86D0A2),
+        codeNumber: Color(hex: 0xEBBD7D),
+        codeMacro: Color(hex: 0x8BBCFF)
     )
 
     public static let cleanLight = AnvilPalette(
         isDark: false,
-        bg: Color(hex: 0xFDFDFE),
-        card: Color(hex: 0xF2F4F7),
-        edge: Color(hex: 0xCAD3DD),
-        line: Color(hex: 0xDCE2E7),
-        fg: Color(hex: 0x1C222B),
-        mute: Color(hex: 0x55616D),
-        accent: Color(hex: 0x1C222B),
-        link: Color(hex: 0x205DB1),
-        green: Color(hex: 0x186A41),
-        amber: Color(hex: 0x8C5209),
+        bg: Color(hex: 0xF6F5F4),
+        card: Color(hex: 0xF5F5F5),
+        edge: Color(hex: 0xD2D2D2),
+        line: Color(hex: 0xE6E6E6),
+        fg: Color(hex: 0x1C1C1C),
+        mute: Color(hex: 0x5C5C5C),
+        accent: Color(hex: 0x1C1C1C),
+        link: Color(hex: 0x44525F),
+        green: Color(hex: 0x2B7040),
+        open: Color(hex: 0x1F5FB0),
+        checking: Color(hex: 0x0B6B6B),
+        needsYou: Color(hex: 0x94580D),
         red: Color(hex: 0xB4352F),
-        purple: Color(hex: 0x694BAE),
-        cyan: Color(hex: 0x00696D)
+        purple: Color(hex: 0x6846B8),
+        cyan: Color(hex: 0x455D5D),
+        raisedTop: Color(hex: 0xFFFFFF),
+        raisedBottom: Color(hex: 0xFBFBFB),
+        addBackground: Color(hex: 0xE3F2E6),
+        addEmphasis: Color(hex: 0xC9E8D0),
+        delBackground: Color(hex: 0xFBE9E7),
+        delEmphasis: Color(hex: 0xF8D3CE),
+        hit: Color(hex: 0xDFE3E8),
+        codeKeyword: Color(hex: 0x694BAE),
+        codeType: Color(hex: 0x00696D),
+        codeString: Color(hex: 0x186A41),
+        codeNumber: Color(hex: 0x8C5209),
+        codeMacro: Color(hex: 0x205DB1)
     )
 
     public static let githubDark = AnvilPalette(
@@ -101,10 +138,24 @@ public struct AnvilPalette: Equatable, Sendable {
         accent: Color(hex: 0x58A6FF),
         link: Color(hex: 0x58A6FF),
         green: Color(hex: 0x3FB950),
-        amber: Color(hex: 0xD29922),
+        open: Color(hex: 0x58A6FF),
+        checking: Color(hex: 0x39C5CF),
+        needsYou: Color(hex: 0xD29922),
         red: Color(hex: 0xF85149),
         purple: Color(hex: 0xBC8CFF),
-        cyan: Color(hex: 0x39C5CF)
+        cyan: Color(hex: 0x39C5CF),
+        raisedTop: Color(hex: 0x161B22),
+        raisedBottom: Color(hex: 0x161B22),
+        addBackground: Color(hex: 0x3FB950, opacity: 0.14),
+        addEmphasis: Color(hex: 0x3FB950, opacity: 0.3),
+        delBackground: Color(hex: 0xF85149, opacity: 0.14),
+        delEmphasis: Color(hex: 0xF85149, opacity: 0.3),
+        hit: Color(hex: 0xD29922, opacity: 0.18),
+        codeKeyword: Color(hex: 0xBC8CFF),
+        codeType: Color(hex: 0x39C5CF),
+        codeString: Color(hex: 0x3FB950),
+        codeNumber: Color(hex: 0xD29922),
+        codeMacro: Color(hex: 0x58A6FF)
     )
 
     public static let paper = AnvilPalette(
@@ -118,10 +169,24 @@ public struct AnvilPalette: Equatable, Sendable {
         accent: Color(hex: 0x0B5CAD),
         link: Color(hex: 0x0B5CAD),
         green: Color(hex: 0x197B35),
-        amber: Color(hex: 0x8A5A00),
+        open: Color(hex: 0x0B5CAD),
+        checking: Color(hex: 0x0B7480),
+        needsYou: Color(hex: 0x8A5A00),
         red: Color(hex: 0xC4202B),
         purple: Color(hex: 0x7C4DCF),
-        cyan: Color(hex: 0x0B7480)
+        cyan: Color(hex: 0x0B7480),
+        raisedTop: Color(hex: 0xF3EEE2),
+        raisedBottom: Color(hex: 0xF3EEE2),
+        addBackground: Color(hex: 0x197B35, opacity: 0.14),
+        addEmphasis: Color(hex: 0x197B35, opacity: 0.3),
+        delBackground: Color(hex: 0xC4202B, opacity: 0.14),
+        delEmphasis: Color(hex: 0xC4202B, opacity: 0.3),
+        hit: Color(hex: 0x8A5A00, opacity: 0.18),
+        codeKeyword: Color(hex: 0x7C4DCF),
+        codeType: Color(hex: 0x0B7480),
+        codeString: Color(hex: 0x197B35),
+        codeNumber: Color(hex: 0x8A5A00),
+        codeMacro: Color(hex: 0x0B5CAD)
     )
 
     public static func resolve(_ choice: AnvilSchemeChoice, system: ColorScheme) -> AnvilPalette {
@@ -134,15 +199,27 @@ public struct AnvilPalette: Equatable, Sendable {
         }
     }
 
+    /// Chart colours. State colours stay out of charts, so amber, green and red keep one meaning.
     public func color(forSlot slot: String) -> Color {
         switch slot {
-        case "a": amber
+        case "a": mute
+        case "p": edge
         case "link": link
-        case "g": green
-        case "p": purple
-        case "c": cyan
-        case "r": red
-        default: mute
+        case "g": checking
+        case "c": open
+        case "r": purple
+        default: mute.opacity(0.55)
+        }
+    }
+
+    func color(_ tone: FfiTone) -> Color {
+        switch tone {
+        case .quiet: mute
+        case .open: open
+        case .checking: checking
+        case .passed: green
+        case .failed: red
+        case .needsYou: needsYou
         }
     }
 }
@@ -167,51 +244,7 @@ public extension EnvironmentValues {
     }
 }
 
-/// Liquid Glass chrome on iOS 26 / macOS 26 with graceful material fallback on iOS 18–25.
-public struct AnvilGlassModifier: ViewModifier {
-    @Environment(\.anvilPalette) private var palette
-    let cornerRadius: CGFloat
-    let interactive: Bool
-
-    public func body(content: Content) -> some View {
-        if #available(iOS 26.0, macOS 26.0, *) {
-            content
-                .glassEffect(
-                    interactive ? .regular.interactive() : .regular,
-                    in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                )
-        } else {
-            content
-                .background(
-                    .ultraThinMaterial,
-                    in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .strokeBorder(palette.edge, lineWidth: 1)
-                )
-        }
-    }
-}
-
 public extension View {
-    func anvilGlassSurface(cornerRadius: CGFloat = 14, interactive: Bool = false) -> some View {
-        modifier(AnvilGlassModifier(cornerRadius: cornerRadius, interactive: interactive))
-    }
-
-    func anvilCard(_ palette: AnvilPalette, highlighted: Color? = nil) -> some View {
-        self
-            .padding(12)
-            .background(
-                palette.card,
-                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(highlighted ?? palette.line, lineWidth: 1)
-            )
-    }
-
     func anvilMono(_ size: CGFloat = 13, weight: Font.Weight = .regular) -> some View {
         self.font(.system(size: size, weight: weight, design: .monospaced))
     }

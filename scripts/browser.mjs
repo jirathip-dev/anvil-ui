@@ -3,6 +3,7 @@ import {createRequire} from "node:module";
 import {readFileSync, mkdirSync} from "node:fs";
 import assert from "node:assert/strict";
 import {reply,fixture} from "./mock-forge.mjs";
+import {checkLook} from "./browser-look.mjs";
 const playwright=createRequire(import.meta.url)(process.env.PLAYWRIGHT_CORE||"playwright-core");
 const [engine="chromium",w="390",colorScheme="dark"]=process.argv.slice(2);
 const width=Number(w);
@@ -640,6 +641,7 @@ try{
   }
   assert.deepEqual(state.writes,[]);
   if(!process.env.VIEWS || process.env.TEST_SHEETS) {
+    await checkLook({page,visit,settle,mobile,state,running:fixture.prs[0].head_sha});
     await checkImages();
     await checkSheets();
     await checkMergeHead();

@@ -738,7 +738,7 @@ async fn mock_branches() -> Json<Value> {
     }]))
 }
 
-async fn mock_checks() -> Json<Value> {
+pub(super) async fn mock_checks() -> Json<Value> {
     Json(json!([{
         "id": 1,
         "repo": "demo",
@@ -880,7 +880,7 @@ fn mock_list_prs(include_open: bool) -> Json<Value> {
     }
 }
 
-async fn mock_get_pr() -> Json<Value> {
+pub(super) async fn mock_get_pr() -> Json<Value> {
     Json(sample_pr_json())
 }
 
@@ -1553,11 +1553,7 @@ const DESKTOP_MONO_TARGETS: &[(&str, &str, &str)] = &[
         include_str!("../ui/code.rs"),
         "fn render_tree_header(",
     ),
-    (
-        "code.rs",
-        include_str!("../ui/code.rs"),
-        "fn render_tree_entries(",
-    ),
+    ("code.rs", include_str!("../ui/code.rs"), "fn tree_row("),
     (
         "diffview.rs",
         include_str!("../ui/diffview.rs"),
@@ -1635,11 +1631,6 @@ const DESKTOP_MONO_TARGETS: &[(&str, &str, &str)] = &[
         "fn render_promote_progress(",
     ),
     (
-        "repos.rs",
-        include_str!("../ui/repos.rs"),
-        "fn render_event_summary(",
-    ),
-    (
         "prs.rs",
         include_str!("../ui/prs.rs"),
         "fn render_pr_timeline(",
@@ -1658,7 +1649,7 @@ fn desktop_typography_uses_system_sans_root_and_mono_for_code_views() {
         "desktop style must define MONO_FONT for code/diff/SHA/search views"
     );
 
-    let root_render = extract_fn_body(include_str!("../ui/mod.rs"), "fn render(");
+    let root_render = extract_fn_body(include_str!("../ui/frame.rs"), "fn render(");
     assert!(
         root_render
             .is_some_and(|b| b.contains(".font_family(UI_FONT)") && !b.contains("MONO_FONT")),
@@ -1667,6 +1658,7 @@ fn desktop_typography_uses_system_sans_root_and_mono_for_code_views() {
 
     for (name, src) in [
         ("shell.rs", include_str!("../ui/shell.rs")),
+        ("tabs.rs", include_str!("../ui/tabs.rs")),
         ("issues.rs", include_str!("../ui/issues.rs")),
         ("input.rs", include_str!("../ui/input.rs")),
     ] {

@@ -10,6 +10,7 @@ pub mod icons;
 pub mod image;
 pub mod keys;
 pub mod live;
+pub mod look;
 pub mod markdown;
 pub mod models;
 pub mod presentation;

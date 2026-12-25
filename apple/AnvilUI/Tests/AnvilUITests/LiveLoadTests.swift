@@ -176,28 +176,5 @@ struct LiveLoadTests {
         #expect(element(in: window, named: "from 50") == nil)
         #expect(element(in: window, named: "from 100") != nil)
     }
-
-    private func element(in window: NSWindow, named name: String) -> NSObject? {
-        var open: [NSObject] = window.contentView.map { [$0] } ?? []
-        while let node = open.popLast() {
-            let texts = ["accessibilityLabel", "accessibilityTitle", "accessibilityValue"]
-                .filter { node.responds(to: Selector($0)) }
-                .compactMap { node.value(forKey: $0) }
-            if texts.contains(where: { "\($0)".contains(name) }) { return node }
-            guard node.responds(to: Selector(("accessibilityChildren"))) else { continue }
-            open += node.value(forKey: "accessibilityChildren") as? [NSObject] ?? []
-        }
-        return nil
-    }
-
-    private func settle(_ window: NSWindow, until condition: () -> Bool) async -> Bool {
-        let deadline = ContinuousClock.now + .seconds(10)
-        while !condition() {
-            if ContinuousClock.now >= deadline { return false }
-            window.layoutIfNeeded()
-            await Task.yield()
-        }
-        return true
-    }
     #endif
 }

@@ -6,7 +6,8 @@ use anvil_client::{
 };
 use leptos::prelude::*;
 
-use crate::components::{RefPicker, StateTag, StatsBar};
+use crate::components::{RefPicker, StatsBar};
+use crate::marks::StateTag;
 use crate::state::AppCtx;
 
 async fn load_stats(
@@ -236,7 +237,7 @@ fn render_loc_split_section(loc: &LocSummary) -> AnyView {
                     view! { <span><i class=dot></i>{lbl}</span> }
                 })
                 .collect_view()}
-            {test_pct.map(|tp| view! { <span class="tag ok">{format!("test {}", format_stats_pct(tp))}</span> })}
+            {test_pct.map(|tp| view! { <span class="tag">{format!("test {}", format_stats_pct(tp))}</span> })}
         </div>
     }
     .into_any()

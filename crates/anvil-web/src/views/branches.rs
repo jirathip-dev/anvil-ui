@@ -94,7 +94,8 @@ pub fn BranchesView(repo: String) -> impl IntoView {
 }
 
 fn render_legacy_branch_list(rows: Vec<LegacyBranchRow>) -> AnyView {
-    rows.into_iter()
+    let rows = rows
+        .into_iter()
         .map(|row| {
             view! {
                 <div class="row">
@@ -102,16 +103,16 @@ fn render_legacy_branch_list(rows: Vec<LegacyBranchRow>) -> AnyView {
                         <span class="rt">
                             <b>{row.name}</b>
                             " "
-                            {row.is_default.then(|| view! { <span class="tag ok">"default"</span> })}
+                            {row.is_default.then(|| view! { <span class="tag">"default"</span> })}
                             " "
-                            {row.protected.then(|| view! { <span class="tag warn">"protected"</span> })}
+                            {row.protected.then(|| view! { <span class="tag">"protected"</span> })}
                         </span>
                     </span>
                 </div>
             }
         })
-        .collect_view()
-        .into_any()
+        .collect_view();
+    view! { <div class="soft">{rows}</div> }.into_any()
 }
 
 fn render_branch_list(repo: &str, branches: Vec<Branch>, now: i64) -> AnyView {
@@ -123,10 +124,12 @@ fn render_branch_list(repo: &str, branches: Vec<Branch>, now: i64) -> AnyView {
 
     view! {
         {promo}
-        {branches
-            .into_iter()
-            .map(|b| render_branch_row(repo, &default_branch, b, now))
-            .collect_view()}
+        <div class="soft">
+            {branches
+                .into_iter()
+                .map(|b| render_branch_row(repo, &default_branch, b, now))
+                .collect_view()}
+        </div>
     }
     .into_any()
 }
@@ -195,9 +198,9 @@ fn render_branch_row(repo: &str, default_branch: &str, b: Branch, now: i64) -> A
                 <span class="rt">
                     <b class="branch">{icon(Icon::Branch)}{b.name}</b>
                     " "
-                    {b.default.then(|| view! { <span class="tag ok">"default"</span> })}
+                    {b.default.then(|| view! { <span class="tag">"default"</span> })}
                     " "
-                    {protected.then(|| view! { <span class="tag warn">"protected"</span> })}
+                    {protected.then(|| view! { <span class="tag">"protected"</span> })}
                 </span>
                 <span class="rs"><span class="sha">{sha}</span>{sub}</span>
             </a>

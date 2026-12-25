@@ -1,6 +1,7 @@
 mod code;
 mod commits;
 mod diffview;
+mod frame;
 mod images;
 mod input;
 mod issues;
@@ -11,13 +12,16 @@ mod prs;
 mod repos;
 mod sheets;
 mod shell;
+mod soft;
 mod style;
+mod tabs;
 
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use anvil_client::look::TabBar;
 use anvil_client::{
     AppState, ClientConfig, CreateIssueRequest, Issue, LineAnchor, MergeConfirmation,
     MirrorPushRequest, UpdateIssueRequest, promotion_pair,
@@ -25,8 +29,7 @@ use anvil_client::{
 use gpui::prelude::*;
 use gpui::{
     AnyElement, Application, Bounds, ClipboardItem, Context, FocusHandle, KeyDownEvent,
-    ScrollHandle, TitlebarOptions, Window, WindowAppearance, WindowBounds, WindowOptions, div, px,
-    size,
+    ScrollHandle, TitlebarOptions, Window, WindowBounds, WindowOptions, px, size,
 };
 
 use crate::model::backend::{BackendEvent, DesktopBackend};
@@ -51,9 +54,6 @@ use self::issues::{render_issue_detail, render_issue_new, render_issues};
 use self::meta::{render_search_page, render_settings, render_stats};
 use self::prs::{render_pr_detail, render_prs};
 use self::repos::{render_events, render_repos};
-use self::sheets::render_sheet;
-use self::shell::{render_header, render_stats_strip, render_tabs};
-use self::style::{UI_FONT, hsla};
 
 fn build_client_config(url: String, token: Option<String>, actor: String) -> ClientConfig {
     let mut cfg = ClientConfig::new(url);
@@ -122,6 +122,7 @@ pub struct AnvilApp {
     pub bootstrapping: bool,
     focus_handle: FocusHandle,
     scroll_handle: ScrollHandle,
+    tab_bar: TabBar,
     prefs_path: Option<PathBuf>,
     pub settings_url: String,
     pub settings_token: String,
@@ -173,6 +174,7 @@ impl AnvilApp {
             bootstrapping: true,
             focus_handle,
             scroll_handle: ScrollHandle::new(),
+            tab_bar: TabBar::default(),
             prefs_path: config.prefs_path,
             settings_url,
             settings_token,
@@ -1392,64 +1394,6 @@ fn sync_motion(cx: &mut Context<AnvilApp>) {
         }));
     })
     .detach();
-}
-
-impl Render for AnvilApp {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        window.set_window_title(&self.ui.route().title());
-        let system_dark = matches!(
-            window.appearance(),
-            WindowAppearance::Dark | WindowAppearance::VibrantDark
-        );
-        let palette = Palette::resolve(self.ui.prefs.scheme, system_dark);
-        let state = self.backend.read_state(Clone::clone);
-        let now_secs = now_unix_secs();
-
-        let header = render_header(self, &state, &palette, cx);
-        let compact = window.viewport_size().width < px(shell::COMPACT_TABS_WIDTH);
-        let tabs = render_tabs(self, &state, &palette, compact, cx);
-        let stats_strip = render_stats_strip(self, &state, &palette, cx);
-        let page = self.render_route(&state, &palette, now_secs, cx);
-
-        let main = div()
-            .id("anvil-scroll")
-            .track_scroll(&self.scroll_handle)
-            .flex_1()
-            .w_full()
-            .overflow_y_scroll()
-            .child(
-                div()
-                    .w_full()
-                    .max_w(px(1200.0))
-                    .mx_auto()
-                    .px(px(20.0))
-                    .py(px(16.0))
-                    .flex()
-                    .flex_col()
-                    .child(stats_strip)
-                    .child(page),
-            );
-
-        let mut root = div()
-            .id("anvil-root")
-            .track_focus(&self.focus_handle)
-            .on_key_down(cx.listener(Self::handle_key_down))
-            .relative()
-            .size_full()
-            .flex()
-            .flex_col()
-            .font_family(UI_FONT)
-            .bg(hsla(palette.bg))
-            .text_color(hsla(palette.fg))
-            .child(header)
-            .child(tabs)
-            .child(main);
-
-        if let Some(sheet) = self.ui.sheet {
-            root = root.child(render_sheet(self, &state, sheet, &palette, cx));
-        }
-        root
-    }
 }
 
 fn now_unix_secs() -> i64 {

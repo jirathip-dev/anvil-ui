@@ -1,5 +1,4 @@
-use crate::components::{Icon, icon};
-
+use anvil_client::look::issue_mark;
 use anvil_client::{
     ClientError, Issue, IssueComment, MdContext, UpdateIssueRequest, ago, parse_labels,
 };
@@ -7,10 +6,12 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 
 use crate::components::{
-    EditLifecycle, Labels, MarkdownView, StateTag, TitleBodyEditor, render_comment_card,
+    EditLifecycle, Icon, Labels, MarkdownView, TitleBodyEditor, icon, render_comment_card,
     render_composer_body, render_write_preview_tabs,
 };
+use crate::marks::StateTag;
 use crate::state::AppCtx;
+use crate::views::issue_page::{IssuePage, load};
 
 /// Resolved initial edit-form values combining optional saved drafts (including deliberately emptied `Some("")`) with server fallbacks.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -122,13 +123,7 @@ pub fn IssueDetailView(repo: String, number: u64) -> impl IntoView {
     let data = ctx.live_resource(move || {
         let client = ctx.client();
         let r = repo_stored.get_value();
-        async move {
-            let (issue_res, comments_res) = tokio::join!(
-                client.get_issue(&r, number),
-                client.list_issue_comments(&r, number)
-            );
-            Ok::<_, ClientError>((issue_res?, comments_res))
-        }
+        async move { load(&client, &r, number).await }
     });
 
     Effect::new(move |_| {
@@ -141,9 +136,7 @@ pub fn IssueDetailView(repo: String, number: u64) -> impl IntoView {
         {move || match data.get() {
             None => view! { <div class="empty">"loading issue..."</div> }.into_any(),
             Some(Err(err)) => view! { <div class="err">{err.to_string()}</div> }.into_any(),
-            Some(Ok((issue, comments))) => {
-                render_issue_detail(ctx, issue, comments, edit, comment)
-            }
+            Some(Ok(page)) => render_issue_detail(ctx, page, edit, comment),
         }}
     }
     .into_any()
@@ -212,8 +205,7 @@ fn render_issue_editor(ctx: AppCtx, repo: String, number: u64, edit: IssueEditSt
 
 fn render_issue_detail(
     ctx: AppCtx,
-    issue: Issue,
-    comments: Result<Vec<IssueComment>, ClientError>,
+    (issue, comments, opener): IssuePage,
     edit: IssueEditState,
     comment: IssueCommentState,
 ) -> AnyView {
@@ -239,9 +231,9 @@ fn render_issue_detail(
             <button type="button" on:click=start_edit>{icon(Icon::Edit)}"Edit"</button>
         </div>
         <div class="meta">
-            <StateTag state=issue.state.clone() />
+            <StateTag state=issue.state.clone() tone=issue_mark(&issue.state).tone />
             <Labels labels=issue.labels.clone() />
-            <span>{format!("opened {}", ago(issue.created_at, now))}</span>
+            <span>{format!("opened {}", ago(issue.created_at, now))}{opener.map(|actor| view! { " by "<b>{actor}</b> })}</span>
         </div>
         {editor_view}
         <h2 class="subhead">"Description"</h2>
@@ -336,7 +328,7 @@ fn render_issue_composer(
                 </button>
                 <button
                     type="button"
-                    data-submit="1"
+                    data-submit="1" class="primary"
                     disabled=move || comment.busy.get() || comment.text.get().trim().is_empty()
                     on:click=move |_| post_only(false)
                 >

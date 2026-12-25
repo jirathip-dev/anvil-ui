@@ -170,13 +170,13 @@ fn editor(ctx: AppCtx, repo: String, branches: Vec<String>, base: String) -> Any
             </div>
             {render_draft_input(ctx,form.title,title_key,"Title")}
             {render_draft_input(ctx,form.issue,issue_key,"Linked issue # (optional)")}
-            {move || (!form.head.get().is_empty() || !form.issue.get().is_empty()).then(|| invalid.get().map(|message|view!{<p class="wa" role="status">{message}</p>}))}
+            {move || (!form.head.get().is_empty() || !form.issue.get().is_empty()).then(|| invalid.get().map(|message|view!{<p class="m" role="status">{message}</p>}))}
             {render_write_preview_tabs(preview)}
             {move || render_repo_composer_body(ctx,form.body,preview,&body_key,"Description (Markdown)",&md_repo)}
             {move || form.error.get().map(|message|view!{<div class="err" role="alert">{message}</div>})}
             <div class="acts">
                 <button type="button" on:click=move |_|ctx.dismiss_sheet() disabled=move || form.busy.get()>"Cancel"</button>
-                <button type="button" data-submit="1" disabled=move || form.busy.get() || invalid.get().is_some()
+                <button type="button" class="primary" data-submit="1" disabled=move || form.busy.get() || invalid.get().is_some()
                     on:click=move |_|submit(ctx,repo.clone(),form)>
                     {move || if form.busy.get() {"Creating…"}else{"Create PR"}}
                 </button>

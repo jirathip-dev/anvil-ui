@@ -59,16 +59,6 @@ struct LateSupportTests {
         return window
     }
 
-    private func settle(_ window: NSWindow, until condition: () -> Bool) async -> Bool {
-        let deadline = ContinuousClock.now + .seconds(10)
-        while !condition() {
-            if ContinuousClock.now >= deadline { return false }
-            window.layoutIfNeeded()
-            await Task.yield()
-        }
-        return true
-    }
-
     /// Lets work that is already queued on the main actor finish.
     private func drain(_ window: NSWindow) async {
         for _ in 0..<100 {

@@ -27,6 +27,20 @@ const TOKENS = [
   "--r",
   "--p",
   "--c",
+  "--open",
+  "--check",
+  "--lift-a",
+  "--lift-b",
+  "--add-bg",
+  "--add-em",
+  "--del-bg",
+  "--del-em",
+  "--hl",
+  "--kw",
+  "--ty",
+  "--st",
+  "--nu",
+  "--mc",
 ];
 
 const RETIRED_JS_PATHS = [
@@ -271,6 +285,28 @@ function resolveFontFamily(rules, chain) {
   return winner.val;
 }
 
+// Contrast is checked on palette colours, so text must be drawn at full strength. Only controls that are
+// switched off, chart fills and the pulsing check icon may fade. 0 hides an element and 1 shows it.
+const MAY_FADE = new Set(["button[disabled]", ".k-o", "@keyframes pulse 50%"]);
+
+export function checkTextOpacity(css) {
+  const flat = css
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/(@keyframes\s+[\w-]+)\s*\{((?:[^{}]*\{[^{}]*\})*)[^{}]*\}/g, (_, name, steps) =>
+      steps.replace(/([^{}]+)\{/g, (_step, at) => at.split(",").map((s) => `${name} ${s.trim()}`).join(",") + "{"),
+    );
+  const out = [];
+  for (const [, header, body] of flat.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    for (const [, value] of body.matchAll(/(?:^|;)\s*opacity\s*:\s*([^;]+)/gi)) {
+      if (/^(?:0|1|0%|100%)$/.test(value.trim())) continue;
+      for (const sel of header.split(",").map((s) => s.trim().replace(/\s+/g, " "))) {
+        if (!MAY_FADE.has(sel)) out.push(`dist/@/app.css: ${sel} fades its text with opacity:${value.trim()}; use a palette colour`);
+      }
+    }
+  }
+  return out;
+}
+
 export function checkCodeFonts(rootDir) {
   const appCss = fs.readFileSync(path.join(rootDir, "dist/@/app.css"), "utf8");
   const rules = parseTopLevelCssRules(appCss);
@@ -466,6 +502,7 @@ function main() {
 
   checkSchemes(dist);
   for (const p of checkCodeFonts(root)) problems.push(p);
+  for (const p of checkTextOpacity(fs.readFileSync(path.join(dist, "@/app.css"), "utf8"))) problems.push(p);
   for (const p of checkShaMarkup(root)) problems.push(p);
   for (const p of checkPageSearchFocus(root)) problems.push(p);
   for (const p of checkIosProseFonts(root)) problems.push(p);

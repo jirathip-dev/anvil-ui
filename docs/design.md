@@ -44,7 +44,7 @@ These belong to the **anvil** repo, not here. Without `--ui-dir` the owner canno
 
 Aligned with `drover-ui` `main` (its board.css and scheme JSON files) so the two feel like one product.
 
-**Tokens — same names and scheme JSON format as drover-ui.** `--bg --card --edge --line --scrim --fg --mute --l --link --g --a --r --p --c` (+ diff tokens below). `--l` = accent/active; `--g/--a/--r` = ok/warn/bad; `--p` = merged; `--c` = info/sha.
+**Tokens — same names and scheme JSON format as drover-ui.** `--bg --card --edge --line --scrim --fg --mute --l --link --g --a --r --p --c` (+ diff tokens below). `--l` = accent/active; `--g/--open/--check/--r` = passed or merged/open/checking/failed; `--a` = needs you, nothing else; `--c` = technical text. State rules: [parity.md](parity.md#look).
 Spacing `--s1:4px --s2:8px --s3:12px --s4:16px`, `--ctl:28px` control height, `--hit:44px` row/touch height.
 
 **Schemes.** Ship `clean` (pair, default), `github-dark`, `paper` copied verbatim from drover-ui's schemes folder, applied the drover way (`<style id="sch">` rewrite, `html[data-scheme]`, `meta[theme-color]`).
@@ -52,7 +52,7 @@ Two deliberate differences from drover-ui:
 - Default is **`auto`** — `clean` dark/light following `prefers-color-scheme` (drover-ui has no auto). Choice persists in `localStorage["anvil.scheme"]`.
 - **Visible focus ring**: `:focus-visible{outline:1px solid var(--l);outline-offset:1px}` (drover-ui has none; needed for keyboard use). Worth upstreaming to drover-ui.
 
-**Diff tokens** (derived, no new colours): `--add-bg: color-mix(in srgb, var(--g) 14%, transparent)`, `--del-bg: color-mix(in srgb, var(--r) 14%, transparent)`, word-level emphasis at 30%, hunk header `--card` bg + `--c` text.
+**Diff tokens** (solid, so text keeps 4.5:1 on them): `--add-bg`, `--del-bg`, and `--add-em`, `--del-em` for word-level emphasis, hunk header `--card` bg + `--c` text.
 
 **Typography.** Whole app monospace, as drover-ui: `font: var(--fs)/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace`, `--fs:13px`, `--fs-meta:11px`, `--fs-input:16px` (no iOS zoom). Weights 400/700 only. Rendered markdown keeps monospace but uses line-height 1.55 and max-width `80ch`; headings are 700 with `#` prefix in `--mute` instead of size jumps (h1 15px, h2 14px, rest 13px).
 

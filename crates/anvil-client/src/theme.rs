@@ -186,16 +186,19 @@ pub struct Palette {
     pub accent: RgbaColor,
     pub link: RgbaColor,
     pub ok: RgbaColor,
-    pub warn: RgbaColor,
+    pub open: RgbaColor,
+    pub checking: RgbaColor,
+    pub needs_you: RgbaColor,
     pub bad: RgbaColor,
     pub merged: RgbaColor,
     pub info: RgbaColor,
+    pub raised_top: RgbaColor,
+    pub raised_bottom: RgbaColor,
     pub add_bg: RgbaColor,
     pub add_em_bg: RgbaColor,
     pub del_bg: RgbaColor,
     pub del_em_bg: RgbaColor,
     pub hl_bg: RgbaColor,
-    pub mark_bg: RgbaColor,
     pub syn_keyword: RgbaColor,
     pub syn_type: RgbaColor,
     pub syn_string: RgbaColor,
@@ -225,27 +228,42 @@ impl Palette {
 
     /// Returns `(property, value)` CSS custom property declarations for `dist/@/app.css`.
     #[must_use]
-    pub fn css_decls(&self) -> [(&'static str, String); 15] {
-        [
-            (
-                "color-scheme",
-                if self.is_dark { "dark" } else { "light" }.to_owned(),
-            ),
-            ("--bg", self.bg.to_css()),
-            ("--card", self.card.to_css()),
-            ("--edge", self.edge.to_css()),
-            ("--line", self.line.to_css()),
-            ("--scrim", self.scrim.to_css()),
-            ("--fg", self.fg.to_css()),
-            ("--mute", self.mute.to_css()),
-            ("--l", self.accent.to_css()),
-            ("--link", self.link.to_css()),
-            ("--g", self.ok.to_css()),
-            ("--a", self.warn.to_css()),
-            ("--r", self.bad.to_css()),
-            ("--p", self.merged.to_css()),
-            ("--c", self.info.to_css()),
-        ]
+    pub fn css_decls(&self) -> Vec<(&'static str, String)> {
+        let scheme = if self.is_dark { "dark" } else { "light" };
+        let colors = [
+            ("--bg", self.bg),
+            ("--card", self.card),
+            ("--edge", self.edge),
+            ("--line", self.line),
+            ("--scrim", self.scrim),
+            ("--fg", self.fg),
+            ("--mute", self.mute),
+            ("--l", self.accent),
+            ("--link", self.link),
+            ("--g", self.ok),
+            ("--a", self.needs_you),
+            ("--r", self.bad),
+            ("--p", self.merged),
+            ("--c", self.info),
+            ("--open", self.open),
+            ("--check", self.checking),
+            ("--lift-a", self.raised_top),
+            ("--lift-b", self.raised_bottom),
+            ("--add-bg", self.add_bg),
+            ("--add-em", self.add_em_bg),
+            ("--del-bg", self.del_bg),
+            ("--del-em", self.del_em_bg),
+            ("--hl", self.hl_bg),
+            ("--kw", self.syn_keyword),
+            ("--ty", self.syn_type),
+            ("--st", self.syn_string),
+            ("--nu", self.syn_number),
+            ("--mc", self.syn_macro),
+        ];
+        std::iter::once(("color-scheme", scheme.to_owned()))
+            .chain(colors.map(|(name, color)| (name, color.to_css())))
+            .chain(crate::look::depth_css(self.is_dark))
+            .collect()
     }
 
     /// Background hex value suitable for `<meta name="theme-color">`.
@@ -267,21 +285,24 @@ impl Palette {
             accent: seed.accent,
             link: seed.link,
             ok: seed.ok,
-            warn: seed.warn,
+            open: seed.link,
+            checking: seed.info,
+            needs_you: seed.needs_you,
             bad: seed.bad,
             merged: seed.merged,
             info: seed.info,
+            raised_top: seed.card,
+            raised_bottom: seed.card,
             add_bg: seed.ok.with_alpha(0x24),
             add_em_bg: seed.ok.with_alpha(0x4d),
             del_bg: seed.bad.with_alpha(0x24),
             del_em_bg: seed.bad.with_alpha(0x4d),
-            hl_bg: seed.warn.with_alpha(0x2e),
-            mark_bg: seed.warn.with_alpha(0x48),
+            hl_bg: seed.needs_you.with_alpha(0x2e),
             syn_keyword: seed.merged,
             syn_type: seed.info,
             syn_string: seed.ok,
             syn_comment: seed.mute,
-            syn_number: seed.warn,
+            syn_number: seed.needs_you,
             syn_macro: seed.link,
         }
     }
@@ -289,45 +310,77 @@ impl Palette {
     /// Exact tokens from `dist/@/schemes/clean.json` (`schemes.dark`).
     #[must_use]
     pub const fn clean_dark() -> Self {
-        Self::build(PaletteSeed {
-            is_dark: true,
-            bg: RgbaColor::rgb(0x19_1b_1e),
-            card: RgbaColor::rgb(0x22_26_2b),
-            edge: RgbaColor::rgb(0x47_4d_55),
-            line: RgbaColor::rgb(0x36_3a_40),
-            scrim: RgbaColor::rgba(0x00_00_00, 0x99),
-            fg: RgbaColor::rgb(0xf1_f2_f3),
-            mute: RgbaColor::rgb(0xa6_af_b8),
-            accent: RgbaColor::rgb(0xf1_f2_f3),
-            link: RgbaColor::rgb(0x8b_bc_ff),
-            ok: RgbaColor::rgb(0x86_d0_a2),
-            warn: RgbaColor::rgb(0xeb_bd_7d),
-            bad: RgbaColor::rgb(0xfb_99_8e),
-            merged: RgbaColor::rgb(0xbb_aa_fa),
-            info: RgbaColor::rgb(0x76_c6_c8),
-        })
+        Self {
+            open: RgbaColor::rgb(0x008a_b8f2),
+            checking: RgbaColor::rgb(0x006d_d0c6),
+            raised_top: RgbaColor::rgb(0x0026_2626),
+            raised_bottom: RgbaColor::rgb(0x001f_1f1f),
+            add_bg: RgbaColor::rgb(0x001b_2c20),
+            add_em_bg: RgbaColor::rgb(0x0021_412b),
+            del_bg: RgbaColor::rgb(0x0033_211f),
+            del_em_bg: RgbaColor::rgb(0x0055_2a26),
+            hl_bg: RgbaColor::rgb(0x0033_383d),
+            syn_keyword: RgbaColor::rgb(0x00bb_aafa),
+            syn_type: RgbaColor::rgb(0x0076_c6c8),
+            syn_string: RgbaColor::rgb(0x0086_d0a2),
+            syn_number: RgbaColor::rgb(0x00eb_bd7d),
+            syn_macro: RgbaColor::rgb(0x008b_bcff),
+            ..Self::build(PaletteSeed {
+                is_dark: true,
+                bg: RgbaColor::rgb(0x0016_1616),
+                card: RgbaColor::rgb(0x0021_2121),
+                edge: RgbaColor::rgb(0x004a_4a4a),
+                line: RgbaColor::rgb(0x002e_2e2e),
+                scrim: RgbaColor::rgba(0x00_00_00, 0x99),
+                fg: RgbaColor::rgb(0x00f4_f4f4),
+                mute: RgbaColor::rgb(0x00a6_a6a6),
+                accent: RgbaColor::rgb(0x00f4_f4f4),
+                link: RgbaColor::rgb(0x00c2_cad3),
+                ok: RgbaColor::rgb(0x008f_d09b),
+                needs_you: RgbaColor::rgb(0x00f0_b45c),
+                bad: RgbaColor::rgb(0x00fb_998e),
+                merged: RgbaColor::rgb(0x00b9_a6f7),
+                info: RgbaColor::rgb(0x00b4_c0c0),
+            })
+        }
     }
 
     /// Exact tokens from `dist/@/schemes/clean.json` (`schemes.light`).
     #[must_use]
     pub const fn clean_light() -> Self {
-        Self::build(PaletteSeed {
-            is_dark: false,
-            bg: RgbaColor::rgb(0xfd_fd_fe),
-            card: RgbaColor::rgb(0xf2_f4_f7),
-            edge: RgbaColor::rgb(0xca_d3_dd),
-            line: RgbaColor::rgb(0xdc_e2_e7),
-            scrim: RgbaColor::rgba(0x00_00_00, 0x4d),
-            fg: RgbaColor::rgb(0x1c_22_2b),
-            mute: RgbaColor::rgb(0x55_61_6d),
-            accent: RgbaColor::rgb(0x1c_22_2b),
-            link: RgbaColor::rgb(0x20_5d_b1),
-            ok: RgbaColor::rgb(0x18_6a_41),
-            warn: RgbaColor::rgb(0x8c_52_09),
-            bad: RgbaColor::rgb(0xb4_35_2f),
-            merged: RgbaColor::rgb(0x69_4b_ae),
-            info: RgbaColor::rgb(0x00_69_6d),
-        })
+        Self {
+            open: RgbaColor::rgb(0x001f_5fb0),
+            checking: RgbaColor::rgb(0x000b_6b6b),
+            raised_top: RgbaColor::rgb(0x00ff_ffff),
+            raised_bottom: RgbaColor::rgb(0x00fb_fbfb),
+            add_bg: RgbaColor::rgb(0x00e3_f2e6),
+            add_em_bg: RgbaColor::rgb(0x00c9_e8d0),
+            del_bg: RgbaColor::rgb(0x00fb_e9e7),
+            del_em_bg: RgbaColor::rgb(0x00f8_d3ce),
+            hl_bg: RgbaColor::rgb(0x00df_e3e8),
+            syn_keyword: RgbaColor::rgb(0x0069_4bae),
+            syn_type: RgbaColor::rgb(0x0000_696d),
+            syn_string: RgbaColor::rgb(0x0018_6a41),
+            syn_number: RgbaColor::rgb(0x008c_5209),
+            syn_macro: RgbaColor::rgb(0x0020_5db1),
+            ..Self::build(PaletteSeed {
+                is_dark: false,
+                bg: RgbaColor::rgb(0x00f6_f5f4),
+                card: RgbaColor::rgb(0x00f5_f5f5),
+                edge: RgbaColor::rgb(0x00d2_d2d2),
+                line: RgbaColor::rgb(0x00e6_e6e6),
+                scrim: RgbaColor::rgba(0x00_00_00, 0x4d),
+                fg: RgbaColor::rgb(0x001c_1c1c),
+                mute: RgbaColor::rgb(0x005c_5c5c),
+                accent: RgbaColor::rgb(0x001c_1c1c),
+                link: RgbaColor::rgb(0x0044_525f),
+                ok: RgbaColor::rgb(0x002b_7040),
+                needs_you: RgbaColor::rgb(0x0094_580d),
+                bad: RgbaColor::rgb(0x00b4_352f),
+                merged: RgbaColor::rgb(0x0068_46b8),
+                info: RgbaColor::rgb(0x0045_5d5d),
+            })
+        }
     }
 
     /// Exact tokens from `dist/@/schemes/github-dark.json`.
@@ -346,7 +399,7 @@ impl Palette {
             accent: link,
             link,
             ok: RgbaColor::rgb(0x3f_b9_50),
-            warn: RgbaColor::rgb(0xd2_99_22),
+            needs_you: RgbaColor::rgb(0xd2_99_22),
             bad: RgbaColor::rgb(0xf8_51_49),
             merged: RgbaColor::rgb(0xbc_8c_ff),
             info: RgbaColor::rgb(0x39_c5_cf),
@@ -369,23 +422,23 @@ impl Palette {
             accent: link,
             link,
             ok: RgbaColor::rgb(0x19_7b_35),
-            warn: RgbaColor::rgb(0x8a_5a_00),
+            needs_you: RgbaColor::rgb(0x8a_5a_00),
             bad: RgbaColor::rgb(0xc4_20_2b),
             merged: RgbaColor::rgb(0x7c_4d_cf),
             info: RgbaColor::rgb(0x0b_74_80),
         })
     }
 
-    /// Returns a categorical color for language/stats bars by slot index.
+    /// Returns a chart color by slot index. State colors stay out of charts, so amber, green and red keep one meaning.
     #[must_use]
     pub const fn stat_color(&self, index: usize) -> RgbaColor {
         match index % 6 {
-            0 => self.link,
-            1 => self.ok,
-            2 => self.merged,
-            3 => self.info,
-            4 => self.warn,
-            _ => self.bad,
+            0 => self.mute,
+            1 => self.edge,
+            2 => self.link,
+            3 => self.checking,
+            4 => self.open,
+            _ => self.merged,
         }
     }
 }
@@ -403,7 +456,7 @@ struct PaletteSeed {
     accent: RgbaColor,
     link: RgbaColor,
     ok: RgbaColor,
-    warn: RgbaColor,
+    needs_you: RgbaColor,
     bad: RgbaColor,
     merged: RgbaColor,
     info: RgbaColor,

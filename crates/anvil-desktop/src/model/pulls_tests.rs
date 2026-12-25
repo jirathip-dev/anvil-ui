@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::task::{Context, Poll, Wake, Waker};
 use std::time::{Duration, Instant};
 
+use anvil_client::look::Tone;
 use anvil_client::{CheckRun, ClientConfig, Loadable, PR_TIMELINE_EVENT_LIMIT};
 
 use super::backend::DesktopBackend;
@@ -171,14 +172,40 @@ fn checks_view_keeps_loading_unavailable_and_empty_apart() {
     };
     assert_eq!(
         ChecksView::of(Some(&failed)),
-        ChecksView::Unavailable(Some("HTTP 500"))
+        ChecksView::Unavailable("HTTP 500")
     );
+    let retrying = Loadable {
+        loading: true,
+        ..failed.clone()
+    };
+    assert_eq!(ChecksView::of(Some(&retrying)), ChecksView::Loading);
     let stale = Loadable {
         stale: true,
         ..ready(Vec::new())
     };
-    assert_eq!(ChecksView::of(Some(&stale)), ChecksView::Unavailable(None));
-    assert_eq!(ChecksView::of(Some(&stale)).runs(), None);
+    assert_eq!(ChecksView::of(Some(&stale)), ChecksView::Ready(&[]));
+    let reloading = Loadable {
+        loading: true,
+        ..stale.clone()
+    };
+    assert_eq!(ChecksView::of(Some(&reloading)), ChecksView::Ready(&[]));
+    let failed_reload = Loadable {
+        error: Some("HTTP 500".into()),
+        ..ready(Vec::new())
+    };
+    assert_eq!(
+        ChecksView::of(Some(&failed_reload)),
+        ChecksView::Unavailable("HTTP 500")
+    );
+    let evidence = |view: ChecksView<'_>| view.evidence();
+    assert_eq!(
+        evidence(ChecksView::of(Some(&loading))),
+        (Tone::Quiet, "loading checks…".to_owned())
+    );
+    assert_eq!(
+        evidence(ChecksView::of(Some(&failed))),
+        (Tone::Failed, "Checks unavailable".to_owned())
+    );
     let empty = ready(Vec::new());
     assert_eq!(ChecksView::of(Some(&empty)).runs(), Some(&[][..]));
 }
