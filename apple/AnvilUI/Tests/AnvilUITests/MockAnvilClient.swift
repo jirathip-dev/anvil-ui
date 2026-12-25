@@ -77,7 +77,7 @@ final class MockAnvilClient: AnvilFfiClientProtocol, @unchecked Sendable {
     private var _streamListener: AnvilEventListener?
 
     private var _startStreamCallCount = 0
-    private var _lastMergeArgs: (repo: String, number: UInt64, baseBranch: String, typedConfirmation: String)?
+    private var _lastMergeArgs: (repo: String, number: UInt64, baseBranch: String, expectedHead: String, typedConfirmation: String)?
     private var _lastPromoteArgs: (repo: String, baseBranch: String, headBranch: String, typedConfirmation: String)?
 
     private var _loads: [String: Int] = [:]
@@ -160,7 +160,7 @@ final class MockAnvilClient: AnvilFfiClientProtocol, @unchecked Sendable {
     var currentToken: String? { lock.withLock { _token } }
     var currentSelectedRepo: String? { lock.withLock { _selectedRepo } }
     var startStreamCallCount: Int { lock.withLock { _startStreamCallCount } }
-    var lastMergeArgs: (repo: String, number: UInt64, baseBranch: String, typedConfirmation: String)? {
+    var lastMergeArgs: (repo: String, number: UInt64, baseBranch: String, expectedHead: String, typedConfirmation: String)? {
         lock.withLock { _lastMergeArgs }
     }
     var lastPromoteArgs: (repo: String, baseBranch: String, headBranch: String, typedConfirmation: String)? {
@@ -382,9 +382,12 @@ final class MockAnvilClient: AnvilFfiClientProtocol, @unchecked Sendable {
         )
     }
 
-    func mergePr(repo: String, number: UInt64, baseBranch: String, typedConfirmation: String) async throws -> FfiPullRequest {
+    func mergePr(repo: String, number: UInt64, baseBranch: String, expectedHead: String, typedConfirmation: String) async throws -> FfiPullRequest {
+        guard expectedHead == samplePR.headSha else {
+            throw FfiError.HeadChanged(message: "New commits were pushed")
+        }
         lock.withLock {
-            _lastMergeArgs = (repo: repo, number: number, baseBranch: baseBranch, typedConfirmation: typedConfirmation)
+            _lastMergeArgs = (repo: repo, number: number, baseBranch: baseBranch, expectedHead: expectedHead, typedConfirmation: typedConfirmation)
         }
         return FfiPullRequest(draft: samplePR.draft, repo: repo, number: number, issue: samplePR.issue, headBranch: samplePR.headBranch, baseBranch: baseBranch, title: samplePR.title, body: samplePR.body, headSha: samplePR.headSha, state: "merged", labels: samplePR.labels, mergeSha: "deadbeef", createdAt: samplePR.createdAt, updatedAt: 1_700_000_400, mergedAt: 1_700_000_400)
     }
@@ -396,7 +399,7 @@ final class MockAnvilClient: AnvilFfiClientProtocol, @unchecked Sendable {
         listener?.onStep(step: .find)
         listener?.onStep(step: .merge(prNumber: 4))
         listener?.onStep(step: .done(prNumber: 4, mergeSha: "deadbeef"))
-        return try await mergePr(repo: repo, number: 4, baseBranch: baseBranch, typedConfirmation: typedConfirmation)
+        return try await mergePr(repo: repo, number: 4, baseBranch: baseBranch, expectedHead: samplePR.headSha, typedConfirmation: typedConfirmation)
     }
 
     func listChecks(repo: String, sha: String) async throws -> [FfiCheckRun] {

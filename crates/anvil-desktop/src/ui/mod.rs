@@ -310,6 +310,17 @@ impl AnvilApp {
         cx.notify();
     }
 
+    pub(crate) fn open_merge_sheet(
+        &mut self,
+        head_sha: String,
+        protected: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.ui.open_merge_sheet(head_sha);
+        self.active_input = protected.then_some(InputTarget::MergeConfirm);
+        cx.notify();
+    }
+
     pub(crate) fn trigger_search(&mut self, cx: &mut Context<Self>) {
         let has_browse = self
             .backend
@@ -668,6 +679,9 @@ impl AnvilApp {
         if self.ui.busy.is_some() {
             return;
         }
+        let Some(pinned) = self.ui.merge.clone().filter(|m| !m.head_moved) else {
+            return;
+        };
         let confirmation = match MergeConfirmation::build(
             base_branch,
             &self.ui.typed_confirm,
@@ -687,24 +701,25 @@ impl AnvilApp {
         self.ui.error = None;
         let backend = Arc::clone(&self.backend);
         cx.spawn(async move |weak, cx| {
-            let res = backend.merge_pr(&repo, number, &confirmation).await;
+            let res = backend
+                .merge_pr(&repo, number, &pinned.head_sha, &confirmation)
+                .await;
             weak.update(cx, |this, cx| {
-                this.ui.busy = None;
-                match res {
-                    Ok(_) => this.close_sheet_if(ActiveSheet::Merge, cx),
-                    Err(e) => {
-                        this.ui.error = Some(ErrorBanner {
-                            action: BusyAction::Merge,
-                            message: e.to_string(),
-                        });
-                        cx.notify();
-                    }
+                this.ui.finish_merge(res);
+                if this.ui.sheet.is_none() {
+                    this.active_input = None;
                 }
+                cx.notify();
             })
             .ok();
         })
         .detach();
         cx.notify();
+    }
+
+    pub(crate) fn load_new_commits(&mut self, cx: &mut Context<Self>) {
+        self.close_sheet_if(ActiveSheet::Merge, cx);
+        self.backend.ensure_route_data(self.ui.route());
     }
 
     pub(crate) fn submit_promote(&mut self, repo: String, spec: &str, cx: &mut Context<Self>) {
@@ -1139,17 +1154,19 @@ impl AnvilApp {
 
     fn open_merge_shortcut(&mut self, cx: &mut Context<Self>) {
         if let Route::PrDetail { repo, number, .. } = self.ui.route() {
-            let Some(protected) = self.backend.read_state(|s| {
+            let Some((head_sha, protected)) = self.backend.read_state(|s| {
                 s.repo(repo)
                     .and_then(|r| r.pr_details.get(number))
                     .and_then(|d| d.pr.data.as_ref())
                     .filter(|p| p.can_request_merge())
-                    .map(|p| anvil_client::is_protected_base(&p.base_branch))
+                    .map(|p| {
+                        let protected = anvil_client::is_protected_base(&p.base_branch);
+                        (p.head_sha.clone(), protected)
+                    })
             }) else {
                 return;
             };
-            let focus = protected.then_some(InputTarget::MergeConfirm);
-            self.open_sheet_focus(ActiveSheet::Merge, focus, cx);
+            self.open_merge_sheet(head_sha, protected, cx);
         }
     }
 

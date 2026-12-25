@@ -47,6 +47,8 @@
 
 - `ClientError::Local` — Internal/runtime error on the local client side.
 
+- `ClientError::HeadChanged` — The PR head moved after the merge sheet opened. Nothing was merged. The message is written for the person merging.
+
 ## [`crates/anvil-client/src/fmt.rs`](../crates/anvil-client/src/fmt.rs)
 
 **`pr_timeline`**
@@ -105,10 +107,16 @@ a recheck never hides a tab that another repository confirmed. A `/health` respo
 
 **`merge_pr`**
 
-`POST /api/v1/repos/{repo}/prs/{number}/merge`.
+Merges the PR only while its head is `expected_head`, the full commit that was on screen when the merge sheet
+opened. Fetches the PR first. The base branch must match `confirmation.base_branch()`, and a different head returns
+`ClientError::HeadChanged` before anything is posted.
 
-Fetches the PR to verify `confirmation.base_branch()` matches the PR's actual base branch
-so `MergeConfirmation` stays bound to the target branch on direct merges as well as promotes.
+- Other bases post `expected_head` to `/prs/{number}/merge-reviewed`, which compares it under the PR lock. That route
+  also requires a passing `drover/checks` on the commit. Only a `404`, which means an older server, falls back to
+  `/prs/{number}/merge`. Every other refusal is final.
+- `main` and `master` post to `/prs/{number}/merge` with `allow_main`, because the reviewed route refuses them. A push
+  between the fetch and the merge is not detected there, nor on an older server.
+- After a `409` the PR is fetched again. `HeadChanged` is returned if its head moved, otherwise the server's reason.
 
 **`encode_path`**
 
@@ -301,7 +309,8 @@ teardown or forward through a weak Swift proxy if the same object stores the sub
 
 **`merge_pr`**
 
-`POST /api/v1/repos/{repo}/prs/{number}/merge`.
+Merges only while the PR head is `expected_head`, the full commit that was on screen when the sheet opened.
+`FfiError::HeadChanged` means new commits were pushed and nothing was merged; its message can be shown as is.
 
 Protected base branches (`main` / `master`) require `typed_confirmation == base_branch`.
 Cancelling the awaiting Swift `Task` does not abort an in-flight merge request across

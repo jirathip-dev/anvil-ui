@@ -89,6 +89,12 @@ export function checkAdapters(source=read) {
   needs(swift+"Views/DiffViewerView.swift",/palette\.source\(line\.text,/);
   needs(swift+"Views/CodeBrowserView.swift",/palette\.source\(/);
   needs(swift+"Theme/Markdown.swift",/markdownBlocks\(/,/palette\.source\(/);
+  needs(core+"http.rs",/pr\.require_head\(expected_head\)/,/merge-reviewed/);
+  needs(web+"views/sheets.rs",/\.merge_pr\(&repo, pr_number, &head_sha, /,/ClientError::HeadChanged/,/"load new commits"/);
+  needs(gpui+"mod.rs",/\.merge_pr\(&repo, number, &pinned\.head_sha, /);
+  needs(gpui+"sheets.rs",/pinned\.head_moved/,/"load new commits"/);
+  needs(swift+"Store/AnvilAppStore.swift",/expectedHead: target\.pr\.headSha/,/FfiError\.HeadChanged/);
+  needs(swift+"Views/PullRequestDetailView.swift",/sheet\(item: \$mergeTarget\)/,/store\.merge\(target,/,/"Load new commits"/);
   needs(core+"http.rs",/require_ready_for_merge\(/,/req\.validate\(\)/,/patch\.validated\(\)/);
   assert.doesNotMatch(src(swift+"Views/PullRequestsView.swift"),/currentRef: \w+\.isEmpty \?/,"branch placeholder passed as a value");
   needs(swift+"AnvilRootView.swift",/Button\("Search", action: openSearch\)\s*\.keyboardShortcut\("k", modifiers: \.command\)/);

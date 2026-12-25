@@ -461,18 +461,24 @@ impl AnvilFfiClient {
         .await
     }
 
-    /// `POST /api/v1/repos/{repo}/prs/{number}/merge`.
+    /// Merges the PR only while its head is still `expected_head`; otherwise fails with `FfiError::HeadChanged`.
     pub async fn merge_pr(
         &self,
         repo: String,
         number: u64,
         base_branch: String,
+        expected_head: String,
         typed_confirmation: String,
     ) -> Result<FfiPullRequest, FfiError> {
         let store = self.store.clone();
         let confirmation = MergeConfirmation::build(base_branch, &typed_confirmation, None)?;
-        runtime::run(async move { Ok(store.merge_pr(&repo, number, &confirmation).await?.into()) })
-            .await
+        runtime::run(async move {
+            Ok(store
+                .merge_pr(&repo, number, &expected_head, &confirmation)
+                .await?
+                .into())
+        })
+        .await
     }
 
     /// One-click promotion (`head_branch` -> `base_branch`, typically `staging` -> `main`): compares branches, reuses or creates the promotion PR, and merges it after verifying `typed_confirmation == base_branch`.

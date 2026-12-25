@@ -414,6 +414,10 @@ pub enum Action {
         repo: String,
         pr: PullRequest,
     },
+    PrHeadChanged {
+        repo: String,
+        number: u64,
+    },
     ProtectionUpdated {
         repo: String,
         protection: BranchProtection,
@@ -615,6 +619,7 @@ fn apply_mutation(s: &mut AppState, action: Action, fx: &mut Vec<Effect>) -> boo
             comment,
         } => reduce_pr_comment_added(s, repo, number, comment, fx),
         Action::PrMerged { repo, pr } => reduce_pr_merged(s, repo, pr, fx),
+        Action::PrHeadChanged { repo, number } => reduce_pr_head_changed(s, repo, number),
         Action::ProtectionUpdated { repo, protection } => {
             reduce_protection_updated(s, repo, protection, fx)
         }
@@ -994,6 +999,16 @@ fn reduce_pr_comment_added(
     detail.pr.mark_stale();
     state.mark_events_stale();
     fx.push(Effect::RefreshEvents { repo: Some(repo) });
+    true
+}
+
+fn reduce_pr_head_changed(state: &mut AppState, repo: String, number: u64) -> bool {
+    let repo_state = repo_mut(state, repo);
+    repo_state.prs.mark_stale();
+    let detail = pr_detail_entry(repo_state, number);
+    detail.pr.mark_stale();
+    detail.diff_raw.mark_stale();
+    detail.comments.mark_stale();
     true
 }
 

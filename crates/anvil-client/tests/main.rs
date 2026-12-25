@@ -5,4 +5,5 @@ mod fake_server;
 mod images;
 mod markdown;
 mod markdown_flow;
+mod merge;
 mod reducer;

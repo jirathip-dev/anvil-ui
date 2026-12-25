@@ -716,16 +716,35 @@ public final class AnvilAppStore {
         repo: String,
         number: UInt64,
         baseBranch: String,
+        expectedHead: String,
         typedConfirmation: String
     ) async throws -> FfiPullRequest {
         let pr = try await requireClient().mergePr(
             repo: repo,
             number: number,
             baseBranch: baseBranch,
+            expectedHead: expectedHead,
             typedConfirmation: typedConfirmation
         )
         bumpLiveAfterMutation()
         return pr
+    }
+
+    /// Merges the PR a sheet was opened for, only at the head commit that was on screen then.
+    public func merge(_ target: MergeTarget, typedConfirmation: String) async -> MergeOutcome {
+        do {
+            return .merged(try await mergePullRequest(
+                repo: target.pr.repo,
+                number: target.pr.number,
+                baseBranch: target.pr.baseBranch,
+                expectedHead: target.pr.headSha,
+                typedConfirmation: typedConfirmation
+            ))
+        } catch let FfiError.HeadChanged(message) {
+            return .headMoved(message)
+        } catch {
+            return .failed(AnvilFormatter.errorMessage(error))
+        }
     }
 
     public func promote(

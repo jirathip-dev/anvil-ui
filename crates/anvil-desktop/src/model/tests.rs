@@ -4,8 +4,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use anvil_client::{
-    BranchProtection, ClientConfig, CommitLogKey, CommitSummary, CreateIssueRequest, EmphasisSpan,
-    EventsKey, ForgeEvent, MAX_COLLAPSE_LINES, MIN_COLLAPSE_LINES, MergeConfirmation,
+    BranchProtection, ClientConfig, ClientError, CommitLogKey, CommitSummary, CreateIssueRequest,
+    EmphasisSpan, EventsKey, ForgeEvent, MAX_COLLAPSE_LINES, MIN_COLLAPSE_LINES, MergeConfirmation,
     PromotionPair, SearchKey, UpdateIssueRequest, UpdateProtectionRequest,
 };
 use axum::extract::Query;
@@ -1070,6 +1070,50 @@ fn backend_bootstrap_mutations_and_promote_against_mock_server() -> Result<(), &
     drop(backend);
     drop(server);
     Ok(())
+}
+
+#[test]
+fn push_after_opening_the_merge_sheet_stops_the_merge_until_it_is_reloaded()
+-> Result<(), &'static str> {
+    let server = spawn_mock_server(true, true).ok_or("mock server failed to start")?;
+    let backend = DesktopBackend::connect(ClientConfig::new(format!("http://{}", server.addr)))
+        .map_err(|_| "backend failed to connect")?;
+    let confirmed = MergeConfirmation::build("main", "main", None).map_err(|_| "confirmation")?;
+    let mut ui = UiState::new(Prefs::default(), LaunchOverrides::default());
+    let submit = |ui: &mut UiState| {
+        let shown = ui.merge.as_ref().map_or("", |m| m.head_sha.as_str());
+        let result = backend.block_on(backend.merge_pr("demo", 4, shown, &confirmed));
+        ui.finish_merge(result);
+    };
+
+    ui.open_merge_sheet("0ld0000".into());
+    ui.typed_confirm = "main".into();
+    submit(&mut ui);
+    assert_eq!(server.merge_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(ui.sheet, Some(ActiveSheet::Merge));
+    assert!(ui.merge.as_ref().is_some_and(|m| m.head_moved));
+    let message = ui.error.as_ref().map_or("", |e| e.message.as_str());
+    assert!(message.contains("New commits were pushed"), "{message}");
+    ui.request_dismiss();
+    assert_eq!((ui.sheet, ui.merge.as_ref()), (None, None));
+
+    ui.open_merge_sheet("abc1234".into());
+    submit(&mut ui);
+    assert_eq!(server.merge_calls.load(Ordering::SeqCst), 1);
+    assert!(ui.sheet.is_none() && ui.error.is_none());
+    Ok(())
+}
+
+#[test]
+fn ordinary_merge_failure_keeps_the_sheet_and_the_typed_confirmation() {
+    let mut ui = UiState::new(Prefs::default(), LaunchOverrides::default());
+    ui.open_merge_sheet("abc1234".into());
+    ui.typed_confirm = "main".into();
+    ui.finish_merge(Err(ClientError::InvalidInput {
+        message: "busy".into(),
+    }));
+    assert_eq!(ui.typed_confirm, "main");
+    assert!(ui.merge.as_ref().is_some_and(|m| !m.head_moved));
 }
 
 fn browse_test_routes() -> Vec<Route> {

@@ -301,20 +301,30 @@ async fn fetch_pr_bundle(
     })
 }
 
-fn open_merge_sheet(ctx: AppCtx, pr: &PullRequest, checks: &Result<Vec<CheckRun>, ClientError>) {
+fn merge_sheet(
+    pr: &PullRequest,
+    checks: &Result<Vec<CheckRun>, ClientError>,
+) -> Option<ActiveSheet> {
     if !pr.can_request_merge() {
-        return;
+        return None;
     }
     let (checks_warn, checks_note) = pr_checks_evidence(checks);
-    ctx.sheet.set(Some(ActiveSheet::Merge {
+    Some(ActiveSheet::Merge {
         repo: pr.repo.clone(),
         pr_number: pr.number,
         base_branch: pr.base_branch.clone(),
         head_branch: pr.head_branch.clone(),
+        head_sha: pr.head_sha.clone(),
         pr_title: pr.title.clone(),
         checks_note,
         checks_warn,
-    }));
+    })
+}
+
+fn open_merge_sheet(ctx: AppCtx, pr: &PullRequest, checks: &Result<Vec<CheckRun>, ClientError>) {
+    if let Some(sheet) = merge_sheet(pr, checks) {
+        ctx.sheet.set(Some(sheet));
+    }
 }
 
 fn wire_pr_merge_shortcut(ctx: AppCtx, data: LocalResource<Result<PrBundle, ClientError>>) {
@@ -1010,6 +1020,34 @@ mod tests {
         assert!(!can_comment_inline("closed", &ok_comments));
         assert!(!can_comment_inline("open", &failed_comments));
         assert!(!can_comment_inline("open", &missing_comments));
+    }
+
+    #[test]
+    fn merge_sheet_pins_the_full_head_commit_on_screen() {
+        let head = "1111111111111111111111111111111111111111";
+        let mut pr = PullRequest {
+            draft: false,
+            repo: "demo".into(),
+            number: 4,
+            issue: None,
+            head_branch: "feat".into(),
+            base_branch: "staging".into(),
+            title: "Pin".into(),
+            body: String::new(),
+            head_sha: head.into(),
+            state: "open".into(),
+            labels: Vec::new(),
+            merge_sha: None,
+            created_at: 1,
+            updated_at: 1,
+            merged_at: None,
+        };
+        assert!(matches!(
+            merge_sheet(&pr, &Ok(Vec::new())),
+            Some(ActiveSheet::Merge { head_sha, .. }) if head_sha == head
+        ));
+        pr.draft = true;
+        assert_eq!(merge_sheet(&pr, &Ok(Vec::new())), None);
     }
 
     #[test]

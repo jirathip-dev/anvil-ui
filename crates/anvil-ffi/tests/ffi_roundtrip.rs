@@ -351,12 +351,6 @@ async fn ffi_client_async_actions_observer_sse_and_promote_work_end_to_end() {
     assert_eq!((diff.total_additions, diff.total_deletions), (1, 1));
     assert_eq!(diff.files.len(), 1);
 
-    let refused = client
-        .merge_pr("demo".into(), 4, "main".into(), "wrong".into())
-        .await
-        .unwrap_err();
-    assert!(matches!(refused, FfiError::InvalidInput { .. }));
-
     let promo_listener = Arc::new(TestPromoteListener {
         steps: Mutex::new(Vec::new()),
     });
@@ -411,7 +405,13 @@ async fn ffi_merge_pr_verifies_base_branch_and_events_keep_global_snapshot_isola
     let client = AnvilFfiClient::new(url, "ios-app".into(), None).unwrap();
 
     let mismatch = client
-        .merge_pr("demo".into(), 4, "staging".into(), String::new())
+        .merge_pr(
+            "demo".into(),
+            4,
+            "staging".into(),
+            "abc1234".into(),
+            String::new(),
+        )
         .await
         .unwrap_err();
     assert!(matches!(mismatch, FfiError::InvalidInput { .. }));
@@ -424,6 +424,25 @@ async fn ffi_merge_pr_verifies_base_branch_and_events_keep_global_snapshot_isola
     assert_eq!(scoped.first().map(|e| e.seq), Some(99));
     assert_eq!(client.snapshot().events.first().map(|e| e.seq), Some(42));
 
+    server_task.abort();
+}
+
+#[tokio::test]
+async fn ffi_merge_pr_stops_when_the_shown_head_is_no_longer_live() {
+    let (url, _tick_tx, server_task) = start_mini_server().await;
+    let client = AnvilFfiClient::new(url, "ios-app".into(), None).unwrap();
+    let merge_typing = |typed: &str, head: &str| {
+        client.merge_pr("demo".into(), 4, "main".into(), head.into(), typed.into())
+    };
+
+    let mistyped = merge_typing("wrong", "abc1234").await.unwrap_err();
+    assert!(matches!(mistyped, FfiError::InvalidInput { .. }));
+    let refused = merge_typing("main", "0ld0000").await.unwrap_err();
+    assert!(
+        matches!(refused, FfiError::HeadChanged { ref message } if message.contains("nothing was merged"))
+    );
+    let merged = merge_typing("main", "abc1234").await.unwrap();
+    assert_eq!(merged.state, "merged");
     server_task.abort();
 }
 

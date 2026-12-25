@@ -31,6 +31,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Merging on Web, macOS and iOS merges only the commit that was on screen when the merge sheet opened. If someone
+  pushed since, nothing is merged and the sheet offers to load the new commits. Merges into branches other than `main`
+  and `master` now use `merge-reviewed`, which needs a passing `drover/checks` on that commit (#90).
 - The macOS app's updater picks the most recently published desktop build instead of the first one GitHub lists, and
   never offers a build older than the one running (#85).
 - Code, Commits, Stats and Search no longer disappear after a fresh start or a dropped request on iOS, macOS

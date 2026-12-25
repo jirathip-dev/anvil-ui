@@ -695,11 +695,12 @@ impl AnvilClient {
         .await
     }
 
-    /// `POST /api/v1/repos/{repo}/prs/{number}/merge`.
+    /// Merges the PR only while its head is still `expected_head`, the full commit the user was shown; otherwise returns [`ClientError::HeadChanged`].
     pub async fn merge_pr(
         &self,
         repo: &str,
         number: u64,
+        expected_head: &str,
         confirmation: &MergeConfirmation,
     ) -> Result<PullRequest, ClientError> {
         let pr = self.get_pr(repo, number).await?;
@@ -713,7 +714,61 @@ impl AnvilClient {
             });
         }
         pr.require_ready_for_merge()?;
-        self.post_merge_pr(repo, number, confirmation).await
+        pr.require_head(expected_head)?;
+        let merged = if confirmation.allow_main() {
+            self.post_merge_pr(repo, number, confirmation).await
+        } else {
+            self.post_merge_reviewed(repo, number, expected_head, confirmation)
+                .await
+        };
+        match merged {
+            Err(err) if err.status() == Some(409) => Err(self
+                .explain_conflict(repo, number, expected_head, err)
+                .await),
+            other => other,
+        }
+    }
+
+    async fn post_merge_reviewed(
+        &self,
+        repo: &str,
+        number: u64,
+        expected_head: &str,
+        confirmation: &MergeConfirmation,
+    ) -> Result<PullRequest, ClientError> {
+        let path = format!("{}/prs/{number}/merge-reviewed", repo_prefix(repo)?);
+        let body = MergeReviewedWire {
+            expected_head,
+            actor: self.merge_actor(confirmation),
+        };
+        match self.send_json(HttpMethod::Post, &path, &body).await {
+            Err(err) if err.is_not_found() => self.post_merge_pr(repo, number, confirmation).await,
+            other => other,
+        }
+    }
+
+    async fn explain_conflict(
+        &self,
+        repo: &str,
+        number: u64,
+        expected_head: &str,
+        refusal: ClientError,
+    ) -> ClientError {
+        let moved = match self.get_pr(repo, number).await {
+            Ok(fresh) => fresh.require_head(expected_head).is_err(),
+            Err(_) => refusal.to_string().contains("head changed"),
+        };
+        if moved {
+            ClientError::HeadChanged
+        } else {
+            refusal
+        }
+    }
+
+    fn merge_actor(&self, confirmation: &MergeConfirmation) -> String {
+        confirmation
+            .actor()
+            .map_or_else(|| self.actor(), str::to_owned)
     }
 
     async fn post_merge_pr(
@@ -726,10 +781,10 @@ impl AnvilClient {
         if confirmation.allow_main() {
             body.insert("allow_main".into(), Value::Bool(true));
         }
-        let actor = confirmation
-            .actor()
-            .map_or_else(|| self.actor(), str::to_owned);
-        body.insert("actor".into(), Value::String(actor));
+        body.insert(
+            "actor".into(),
+            Value::String(self.merge_actor(confirmation)),
+        );
         let path = format!("{}/prs/{number}/merge", repo_prefix(repo)?);
         self.send_json(HttpMethod::Post, &path, &Value::Object(body))
             .await
@@ -1171,6 +1226,12 @@ struct CreateIssueWire<'a> {
 struct CreateCommentWire<'a> {
     body: &'a str,
     author: String,
+}
+
+#[derive(Serialize)]
+struct MergeReviewedWire<'a> {
+    expected_head: &'a str,
+    actor: String,
 }
 
 #[derive(Serialize)]

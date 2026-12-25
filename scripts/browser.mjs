@@ -28,6 +28,8 @@ await page.route("**/*",async route=>{
     if(req.method()!=="GET"){
       state.writes.push({method:req.method(),path:p,data:req.postDataJSON()});
       if(state.pending)await state.pending;
+      const answer=state.answer?.(p);
+      if(answer)return route.fulfill(answer);
       if(state.acceptCreation && req.method()==="POST" && p==="/api/v1/repos/atlas/prs"){
         return route.fulfill({status:201,json:{...fixture.prs[0],...req.postDataJSON(),number:14}});
       }
@@ -176,6 +178,48 @@ async function checkSheets(){
   assert.ok(await page.locator(".syn-keyword").count(),"file syntax");
   assert.ok(await page.locator(".syn-comment").count(),"file comments");
   assert.deepEqual(state.writes,[]);
+}
+async function checkMergeHead(){
+  const [pushed,raced]=["2".repeat(40),"3".repeat(40)];
+  const route="/api/v1/repos/atlas/prs/14/merge",confirm=button("confirm merge"),load=button("load new commits");
+  const open=async()=>{await button("Merge").click();await confirm.waitFor();};
+  const refuse=async name=>{
+    await confirm.click();
+    await load.waitFor();
+    assert.match(await sheet.innerText(),/New commits were pushed.*nothing was merged/);
+    assert.equal(await confirm.count(),0);
+    await snapshot(name,true);
+  };
+  const reloaded=()=>page.waitForResponse(res=>res.url().includes("/checks/")).then(res=>res.finished());
+  const reload=async head=>{
+    const fresh=reloaded();
+    await load.click();
+    await sheet.waitFor({state:"hidden"});
+    await fresh;
+    await page.getByText(head.slice(0,7)).first().waitFor({state:"attached"});
+  };
+  await visit("pr");
+  await open();
+  state.head=pushed;
+  await refuse("headMoved");
+  assert.deepEqual(state.writes,[],"A push after opening must stop the merge");
+  await reload(pushed);
+  await open();
+  state.answer=()=>{state.head=raced;return {status:409,json:{error:"PR head changed since review or checks, refresh before merging"}};};
+  await refuse("headRaced");
+  const reviewed=head=>({method:"POST",path:route+"-reviewed",data:{expected_head:head,actor:"ui"}});
+  assert.deepEqual(state.writes,[reviewed(pushed)],"A refusal must not fall back");
+  await reload(raced);
+  await open();
+  state.answer=p=>p===route?{json:{...fixture.prs[0],state:"merged"}}:{status:404,json:{error:"not found"}};
+  const fresh=reloaded();
+  await confirm.click();
+  await sheet.waitFor({state:"hidden"});
+  await fresh;
+  assert.deepEqual(state.writes.slice(1),[reviewed(raced),{method:"POST",path:route,data:{actor:"ui"}}]);
+  delete state.answer;
+  delete state.head;
+  state.writes.length=0;
 }
 async function checkMotion(){
   await visit("checks");
@@ -399,6 +443,7 @@ try{
   if(!process.env.VIEWS || process.env.TEST_SHEETS) {
     await checkImages();
     await checkSheets();
+    await checkMergeHead();
     await checkMotion();
     await checkBackGuard();
     await checkFragmentBackGuard();

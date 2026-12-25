@@ -221,6 +221,7 @@ pub enum ActiveSheet {
         pr_number: u64,
         base_branch: String,
         head_branch: String,
+        head_sha: String,
         pr_title: String,
         checks_note: String,
         checks_warn: bool,

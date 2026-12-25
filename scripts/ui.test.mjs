@@ -51,7 +51,12 @@ for(const [file,before,after] of [
   [web+"components.rs",".at_commit(fctx.commit)",""],
   [swift+"Theme/Markdown.swift","commit: pr.headSha","commit: nil"],
   [swift+"Theme/MarkdownImage.swift","allowsContentJavaScript = false","allowsContentJavaScript = true"],
-  [swift+"Views/SheetEdits.swift","interactiveDismissDisabled(","allowSwipe("]
+  [swift+"Views/SheetEdits.swift","interactiveDismissDisabled(","allowSwipe("],
+  [core+"http.rs","pr.require_head(expected_head)?;",""],
+  [web+"views/sheets.rs","pr_number, &head_sha,","pr_number, &live_sha,"],
+  [gpui+"mod.rs","&pinned.head_sha","&live_head"],
+  [swift+"Store/AnvilAppStore.swift","expectedHead: target.pr.headSha","expectedHead: liveHead"],
+  [swift+"Views/PullRequestDetailView.swift",".sheet(item: $mergeTarget)",".sheet(isPresented: $showMergeSheet)"]
 ]){
   test("reject drift in "+file+" · "+before,()=>{
     const original=readFileSync(file,"utf8");

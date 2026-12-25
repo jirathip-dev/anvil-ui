@@ -285,9 +285,12 @@ impl DesktopBackend {
         &self,
         repo: &str,
         number: u64,
+        expected_head: &str,
         confirmation: &MergeConfirmation,
     ) -> Result<PullRequest, ClientError> {
-        self.store().merge_pr(repo, number, confirmation).await
+        self.store()
+            .merge_pr(repo, number, expected_head, confirmation)
+            .await
     }
 
     pub(crate) async fn promote(

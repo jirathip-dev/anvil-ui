@@ -202,6 +202,7 @@ public enum AnvilFormatter {
             case let .Decode(message): return "Decode error: \(message)"
             case let .InvalidInput(message): return message
             case let .Local(message): return message
+            case let .HeadChanged(message): return message
             }
         }
         return error.localizedDescription

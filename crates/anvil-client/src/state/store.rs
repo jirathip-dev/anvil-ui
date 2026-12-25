@@ -504,14 +504,25 @@ impl AnvilStore {
         Ok(comment)
     }
 
-    /// Merges a PR with a validated [`MergeConfirmation`] and dispatches [`Action::PrMerged`].
+    /// Merges a PR at `expected_head` and dispatches [`Action::PrMerged`], or [`Action::PrHeadChanged`] when the head has moved.
     pub async fn merge_pr(
         &self,
         repo: &str,
         number: u64,
+        expected_head: &str,
         confirmation: &MergeConfirmation,
     ) -> Result<PullRequest, ClientError> {
-        let pr = self.client.merge_pr(repo, number, confirmation).await?;
+        let merged = self
+            .client
+            .merge_pr(repo, number, expected_head, confirmation)
+            .await;
+        if merged == Err(ClientError::HeadChanged) {
+            self.dispatch(Action::PrHeadChanged {
+                repo: repo.to_owned(),
+                number,
+            });
+        }
+        let pr = merged?;
         self.dispatch(Action::PrMerged {
             repo: repo.to_owned(),
             pr: pr.clone(),
