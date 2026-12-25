@@ -1,8 +1,8 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use anvil_client::{
-    ConnectionState, Route, Section, StreamRefreshTracker, VisibilityStreamAction, WebRoute,
-    visibility_stream_action,
+    Capabilities, ConnectionState, Route, Section, StreamRefreshTracker, VisibilityStreamAction,
+    WebRoute, visibility_stream_action,
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -31,6 +31,7 @@ use crate::views::stats::{RepoStatsStrip, StatsView};
 pub fn App() -> impl IntoView {
     let ctx = AppCtx::init();
     provide_context(ctx);
+    ctx.load_saved();
     install_shell_effects(ctx);
     boot_capabilities(ctx);
 
@@ -86,15 +87,14 @@ fn boot_capabilities(ctx: AppCtx) {
         let mut caps = client
             .detect_capabilities_for(initial_repo.as_deref(), None)
             .await;
-        ctx.caps.set(caps.clone());
-        ctx.caps_ready.set(true);
+        ctx.set_caps(caps.clone());
         if !caps.is_listed() && !caps.supports_stats() {
             let cached = ctx.repos_cache.get_untracked();
             let stats = client
                 .detect_stats_for(initial_repo.as_deref(), cached.as_deref(), &caps)
                 .await;
             caps.settle("stats", stats);
-            ctx.caps.set(caps);
+            ctx.set_caps(caps);
         }
         recheck_undecided_capabilities(ctx).await;
     });
@@ -104,7 +104,7 @@ async fn recheck_undecided_capabilities(ctx: AppCtx) {
     let mut attempt = 0;
     while !ctx.caps.get_untracked().is_settled() {
         let client = ctx.client();
-        client.capability_recheck_pause(attempt).await;
+        client.recheck_pause(attempt).await;
         attempt = attempt.saturating_add(1);
         if browser::is_hidden() {
             continue;
@@ -112,9 +112,7 @@ async fn recheck_undecided_capabilities(ctx: AppCtx) {
         let cached = ctx.repos_cache.get_untracked().unwrap_or_default();
         let known = ctx.caps.get_untracked();
         let next = client.recheck_capabilities(&known, &cached).await;
-        if next != known {
-            ctx.caps.set(next);
-        }
+        ctx.set_caps(next);
     }
 }
 
@@ -153,7 +151,7 @@ fn restart_sse(ctx: AppCtx, sse_cancel: StoredValue<Option<watch::Sender<bool>>>
                             .unwrap_or_else(PoisonError::into_inner)
                             .should_refresh(&upd);
                         if refresh {
-                            ctx.bump_tick();
+                            ctx.refresh_soon();
                         }
                     },
                 )
@@ -285,10 +283,7 @@ fn HeaderBar() -> impl IntoView {
     }.into_any()
 }
 
-fn secondary_views(
-    repo: &str,
-    caps: &anvil_client::Capabilities,
-) -> [(bool, Route, &'static str, Icon); 4] {
+fn secondary_views(repo: &str, caps: &Capabilities) -> [(bool, Route, &'static str, Icon); 4] {
     [
         (
             caps.supports_browse(),
@@ -331,7 +326,7 @@ fn secondary_views(
 fn render_repo_nav_tabs(
     ctx: AppCtx,
     repo: String,
-    caps: &anvil_client::Capabilities,
+    caps: &Capabilities,
     active: Option<Section>,
 ) -> AnyView {
     let more = secondary_views(&repo, caps);
@@ -339,7 +334,7 @@ fn render_repo_nav_tabs(
     let selected = secondary
         .clone()
         .any(|(_, route, ..)| route.section() == active);
-    let cached = ctx.cached_repo(&repo);
+    let cached = ctx.cached_repo(&repo).filter(|_| !ctx.repos_saved().get());
     let pr_badge = cached
         .as_ref()
         .filter(|r| r.open_prs > 0)
@@ -393,33 +388,50 @@ fn MainContent() -> impl IntoView {
         return view! { <div class="empty">"context unavailable"</div> }.into_any();
     };
 
-    view! {
-        {move || {
-            let wr = ctx.web_route.get();
-            if wr.needs_caps() && !ctx.caps_ready.get() {
-                return view! { <div class="empty">"loading..."</div> }.into_any();
-            }
-            let caps = ctx.caps.get();
-            let Some(route) = wr.resolve(caps.supports_browse()) else {
-                return view! {
-                    <div class="empty">
-                        "not found — "
-                        <a href="/">"back to repos"</a>
-                    </div>
-                }
-                .into_any();
-            };
+    let page =
+        Memo::new(move |_| page_for(ctx.web_route.get(), ctx.caps_ready.get(), &ctx.caps.get()));
+    let strip_repo = Memo::new(move |_| match page.get() {
+        Page::Shown { route, .. } => stats_strip_repo(&route, ctx.caps.get().supports_stats()),
+        _ => None,
+    });
 
-            let strip_repo = stats_strip_repo(&route, caps.supports_stats());
-            let body = render_route_body(route);
-            view! {
-                {strip_repo.map(|r| view! { <RepoStatsStrip repo=r /> })}
-                {body}
+    view! {
+        {move || strip_repo.get().map(|r| view! { <RepoStatsStrip repo=r /> })}
+        {move || match page.get() {
+            Page::Waiting => view! { <div class="empty">"loading..."</div> }.into_any(),
+            Page::Missing => view! {
+                <div class="empty">
+                    "not found — "
+                    <a href="/">"back to repos"</a>
+                </div>
             }
-            .into_any()
+            .into_any(),
+            Page::Shown { route, .. } => render_route_body(route),
         }}
     }
     .into_any()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Page {
+    Waiting,
+    Missing,
+    Shown { route: Route, supported: bool },
+}
+
+fn page_for(wr: WebRoute, caps_ready: bool, caps: &Capabilities) -> Page {
+    if wr.needs_caps() && !caps_ready {
+        return Page::Waiting;
+    }
+    wr.resolve(caps.supports_browse())
+        .map_or(Page::Missing, |route| {
+            let supported = if matches!(route, Route::Stats { .. }) {
+                caps.supports_stats()
+            } else {
+                caps.supports_browse()
+            };
+            Page::Shown { route, supported }
+        })
 }
 
 fn stats_strip_repo(route: &Route, supports_stats: bool) -> Option<String> {
@@ -473,5 +485,44 @@ fn render_route_body(route: Route) -> AnyView {
             view! { <StatsView repo=repo git_ref=git_ref /> }.into_any()
         }
         Route::Settings { repo } => view! { <SettingsView repo=repo /> }.into_any(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn code_waits_only_while_support_is_unknown() {
+        let tree = Route::Tree {
+            repo: "demo".into(),
+            rest: None,
+        };
+        let (none, browse) = (
+            Capabilities::default(),
+            Capabilities::new(["browse".to_owned()], true),
+        );
+        let page = |ready, caps| page_for(WebRoute::Known(tree.clone()), ready, caps);
+        assert_eq!(page(false, &none), Page::Waiting);
+        assert!(matches!(
+            page(true, &browse),
+            Page::Shown {
+                supported: true,
+                ..
+            }
+        ));
+        let mut stats = browse.clone();
+        stats.settle("stats", Some(true));
+        assert_eq!(page(true, &browse), page(true, &stats));
+        assert_ne!(page(true, &browse), page(true, &none));
+    }
+
+    #[test]
+    fn repos_never_wait_for_support() {
+        let repos = WebRoute::Known(Route::Repos);
+        assert!(matches!(
+            page_for(repos, false, &Capabilities::default()),
+            Page::Shown { .. }
+        ));
     }
 }

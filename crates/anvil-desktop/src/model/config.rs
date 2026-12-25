@@ -1,3 +1,4 @@
+use std::io::Write;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -76,6 +77,12 @@ pub struct LaunchConfig {
 
 impl LaunchConfig {
     #[must_use]
+    pub(crate) fn saved_list_path(&self) -> Option<PathBuf> {
+        let prefs = self.prefs_path.as_deref()?;
+        Some(prefs.with_file_name("last-repos.json"))
+    }
+
+    #[must_use]
     pub(crate) fn effective_server_url(&self) -> &str {
         self.overrides
             .server_url
@@ -144,6 +151,22 @@ pub(crate) fn save_prefs(path: &std::path::Path, prefs: &Prefs) -> Result<(), St
     }
     let json = serde_json::to_vec_pretty(prefs).map_err(|e| e.to_string())?;
     std::fs::write(path, json).map_err(|e| e.to_string())
+}
+
+pub(crate) fn write_private(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let part = path.with_extension("part");
+    if part.exists() {
+        std::fs::remove_file(&part)?;
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(&part)?.write_all(text.as_bytes())?;
+    std::fs::rename(&part, path)
 }
 
 pub(crate) fn parse_launch(

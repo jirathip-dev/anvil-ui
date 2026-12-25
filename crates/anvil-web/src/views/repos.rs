@@ -1,7 +1,7 @@
 use crate::components::{Icon, icon};
 use std::collections::BTreeMap;
 
-use anvil_client::{RepoInfo, Route, ago, filter_matches, last_activity};
+use anvil_client::{RepoInfo, Route, SAVED_LIST_NOTE, ago, filter_matches, last_activity};
 use leptos::prelude::*;
 
 use crate::state::AppCtx;
@@ -13,18 +13,25 @@ pub fn ReposView() -> impl IntoView {
         return view! { <div class="empty">"context unavailable"</div> }.into_any();
     };
 
-    let data = LocalResource::new(move || {
-        let _tick = ctx.tick.get();
+    let failure = ctx.live_resource(move || {
         let client = ctx.client();
         async move {
-            let (repos_res, events_res) =
-                tokio::join!(client.list_repos(), client.list_events(None, 200));
-            let repos = repos_res?;
-            ctx.repos_cache.set(Some(repos.clone()));
-            let events = events_res.unwrap_or_default();
-            Ok::<_, anvil_client::ClientError>((repos, last_activity(&events)))
+            client
+                .list_repos()
+                .await
+                .map(|repos| ctx.set_repos(repos))
+                .err()
         }
     });
+    let _activity = ctx.live_resource(move || {
+        let client = ctx.client();
+        async move {
+            if let Ok(events) = client.list_events(None, 200).await {
+                ctx.set_activity(last_activity(&events));
+            }
+        }
+    });
+    let failed = Memo::new(move |_| failure.get().flatten().map(|err| err.to_string()));
 
     view! {
         <input
@@ -34,12 +41,14 @@ pub fn ReposView() -> impl IntoView {
             prop:value=move || ctx.filter_text.get()
             on:input=move |ev| ctx.filter_text.set(event_target_value(&ev))
         />
-        {move || match data.get() {
+        {move || failed.get().map(|err| view! { <div class="err">{err}</div> })}
+        {move || ctx.repos_saved().get().then(|| view! { <div class="m small">{SAVED_LIST_NOTE}</div> })}
+        {move || match ctx.repos_cache.get() {
+            None if failed.get().is_some() => ().into_any(),
             None => view! { <div class="empty">"loading repos..."</div> }.into_any(),
-            Some(Err(err)) => view! { <div class="err">{err.to_string()}</div> }.into_any(),
-            Some(Ok((repos, activity))) => render_repos_list(
+            Some(repos) => render_repos_list(
                 repos,
-                &activity,
+                &ctx.activity().get(),
                 &ctx.filter_text.get(),
                 ctx.now_secs.get(),
                 ctx.caps.get().supports_browse(),

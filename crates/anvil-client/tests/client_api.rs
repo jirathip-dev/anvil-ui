@@ -446,7 +446,10 @@ async fn merge_pr_rejects_confirmation_for_wrong_base_branch() {
     let server = FakeServer::start().await;
     let client = AnvilClient::new(ClientConfig::new(&server.url)).unwrap();
     let wrong = MergeConfirmation::build("main", "main", None).unwrap();
-    let err = client.merge_pr("anvil-ui", 10, &wrong).await.unwrap_err();
+    let err = client
+        .merge_pr("anvil-ui", 10, "aaaaaaa", &wrong)
+        .await
+        .unwrap_err();
     assert!(matches!(err, ClientError::InvalidInput { .. }));
     let requests = &server.state.rec.lock().unwrap().requests;
     assert!(requests.iter().all(|(k, _)| k != "merge_pr"));
@@ -879,7 +882,10 @@ async fn draft_blocks_direct_merge_and_reused_promotion_before_post() {
     .await;
     let client = AnvilClient::new(ClientConfig::new(&server.url)).unwrap();
     let target = MergeConfirmation::build("staging", "staging", None).unwrap();
-    let err = client.merge_pr("anvil-ui", 10, &target).await.unwrap_err();
+    let err = client
+        .merge_pr("anvil-ui", 10, "aaaaaaa", &target)
+        .await
+        .unwrap_err();
     assert!(err.to_string().contains("draft"));
     let main = MergeConfirmation::build("main", "main", None).unwrap();
     let err = client
@@ -891,6 +897,6 @@ async fn draft_blocks_direct_merge_and_reused_promotion_before_post() {
     assert!(
         requests
             .iter()
-            .all(|(kind, _)| kind != "merge_pr" && kind != "create_pr")
+            .all(|(kind, _)| !kind.starts_with("merge") && kind != "create_pr")
     );
 }

@@ -1,4 +1,5 @@
-use std::convert::Infallible;
+mod live;
+
 use std::sync::{Arc, PoisonError, RwLock};
 
 use tokio::sync::watch;
@@ -62,6 +63,7 @@ pub struct AnvilStore {
     client: AnvilClient,
     state: Arc<RwLock<AppState>>,
     revision_tx: Arc<watch::Sender<u64>>,
+    open_checks: Arc<watch::Sender<u64>>,
 }
 
 impl std::fmt::Debug for AnvilStore {
@@ -82,6 +84,7 @@ impl AnvilStore {
             client,
             state: Arc::new(RwLock::new(AppState::default())),
             revision_tx: Arc::new(revision_tx),
+            open_checks: Arc::new(watch::Sender::new(0)),
         }
     }
 
@@ -160,33 +163,6 @@ impl AnvilStore {
         let caps = self.client.detect_capabilities(&repos).await;
         self.dispatch(Action::CapabilitiesDetected(caps));
         self.read_state(|s| s.capabilities.clone())
-    }
-
-    async fn recheck_undecided_capabilities(&self) -> Infallible {
-        let mut revisions = self.subscribe();
-        let mut attempt = 0;
-        loop {
-            if self.read_state(|s| s.capabilities.is_settled()) {
-                attempt = 0;
-                if revisions.changed().await.is_err() {
-                    std::future::pending::<()>().await;
-                }
-                continue;
-            }
-            self.client.capability_recheck_pause(attempt).await;
-            attempt = attempt.saturating_add(1);
-            let (known, repos) = self.read_state(|s| {
-                let repos = s.repos.data.clone().unwrap_or_default();
-                (s.capabilities.clone(), repos)
-            });
-            if known.is_settled() {
-                continue;
-            }
-            let caps = self.client.recheck_capabilities(&known, &repos).await;
-            if self.read_state(|s| s.capabilities == known) {
-                self.dispatch(Action::CapabilitiesDetected(caps));
-            }
-        }
     }
 
     /// Loads forge events and updates `AppState.events[(repo, limit)]`.
@@ -504,14 +480,25 @@ impl AnvilStore {
         Ok(comment)
     }
 
-    /// Merges a PR with a validated [`MergeConfirmation`] and dispatches [`Action::PrMerged`].
+    /// Merges a PR at `expected_head` and dispatches [`Action::PrMerged`], or [`Action::PrHeadChanged`] when the head has moved.
     pub async fn merge_pr(
         &self,
         repo: &str,
         number: u64,
+        expected_head: &str,
         confirmation: &MergeConfirmation,
     ) -> Result<PullRequest, ClientError> {
-        let pr = self.client.merge_pr(repo, number, confirmation).await?;
+        let merged = self
+            .client
+            .merge_pr(repo, number, expected_head, confirmation)
+            .await;
+        if merged == Err(ClientError::HeadChanged) {
+            self.dispatch(Action::PrHeadChanged {
+                repo: repo.to_owned(),
+                number,
+            });
+        }
+        let pr = merged?;
         self.dispatch(Action::PrMerged {
             repo: repo.to_owned(),
             pr: pr.clone(),

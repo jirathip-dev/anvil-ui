@@ -2,6 +2,7 @@ use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use anvil_client::LiveRefresh;
 use tokio::sync::watch;
 use tokio::task::AbortHandle;
 
@@ -27,6 +28,45 @@ pub trait StateObserver: Send + Sync {
 #[uniffi::export(with_foreign)]
 pub trait PromoteListener: Send + Sync {
     fn on_step(&self, step: FfiPromotionStep);
+}
+
+/// Groups stream ticks into refreshes that run one at a time and always finish.
+#[derive(Default, uniffi::Object)]
+pub struct FfiLiveRefresh {
+    inner: LiveRefresh,
+}
+
+#[uniffi::export]
+impl FfiLiveRefresh {
+    /// Creates an idle refresh for one stream.
+    #[uniffi::constructor]
+    #[must_use]
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    /// Records a tick; true if the caller must now settle, refresh and finish.
+    #[must_use]
+    pub fn request(&self) -> bool {
+        self.inner.request()
+    }
+
+    /// Waits for the ticks that belong together, then starts the refresh.
+    pub async fn settle(&self) {
+        let inner = self.inner.clone();
+        runtime::run(async move {
+            inner.settle().await;
+            Ok(())
+        })
+        .await
+        .unwrap_or_default();
+    }
+
+    /// Ends the refresh; true if a tick arrived meanwhile and the caller must settle and refresh again.
+    #[must_use]
+    pub fn finish(&self) -> bool {
+        self.inner.finish()
+    }
 }
 
 pub(crate) struct Gate<T: ?Sized> {

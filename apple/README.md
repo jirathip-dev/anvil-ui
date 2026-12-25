@@ -59,6 +59,7 @@ In the app, open **Settings** (`⌘,`) to configure:
 
 - **Adaptive navigation**: iPhone `TabView` (`Repos`, `Activity`, `Search`, `Settings`) and iPad `NavigationSplitView` sidebar + detail with `⌘K` search and `⌘,` settings shortcuts.
 - **Live updates**: subscribes to `AnvilFfiClient.subscribeEvents` and `AnvilFfiClient.observeState`; pauses the SSE stream when the app moves to the background and resumes cleanly in the foreground.
+- **Haptics (iPhone)**: views name a `HapticEvent`; [Haptics.swift](AnvilUI/Sources/AnvilUI/Store/Haptics.swift) alone picks its feedback. Wrap each user action in `store.haptics.action` so it is felt once, on the server's answer.
 - **Repos & Activity**: activity-sorted repo cards with language strips, capability-gated sections, and global activity feed.
 - **Code browser**: branch picker, breadcrumb navigation, directory trees, file viewer with line numbers, and rendered `README.md`.
 - **Issues**: open/closed/all filter, client search, detail view, markdown composer with Preview, create/edit/close/reopen, and comment thread.

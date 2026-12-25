@@ -42,7 +42,7 @@ fn require_browse_ctx() -> Result<AppCtx, AnyView> {
     let Some(ctx) = use_context::<AppCtx>() else {
         return Err(view! { <div class="empty">"context unavailable"</div> }.into_any());
     };
-    if !ctx.caps.get().supports_browse() {
+    if !ctx.caps.get_untracked().supports_browse() {
         return Err(
             view! { <div class="empty">"code browsing is not enabled on this server"</div> }
                 .into_any(),
@@ -61,18 +61,25 @@ pub fn TreeView(repo: String, rest: Option<String>) -> impl IntoView {
 
     let repo_stored = StoredValue::new(repo);
     let rest_stored = StoredValue::new(rest);
-    let data = LocalResource::new(move || {
-        let _tick = ctx.tick.get();
-        let client = ctx.client();
-        let r = repo_stored.get_value();
-        let rest_val = rest_stored.get_value();
-        async move {
-            let branches: Vec<Branch> = client.list_branches(&r).await.unwrap_or_default();
-            let target = resolve_ref_or_default(ctx, &r, rest_val, &branches).await;
-            let tree = client.get_tree(&r, &target).await?;
-            Ok::<_, anvil_client::ClientError>((tree, branches))
-        }
-    });
+    let reload = RwSignal::new(0);
+    let followed = ctx.follow_default(reload, repo_stored.get_value());
+    let data = ctx.code_resource(
+        reload,
+        move || {
+            let client = ctx.client();
+            let r = repo_stored.get_value();
+            let rest_val = rest_stored.get_value();
+            async move {
+                let target = resolve_ref_or_default(ctx, &r, rest_val, followed).await;
+                client.get_tree(&r, &target).await
+            }
+        },
+        move |tree| {
+            let (client, r) = (ctx.client(), repo_stored.get_value());
+            async move { client.has_moved(&r, &tree.git_ref, &tree.commit).await }
+        },
+    );
+    let branches = ctx.ref_choices(repo_stored.get_value());
 
     Effect::new(move |_| {
         if data.get().is_some() {
@@ -84,7 +91,7 @@ pub fn TreeView(repo: String, rest: Option<String>) -> impl IntoView {
         {move || match data.get() {
             None => view! { <div class="empty">"loading tree..."</div> }.into_any(),
             Some(Err(err)) => view! { <div class="err">{err.to_string()}</div> }.into_any(),
-            Some(Ok((tree, branches))) => render_tree_body(ctx, &repo_stored.get_value(), tree, branches),
+            Some(Ok(tree)) => render_tree_body(ctx, &repo_stored.get_value(), tree, branches),
         }}
     }
     .into_any()
@@ -94,25 +101,24 @@ pub(crate) async fn resolve_ref_or_default(
     ctx: AppCtx,
     repo: &str,
     preferred: Option<String>,
-    branches: &[Branch],
+    followed: StoredValue<Option<String>>,
 ) -> String {
     if let Some(tail) = preferred.filter(|s| !s.is_empty()) {
         return tail;
     }
-    if let Some(def) = branches.iter().find(|b| b.default) {
-        return def.name.clone();
-    }
-    if let Some(first) = branches.first() {
-        return first.name.clone();
-    }
-    ctx.resolve_default_branch(repo).await
+    let branch = match ctx.known_default(repo) {
+        Some(branch) => branch,
+        None => ctx.resolve_default_branch(repo).await,
+    };
+    followed.try_set_value(Some(branch.clone()));
+    branch
 }
 
 fn render_tree_body(
     ctx: AppCtx,
     repo: &str,
     tree: anvil_client::Tree,
-    branches: Vec<Branch>,
+    branches: Signal<Vec<Branch>>,
 ) -> AnyView {
     let current_ref = tree.git_ref;
     let commit = tree.commit;
@@ -240,17 +246,21 @@ pub fn BlobView(repo: String, rest: String, line: Option<u64>) -> impl IntoView 
     let rest_stored = StoredValue::new(rest);
     let raw_mode = RwSignal::new(line.is_some());
 
-    let data = LocalResource::new(move || {
-        let _tick = ctx.tick.get();
-        let client = ctx.client();
-        let r = repo_stored.get_value();
-        let tail = rest_stored.get_value();
-        async move {
-            let (blob_res, branches_res) =
-                tokio::join!(client.get_blob(&r, &tail), client.list_branches(&r));
-            Ok::<_, anvil_client::ClientError>((blob_res?, branches_res.unwrap_or_default()))
-        }
-    });
+    let reload = RwSignal::new(0);
+    let data = ctx.code_resource(
+        reload,
+        move || {
+            let client = ctx.client();
+            let r = repo_stored.get_value();
+            let tail = rest_stored.get_value();
+            async move { client.get_blob(&r, &tail).await }
+        },
+        move |blob| {
+            let (client, r) = (ctx.client(), repo_stored.get_value());
+            async move { client.has_moved(&r, &blob.git_ref, &blob.commit).await }
+        },
+    );
+    let branches = ctx.ref_choices(repo_stored.get_value());
 
     Effect::new(move |_| {
         let _raw = raw_mode.get();
@@ -263,7 +273,7 @@ pub fn BlobView(repo: String, rest: String, line: Option<u64>) -> impl IntoView 
         {move || match data.get() {
             None => view! { <div class="empty">"loading file..."</div> }.into_any(),
             Some(Err(err)) => view! { <div class="err">{err.to_string()}</div> }.into_any(),
-            Some(Ok((blob, branches))) => {
+            Some(Ok(blob)) => {
                 render_blob_body(ctx, &repo_stored.get_value(), blob, branches, line, raw_mode)
             }
         }}
@@ -275,7 +285,7 @@ fn render_blob_body(
     ctx: AppCtx,
     repo: &str,
     blob: anvil_client::Blob,
-    branches: Vec<Branch>,
+    branches: Signal<Vec<Branch>>,
     line: Option<u64>,
     raw_mode: RwSignal<bool>,
 ) -> AnyView {

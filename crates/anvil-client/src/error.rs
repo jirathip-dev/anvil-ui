@@ -18,6 +18,10 @@ pub enum ClientError {
     InvalidInput { message: String },
     #[error("local error: {message}")]
     Local { message: String },
+    #[error(
+        "New commits were pushed after you opened this merge, so nothing was merged. Load them and review them before you merge."
+    )]
+    HeadChanged,
 }
 
 impl ClientError {
@@ -30,7 +34,8 @@ impl ClientError {
             | Self::Network { .. }
             | Self::Decode { .. }
             | Self::InvalidInput { .. }
-            | Self::Local { .. } => None,
+            | Self::Local { .. }
+            | Self::HeadChanged => None,
         }
     }
 
@@ -49,7 +54,8 @@ impl ClientError {
             Self::BadUrl { .. }
             | Self::Decode { .. }
             | Self::InvalidInput { .. }
-            | Self::Local { .. } => false,
+            | Self::Local { .. }
+            | Self::HeadChanged => false,
         }
     }
 
@@ -62,7 +68,8 @@ impl ClientError {
             | Self::Network { .. }
             | Self::Decode { .. }
             | Self::InvalidInput { .. }
-            | Self::Local { .. } => None,
+            | Self::Local { .. }
+            | Self::HeadChanged => None,
         }
     }
 }

@@ -5,7 +5,7 @@ use anvil_client::{
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Div, FontWeight, SharedString, div, px};
 
-use crate::model::controller::{ActiveSheet, BusyAction, issue_comment_draft_key};
+use crate::model::controller::{BusyAction, issue_comment_draft_key};
 use crate::model::fmt::{ago, filter_matches, short_sha};
 use crate::model::pulls::ChecksView;
 use crate::model::route::{PrTab, Route};
@@ -637,7 +637,7 @@ fn render_merge_box(
             pr.base_branch
         );
     }
-    let focus = protected.then_some(InputTarget::MergeConfirm);
+    let head_sha = pr.head_sha.clone();
     card(palette, warn)
         .flex()
         .flex_row()
@@ -663,7 +663,7 @@ fn render_merge_box(
                 false,
             )
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.open_sheet_focus(ActiveSheet::Merge, focus.clone(), cx);
+                this.open_merge_sheet(head_sha.clone(), protected, cx);
             })),
         )
 }

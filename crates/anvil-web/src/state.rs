@@ -13,6 +13,7 @@ use anvil_client::{
 use leptos::prelude::*;
 
 use crate::browser;
+use crate::live::LiveState;
 
 const KEY_ACTOR: &str = "anvil.actor";
 const KEY_SCHEME: &str = "anvil.scheme";
@@ -221,6 +222,7 @@ pub enum ActiveSheet {
         pr_number: u64,
         base_branch: String,
         head_branch: String,
+        head_sha: String,
         pr_title: String,
         checks_note: String,
         checks_warn: bool,
@@ -241,6 +243,7 @@ struct AppShared {
     pr_diff_cache: Arc<Mutex<PrDiffCache>>,
     drafts: Arc<Mutex<DraftStore>>,
     scroll_retry: RwSignal<u64>,
+    live: LiveState,
 }
 
 /// Top-level copyable reactive context shared across all views via Leptos context.
@@ -287,6 +290,7 @@ impl AppCtx {
             pr_diff_cache: Arc::new(Mutex::new(PrDiffCache::default())),
             drafts: Arc::new(Mutex::new(DraftStore::default())),
             scroll_retry: RwSignal::new(0),
+            live: LiveState::new(),
         };
         Self {
             shared: StoredValue::new(shared),
@@ -312,6 +316,10 @@ impl AppCtx {
     #[must_use]
     pub fn client(&self) -> AnvilClient {
         self.shared.with_value(|s| s.client.clone())
+    }
+
+    pub(crate) fn live_state<R>(&self, read: impl FnOnce(&LiveState) -> R) -> R {
+        self.shared.with_value(|s| read(&s.live))
     }
 
     /// Shared handle to the bounded PR diff cache keyed by `(repo, number, head_sha)`.
@@ -465,39 +473,6 @@ impl AppCtx {
             .and_then(|list| list.into_iter().find(|r| r.name == name))
     }
 
-    /// Resolves a repository's default branch lazily (preserving `anvil-ui#52`): checks `repos_cache` -> `list_branches(repo)` -> `list_repos()` -> `"main"`.
-    pub async fn resolve_default_branch(&self, repo: &str) -> String {
-        if let Some(info) = self
-            .repos_cache
-            .get_untracked()
-            .and_then(|list| list.into_iter().find(|r| r.name == repo))
-            && !info.default_branch.is_empty()
-        {
-            return info.default_branch;
-        }
-        let client = self.client();
-        if let Ok(branches) = client.list_branches(repo).await {
-            if let Some(def) = branches.iter().find(|b| b.default) {
-                return def.name.clone();
-            }
-            if let Some(first) = branches.first() {
-                return first.name.clone();
-            }
-        }
-        if let Ok(repos) = client.list_repos().await {
-            let found = repos
-                .iter()
-                .find(|r| r.name == repo)
-                .map(|r| r.default_branch.clone())
-                .filter(|b| !b.is_empty());
-            self.repos_cache.set(Some(repos));
-            if let Some(branch) = found {
-                return branch;
-            }
-        }
-        "main".to_owned()
-    }
-
     /// Builds a [`MdContext`] for safe Markdown rendering in the given repo/ref/dir.
     #[must_use]
     pub fn md_ctx(
@@ -521,10 +496,7 @@ impl AppCtx {
     /// Builds a [`MdContext`] for text outside any commit, such as an issue, on the default branch.
     #[must_use]
     pub fn repo_md_ctx(&self, repo: &str) -> MdContext {
-        let default_branch = self
-            .cached_repo(repo)
-            .map(|r| r.default_branch)
-            .filter(|b| !b.is_empty());
+        let default_branch = self.defaults().with(|known| known.get(repo).cloned());
         self.md_ctx(Some(repo), default_branch.as_deref(), "", BTreeSet::new())
     }
 

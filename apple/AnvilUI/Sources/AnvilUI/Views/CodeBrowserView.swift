@@ -112,9 +112,8 @@ public struct CodeTreeView: View {
         }
         .background(palette.bg)
         .refreshable { await load() }
-        .task(id: "\(repo):\(effectiveRefAndPath ?? ""):\(store.liveRefreshToken):\(store.capabilities.supportsBrowse)") {
-            await load()
-        }
+        .liveLoad(store, id: "\(repo):\(effectiveRefAndPath ?? ""):\(store.capabilities.supportsBrowse)",
+                  load: load, refresh: refresh)
     }
 
     @ViewBuilder
@@ -160,14 +159,23 @@ public struct CodeTreeView: View {
         }
     }
 
+    private func refresh() async {
+        if errorMessage == nil, let tree,
+           await !store.hasMoved(repo: repo, gitRef: tree.gitRef, commit: tree.commit) { return }
+        await load()
+    }
+
     private func load() async {
         guard store.capabilities.supportsBrowse, let target = effectiveRefAndPath else { return }
         isLoading = true
         errorMessage = nil
         defer { isLoading = false }
         do {
-            tree = try await store.getTree(repo: repo, refAndPath: target)
+            let loaded = try await store.getTree(repo: repo, refAndPath: target)
+            guard target == effectiveRefAndPath else { return }
+            tree = loaded
         } catch {
+            guard target == effectiveRefAndPath else { return }
             errorMessage = AnvilFormatter.errorMessage(error)
         }
     }
@@ -290,15 +298,20 @@ public struct CodeBlobView: View {
             }
             .background(palette.bg)
             .navigationTitle(blob?.name ?? "File")
-            .onChange(of: blob?.sha) { _, _ in
-                if let highlightLine {
+            .onChange(of: blob?.sha) { before, _ in
+                if before == nil, let highlightLine {
                     proxy.scrollTo(highlightLine, anchor: .center)
                 }
             }
         }
-        .task(id: "\(repo):\(refAndPath):\(store.capabilities.supportsBrowse)") {
-            await load()
-        }
+        .liveLoad(store, id: "\(repo):\(refAndPath):\(store.capabilities.supportsBrowse)",
+                  load: load, refresh: refresh)
+    }
+
+    private func refresh() async {
+        if errorMessage == nil, let blob,
+           await !store.hasMoved(repo: repo, gitRef: blob.gitRef, commit: blob.commit) { return }
+        await load()
     }
 
     private func load() async {

@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- iPhone haptics: a success when a merge, comment, new item or close is accepted, an error when an action fails, and a
+  light tick when the selected tab changes. Live updates stay silent (#91).
 - Markdown images on web, desktop and iOS, from `![alt](path)` and a safe `<img>` subset (`src`, `alt`, `width`,
   `height`). A relative path loads from the same server at the commit being viewed. SVG is drawn as an image, never as
   markup; missing, oversized and outside images fall back to their alt text (#79).
@@ -31,6 +33,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Repos and activity show as soon as each arrives on iOS, macOS and Web, even if the server's support check is slow or
+  fails. The last known repo list shows at once on start, marked as possibly out of date, and only for the same
+  server. Code opens without waiting for the support check once its answer is known (#89).
+- A write in another repo no longer reloads the code, commits, compare or stats screen you have open. It loads again
+  only when its branch moved. Writes that come close together share one refresh, and a running refresh always
+  finishes, on iOS, macOS and Web (#89).
+- Merging on Web, macOS and iOS merges only the commit that was on screen when the merge sheet opened. If someone
+  pushed since, nothing is merged and the sheet offers to load the new commits. Merges into branches other than `main`
+  and `master` now use `merge-reviewed`, which needs a passing `drover/checks` on that commit (#90).
 - The macOS app's updater picks the most recently published desktop build instead of the first one GitHub lists, and
   never offers a build older than the one running (#85).
 - Code, Commits, Stats and Search no longer disappear after a fresh start or a dropped request on iOS, macOS

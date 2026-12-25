@@ -15,6 +15,7 @@ struct MergeSheetArgs {
     pr_number: u64,
     base_branch: String,
     head_branch: String,
+    head_sha: String,
     pr_title: String,
     checks_note: String,
     checks_warn: bool,
@@ -170,6 +171,7 @@ fn render_active_sheet(ctx: AppCtx, active: ActiveSheet) -> AnyView {
             pr_number,
             base_branch,
             head_branch,
+            head_sha,
             pr_title,
             checks_note,
             checks_warn,
@@ -180,6 +182,7 @@ fn render_active_sheet(ctx: AppCtx, active: ActiveSheet) -> AnyView {
                 pr_number,
                 base_branch,
                 head_branch,
+                head_sha,
                 pr_title,
                 checks_note,
                 checks_warn,
@@ -406,7 +409,8 @@ fn render_confirm_actions(
 
 fn render_merge_sheet(ctx: AppCtx, args: MergeSheetArgs) -> AnyView {
     let sig = ConfirmSignals::new(ctx, &args.base_branch);
-    let repo_stored = StoredValue::new(args.repo);
+    let head_moved = RwSignal::new(false);
+    let pinned = StoredValue::new((args.repo, args.head_sha));
     let pr_number = args.pr_number;
     let do_merge = move |ev: leptos::ev::SubmitEvent| {
         ev.prevent_default();
@@ -417,16 +421,23 @@ fn render_merge_sheet(ctx: AppCtx, args: MergeSheetArgs) -> AnyView {
             return;
         };
         let client = ctx.client();
-        let r = repo_stored.get_value();
+        let (repo, head_sha) = pinned.get_value();
         sig.busy.set(true);
         sig.err.set(None);
         spawn_local(async move {
-            match client.merge_pr(&r, pr_number, &confirmation).await {
+            let merged = client
+                .merge_pr(&repo, pr_number, &head_sha, &confirmation)
+                .await;
+            match merged {
                 Ok(_) => {
                     ctx.sheet.set(None);
                     ctx.bump_tick();
                 }
                 Err(e) => {
+                    if e == ClientError::HeadChanged {
+                        let _ = sig.typed.try_set(String::new());
+                        let _ = head_moved.try_set(true);
+                    }
                     let _ = sig.err.try_set(Some(e.to_string()));
                     let _ = sig.busy.try_set(false);
                 }
@@ -443,9 +454,31 @@ fn render_merge_sheet(ctx: AppCtx, args: MergeSheetArgs) -> AnyView {
             <h3>{icon(Icon::Merge)}{heading}</h3>
             <div class="m small">{summary}</div>
             <div class=if args.checks_warn { "wa small" } else { "m small" } role="status">{args.checks_note}</div>
-            {render_protected_confirm_box(sig, "merge")}
-            {render_confirm_actions(ctx, sig, "confirm merge", "merging...")}
+            {move || if head_moved.get() {
+                render_head_moved(ctx, sig)
+            } else {
+                view! {
+                    {render_protected_confirm_box(sig, "merge")}
+                    {render_confirm_actions(ctx, sig, "confirm merge", "merging...")}
+                }
+                .into_any()
+            }}
         </form>
+    }
+    .into_any()
+}
+
+fn render_head_moved(ctx: AppCtx, sig: ConfirmSignals) -> AnyView {
+    let load = move |_| {
+        ctx.sheet.set(None);
+        ctx.bump_tick();
+    };
+    view! {
+        <div class="err" role="alert">{move || sig.err.get()}</div>
+        <div class="acts">
+            <button type="button" on:click=move |_| ctx.dismiss_sheet()>"cancel"</button>
+            <button type="button" on:click=load>"load new commits"</button>
+        </div>
     }
     .into_any()
 }

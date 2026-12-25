@@ -90,7 +90,7 @@ fn pr_sheet_requests_run_on_backend_runtime_from_a_non_tokio_executor() -> Resul
 {
     let server = spawn_mock_server(true, true).ok_or("mock server failed to start")?;
     let url = format!("http://{}", server.addr);
-    let backend = DesktopBackend::connect(ClientConfig::new(url.clone()))
+    let backend = DesktopBackend::connect(ClientConfig::new(url.clone()), None)
         .map_err(|_| "backend failed to connect")?;
     let mut ui = pr_detail_ui(&url);
     let keys = PrDraftKeys::current(&ui).ok_or("PR route must give keys")?;
@@ -121,8 +121,9 @@ fn pr_sheet_requests_run_on_backend_runtime_from_a_non_tokio_executor() -> Resul
 #[test]
 fn pr_timeline_reads_the_events_the_detail_route_fetches() -> Result<(), &'static str> {
     let server = spawn_mock_server(true, true).ok_or("mock server failed to start")?;
-    let backend = DesktopBackend::connect(ClientConfig::new(format!("http://{}", server.addr)))
-        .map_err(|_| "backend failed to connect")?;
+    let backend =
+        DesktopBackend::connect(ClientConfig::new(format!("http://{}", server.addr)), None)
+            .map_err(|_| "backend failed to connect")?;
     let route = Route::PrDetail {
         repo: "demo".into(),
         number: 4,

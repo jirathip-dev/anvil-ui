@@ -84,9 +84,7 @@ public struct IssuesView: View {
         }
         .background(palette.bg)
         .refreshable { await load() }
-        .task(id: "\(repo):\(openOnly):\(store.liveRefreshToken)") {
-            await load()
-        }
+        .liveLoad(store, id: "\(repo):\(openOnly)", load: load)
         .sheet(isPresented: $showNewIssue) {
             NewIssueSheet(store: store, repo: repo) { created in
                 Task { await load() }
@@ -209,7 +207,9 @@ struct NewIssueSheet: View {
         errorMessage = nil
         defer { isBusy = false }
         do {
-            let created = try await store.createIssue(repo: repo, title: title, body: body, labels: labels)
+            let created = try await store.haptics.action(.created) {
+                try await store.createIssue(repo: repo, title: title, body: body, labels: labels)
+            }
             store.clearDraft(for: titleKey)
             store.clearDraft(for: bodyKey)
             store.clearDraft(for: labelsKey)

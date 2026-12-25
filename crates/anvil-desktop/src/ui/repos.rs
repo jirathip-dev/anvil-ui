@@ -1,14 +1,16 @@
-use anvil_client::{AppState, EventDescription, ForgeEvent};
+use anvil_client::{AppState, EventDescription, ForgeEvent, SAVED_LIST_NOTE};
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Div, FontWeight, Hsla, div, px};
 
-use crate::model::fmt::{ago, describe_event, filter_matches, last_activity, plural};
+use crate::model::fmt::{ago, describe_event, filter_matches, plural};
 use crate::model::route::Route;
 use crate::model::theme::Palette;
 
 use super::AnvilApp;
 use super::input::{InputTarget, text_field_box};
-use super::style::{Icon, MONO_FONT, check_color, empty_line, fact, hsla, list_row, load_gate};
+use super::style::{
+    Icon, MONO_FONT, check_color, empty_line, error_line, fact, hsla, list_row, load_gate,
+};
 
 fn sorted_repos(
     state: &AppState,
@@ -17,11 +19,7 @@ fn sorted_repos(
     std::collections::BTreeMap<String, i64>,
 ) {
     let repos = state.repos.data.as_deref().unwrap_or(&[]);
-    let events = state
-        .events_for(None, 200)
-        .and_then(|e| e.data.as_deref())
-        .unwrap_or(&[]);
-    let activity = last_activity(events);
+    let activity = state.repo_activity();
     let mut sorted = repos.to_vec();
     sorted.sort_by(|a, b| {
         activity
@@ -45,9 +43,6 @@ pub(crate) fn render_repos(
     if let Some(gate) = load_gate(Some(&state.repos), palette) {
         return gate;
     }
-    if app.bootstrapping && !state.capabilities.is_listed() {
-        return empty_line("loading…", palette);
-    }
     let (sorted, activity) = sorted_repos(state);
     let q = app.ui.filter_query.as_str();
     let has_browse = state.capabilities.supports_browse();
@@ -67,6 +62,13 @@ pub(crate) fn render_repos(
             cx.notify();
         })),
     );
+
+    if state.repos_saved {
+        root = root.child(empty_line(SAVED_LIST_NOTE, palette));
+        if let Some(err) = &state.repos.error {
+            root = root.child(error_line(err.clone(), palette));
+        }
+    }
 
     let filtered: Vec<_> = sorted
         .into_iter()

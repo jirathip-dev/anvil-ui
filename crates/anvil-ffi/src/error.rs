@@ -15,6 +15,8 @@ pub enum FfiError {
     InvalidInput { message: String },
     #[error("local error: {message}")]
     Local { message: String },
+    #[error("{message}")]
+    HeadChanged { message: String },
 }
 
 impl From<ClientError> for FfiError {
@@ -26,6 +28,9 @@ impl From<ClientError> for FfiError {
             ClientError::Decode { message } => Self::Decode { message },
             ClientError::InvalidInput { message } => Self::InvalidInput { message },
             ClientError::Local { message } => Self::Local { message },
+            ClientError::HeadChanged => Self::HeadChanged {
+                message: err.to_string(),
+            },
         }
     }
 }

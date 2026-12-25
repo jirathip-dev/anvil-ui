@@ -1,3 +1,5 @@
+mod branch;
+
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
@@ -16,6 +18,8 @@ use tokio::net::TcpListener;
 use tokio::sync::{Notify, broadcast, oneshot};
 use tokio::task::JoinHandle;
 
+use branch::{list_branches, list_checks, list_commits};
+
 #[derive(Default)]
 #[allow(
     clippy::struct_excessive_bools,
@@ -33,8 +37,13 @@ pub struct Recorded {
     pub stats_404: bool,
     pub existing_promo_pr: bool,
     pub draft_pr: bool,
+    pub live_head: Option<&'static str>,
+    pub pr_base: Option<&'static str>,
+    pub push_on_merge: Option<&'static str>,
+    pub merge_refusal: Option<(StatusCode, &'static str)>,
     pub repos_calls: u64,
     pub no_repos: bool,
+    pub branch_head: Option<&'static str>,
     pub dropped: BTreeSet<&'static str>,
 }
 
@@ -112,6 +121,10 @@ fn issue_pr_routes() -> Router<FakeState> {
             get(list_comments).post(create_pr_comment),
         )
         .route("/api/v1/repos/{repo}/prs/{number}/merge", post(merge_pr))
+        .route(
+            "/api/v1/repos/{repo}/prs/{number}/merge-reviewed",
+            post(merge_reviewed),
+        )
         .route("/api/v1/repos/{repo}/checks/{sha}", get(list_checks))
         .route(
             "/api/v1/repos/{repo}/protection",
@@ -127,7 +140,7 @@ impl FakeServer {
     }
 
     pub async fn start_with(initial: Recorded) -> Self {
-        let (ticks, _) = broadcast::channel(32);
+        let (ticks, _) = broadcast::channel(64);
         let state = FakeState {
             rec: Arc::new(Mutex::new(initial)),
             ticks,
@@ -301,31 +314,6 @@ async fn sse_stream(State(st): State<FakeState>, headers: HeaderMap) -> Response
     Sse::new(futures_util::StreamExt::chain(initial, updates)).into_response()
 }
 
-async fn list_branches(
-    State(st): State<FakeState>,
-    headers: HeaderMap,
-    Path(repo): Path<String>,
-) -> Response {
-    record(&st, &headers, "branches", json!({ "repo": repo }));
-    if let Some(cut) = dropped(&st, "branches") {
-        return cut;
-    }
-    if st.rec.lock().unwrap().browse_404 {
-        return (StatusCode::NOT_FOUND, Json(json!({ "error": "not found" }))).into_response();
-    }
-    Json(json!([{
-        "name": "staging",
-        "sha": "1111111111111111111111111111111111111111",
-        "default": true,
-        "ahead": 2,
-        "behind": 0,
-        "summary": "wave 1",
-        "author": "dev",
-        "timestamp": 1_700_000_000
-    }]))
-    .into_response()
-}
-
 async fn get_tree(
     State(st): State<FakeState>,
     headers: HeaderMap,
@@ -386,43 +374,6 @@ async fn get_blob(
         "content": content
     }))
     .into_response()
-}
-
-#[derive(Deserialize)]
-struct LogQ {
-    limit: Option<usize>,
-    skip: Option<usize>,
-}
-
-async fn list_commits(
-    State(st): State<FakeState>,
-    headers: HeaderMap,
-    Path((repo, git_ref)): Path<(String, String)>,
-    Query(q): Query<LogQ>,
-) -> Json<Value> {
-    record(
-        &st,
-        &headers,
-        "commits",
-        json!({ "repo": repo, "ref": git_ref, "limit": q.limit, "skip": q.skip }),
-    );
-    let mut commit = sample_commit_json();
-    if let Some(map) = commit.as_object_mut() {
-        map.insert(
-            "summary".into(),
-            json!(format!(
-                "skip={} limit={}",
-                q.skip.unwrap_or(0),
-                q.limit.unwrap_or(0)
-            )),
-        );
-    }
-    Json(json!({
-        "ref": git_ref,
-        "commit": "aaaaaaa",
-        "commits": [commit],
-        "has_more": false
-    }))
 }
 
 async fn get_commit(
@@ -750,9 +701,17 @@ async fn get_pr(
         json!({ "repo": repo, "number": number }),
     );
     let mut pr = sample_pr_json(&repo, number, "drover/issue-25", "staging", "open", None);
-    if let (true, Some(fields)) = (st.rec.lock().unwrap().draft_pr, pr.as_object_mut()) {
-        fields.insert("draft".to_owned(), json!(true));
+    let rec = st.rec.lock().unwrap();
+    if let Some(fields) = pr.as_object_mut() {
+        fields.insert("draft".to_owned(), json!(rec.draft_pr));
+        if let Some(head) = rec.live_head {
+            fields.insert("head_sha".to_owned(), json!(head));
+        }
+        if let Some(base) = rec.pr_base {
+            fields.insert("base_branch".to_owned(), json!(base));
+        }
     }
+    drop(rec);
     Json(pr)
 }
 
@@ -841,20 +800,25 @@ async fn merge_pr(
     ))
 }
 
-async fn list_checks(
+async fn merge_reviewed(
     State(st): State<FakeState>,
     headers: HeaderMap,
-    Path((repo, sha)): Path<(String, String)>,
-) -> Json<Value> {
-    record(&st, &headers, "checks", json!({ "repo": repo, "sha": sha }));
-    Json(json!([{
-        "repo": repo,
-        "sha": sha,
-        "name": "gatekeeper",
-        "state": "pass",
-        "summary": "all green",
-        "updated_at": 1_700_000_000
-    }]))
+    Path((repo, number)): Path<(String, u64)>,
+    Json(body): Json<Value>,
+) -> Response {
+    record(&st, &headers, "merge_reviewed", body);
+    let refusal = {
+        let mut rec = st.rec.lock().unwrap();
+        if let Some(pushed) = rec.push_on_merge {
+            rec.live_head = Some(pushed);
+        }
+        rec.merge_refusal
+    };
+    if let Some((status, message)) = refusal {
+        return (status, Json(json!({ "error": message }))).into_response();
+    }
+    let merged = sample_pr_json(&repo, number, "feat", "staging", "merged", Some("fedcba98"));
+    Json(merged).into_response()
 }
 
 async fn get_protection(

@@ -1,13 +1,14 @@
 use crate::components::{Icon, StateTag, icon};
 use anvil_client::{
-    Branch, CommitDetail, CommitLog, CommitSummary, Compare, PrTab, PromotionPair, PullRequest,
-    Route, ago, day, is_protected_base, open_promotion_pr, parse_diff, plural, promotion_pair,
-    short_sha,
+    Branch, CommitDetail, CommitLog, CommitSummary, Compare, Moved, PrTab, PromotionPair,
+    PullRequest, Route, ago, day, is_protected_base, open_promotion_pr, parse_diff, plural,
+    promotion_pair, short_sha,
 };
 use leptos::prelude::*;
 
 use crate::components::{DiffView, RefPicker};
 use crate::state::{ActiveSheet, AppCtx};
+use crate::views::code::resolve_ref_or_default;
 
 const COMMITS_PAGE: usize = 50;
 
@@ -45,7 +46,7 @@ pub fn CommitsView(repo: String, git_ref: Option<String>, skip: usize) -> impl I
     let Some(ctx) = use_context::<AppCtx>() else {
         return view! { <div class="empty">"context unavailable"</div> }.into_any();
     };
-    if !ctx.caps.get().supports_browse() {
+    if !ctx.caps.get_untracked().supports_browse() {
         return view! { <div class="empty">"commit history is not enabled on this server"</div> }
             .into_any();
     }
@@ -53,27 +54,33 @@ pub fn CommitsView(repo: String, git_ref: Option<String>, skip: usize) -> impl I
     let repo_stored = StoredValue::new(repo);
     let ref_stored = StoredValue::new(git_ref);
 
-    let data = LocalResource::new(move || {
-        let _tick = ctx.tick.get();
-        let client = ctx.client();
-        let r = repo_stored.get_value();
-        let ref_opt = ref_stored.get_value();
-        async move {
-            let branches: Vec<Branch> = client.list_branches(&r).await.unwrap_or_default();
-            let chosen_ref =
-                crate::views::code::resolve_ref_or_default(ctx, &r, ref_opt, &branches).await;
-            let log = client
-                .list_commits(&r, &chosen_ref, skip, COMMITS_PAGE)
-                .await?;
-            Ok::<_, anvil_client::ClientError>((log, branches))
-        }
-    });
+    let reload = RwSignal::new(0);
+    let followed = ctx.follow_default(reload, repo_stored.get_value());
+    let data = ctx.code_resource(
+        reload,
+        move || {
+            let client = ctx.client();
+            let r = repo_stored.get_value();
+            let ref_opt = ref_stored.get_value();
+            async move {
+                let chosen_ref = resolve_ref_or_default(ctx, &r, ref_opt, followed).await;
+                client
+                    .list_commits(&r, &chosen_ref, skip, COMMITS_PAGE)
+                    .await
+            }
+        },
+        move |log| {
+            let (client, r) = (ctx.client(), repo_stored.get_value());
+            async move { client.has_moved(&r, &log.git_ref, &log.commit).await }
+        },
+    );
+    let branches = ctx.ref_choices(repo_stored.get_value());
 
     view! {
         {move || match data.get() {
             None => view! { <div class="empty">"loading commits..."</div> }.into_any(),
             Some(Err(err)) => view! { <div class="err">{err.to_string()}</div> }.into_any(),
-            Some(Ok((log, branches))) => {
+            Some(Ok(log)) => {
                 render_commits_body(ctx, &repo_stored.get_value(), skip, log, branches)
             }
         }}
@@ -86,7 +93,7 @@ fn render_commits_body(
     repo: &str,
     skip: usize,
     log: CommitLog,
-    branches: Vec<Branch>,
+    branches: Signal<Vec<Branch>>,
 ) -> AnyView {
     let current_ref = log.git_ref;
     let r_pick = repo.to_owned();
@@ -159,19 +166,22 @@ pub fn CommitDetailView(repo: String, sha: String) -> impl IntoView {
     let Some(ctx) = use_context::<AppCtx>() else {
         return view! { <div class="empty">"context unavailable"</div> }.into_any();
     };
-    if !ctx.caps.get().supports_browse() {
+    if !ctx.caps.get_untracked().supports_browse() {
         return view! { <div class="empty">"commit view is not enabled on this server"</div> }
             .into_any();
     }
 
     let repo_stored = StoredValue::new(repo);
     let sha_stored = StoredValue::new(sha);
-    let data = LocalResource::new(move || {
-        let _tick = ctx.tick.get();
-        let client = ctx.client();
-        let (r, s) = (repo_stored.get_value(), sha_stored.get_value());
-        async move { client.get_commit(&r, &s).await }
-    });
+    let data = ctx.code_resource(
+        RwSignal::new(0),
+        move || {
+            let client = ctx.client();
+            let (r, s) = (repo_stored.get_value(), sha_stored.get_value());
+            async move { client.get_commit(&r, &s).await }
+        },
+        |_| std::future::ready(Moved::No),
+    );
 
     Effect::new(move |_| {
         if data.get().is_some() {
@@ -239,26 +249,57 @@ pub fn eligible_promotion_pair(base: &str, head: &str, ahead_by: u64) -> Option<
     promotion_pair(base, head)
 }
 
-async fn fetch_compare_data(
-    client: &anvil_client::AnvilClient,
-    repo: &str,
-    base: &str,
-    head: &str,
+#[derive(Debug, Clone, Default, PartialEq)]
+struct LinkedPr {
+    checked: bool,
+    open: Option<PullRequest>,
+}
+
+fn linked_pr(prs: Vec<PullRequest>, base: &str, head: &str) -> LinkedPr {
+    let open = if let Some(pair) = promotion_pair(base, head) {
+        open_promotion_pr(&prs, &pair).cloned()
+    } else {
+        prs.into_iter()
+            .find(|p| p.state == "open" && p.base_branch == base && p.head_branch == head)
+    };
+    LinkedPr {
+        checked: true,
+        open,
+    }
+}
+
+type CompareRefs = StoredValue<(String, String, String)>;
+
+fn compare_resource(
+    ctx: AppCtx,
+    refs: CompareRefs,
     three_dot: bool,
-) -> Result<(Compare, Option<PullRequest>), anvil_client::ClientError> {
-    let (cmp_res, prs_res) = tokio::join!(
-        client.compare(repo, base, head, three_dot),
-        client.list_prs(repo, true),
-    );
-    let open_pr = prs_res.ok().and_then(|prs| {
-        if let Some(pair) = promotion_pair(base, head) {
-            open_promotion_pr(&prs, &pair).cloned()
-        } else {
-            prs.into_iter()
-                .find(|p| p.state == "open" && p.base_branch == base && p.head_branch == head)
-        }
+) -> LocalResource<Result<Compare, anvil_client::ClientError>> {
+    ctx.code_resource(
+        RwSignal::new(0),
+        move || {
+            let (client, (r, b, h)) = (ctx.client(), refs.get_value());
+            async move { client.compare(&r, &b, &h, three_dot).await }
+        },
+        move |cmp| {
+            let (client, (r, b, h)) = (ctx.client(), refs.get_value());
+            async move {
+                let (base_moved, head_moved) = tokio::join!(
+                    client.has_moved(&r, &b, &cmp.base_sha),
+                    client.has_moved(&r, &h, &cmp.head_sha)
+                );
+                base_moved.or(head_moved)
+            }
+        },
+    )
+}
+
+fn linked_pr_memo(ctx: AppCtx, refs: CompareRefs) -> Memo<LinkedPr> {
+    let prs = ctx.live_resource(move || {
+        let (client, (r, b, h)) = (ctx.client(), refs.get_value());
+        async move { linked_pr(client.list_prs(&r, true).await.unwrap_or_default(), &b, &h) }
     });
-    Ok((cmp_res?, open_pr))
+    Memo::new(move |_| prs.get().unwrap_or_default())
 }
 
 /// Renders `/:repo/compare/:base...:head` with swap, linked PR, one-click Promote sheet, commits, and diff.
@@ -267,25 +308,14 @@ pub fn CompareView(repo: String, base: String, head: String, three_dot: bool) ->
     let Some(ctx) = use_context::<AppCtx>() else {
         return view! { <div class="empty">"context unavailable"</div> }.into_any();
     };
-    if !ctx.caps.get().supports_browse() {
+    if !ctx.caps.get_untracked().supports_browse() {
         return view! { <div class="empty">"compare view is not enabled on this server"</div> }
             .into_any();
     }
 
-    let repo_stored = StoredValue::new(repo.clone());
-    let base_stored = StoredValue::new(base.clone());
-    let head_stored = StoredValue::new(head.clone());
-
-    let data = LocalResource::new(move || {
-        let _tick = ctx.tick.get();
-        let client = ctx.client();
-        let (r, b, h) = (
-            repo_stored.get_value(),
-            base_stored.get_value(),
-            head_stored.get_value(),
-        );
-        async move { fetch_compare_data(&client, &r, &b, &h, three_dot).await }
-    });
+    let refs = StoredValue::new((repo.clone(), base.clone(), head.clone()));
+    let data = compare_resource(ctx, refs, three_dot);
+    let linked = linked_pr_memo(ctx, refs);
 
     Effect::new(move |_| {
         if data.get().is_some() {
@@ -307,15 +337,10 @@ pub fn CompareView(repo: String, base: String, head: String, three_dot: bool) ->
         {move || match data.get() {
             None => view! { <div class="empty">"comparing refs..."</div> }.into_any(),
             Some(Err(err)) => view! { <div class="err">{err.to_string()}</div> }.into_any(),
-            Some(Ok((cmp, open_pr))) => render_compare_body(
-                ctx,
-                &repo_stored.get_value(),
-                &base_stored.get_value(),
-                &head_stored.get_value(),
-                &swap_href,
-                cmp,
-                open_pr,
-            ),
+            Some(Ok(cmp)) => {
+                let (repo, base, head) = refs.get_value();
+                render_compare_body(ctx, &repo, &base, &head, &swap_href, cmp, linked)
+            }
         }}
     }
     .into_any()
@@ -328,36 +353,20 @@ fn render_compare_body(
     head: &str,
     swap_href: &str,
     cmp: Compare,
-    open_pr: Option<PullRequest>,
+    linked: Memo<LinkedPr>,
 ) -> AnyView {
     let now = ctx.now_secs.get();
     let files = parse_diff(&cmp.diff);
     let truncated = cmp.diff_truncated;
-    let open_pr_number = open_pr.as_ref().map(|pr| pr.number);
-    let draft = open_pr.as_ref().is_some_and(|pr| pr.draft);
-    let promo_btn = eligible_promotion_pair(base, head, cmp.ahead_by).filter(|_|!draft).map(|pair| {
-        let promo_cls = if is_protected_base(&pair.to) {
-            "warn"
-        } else {
-            ""
-        };
-        let label = format!("promote {} → {}", pair.from, pair.to);
-        let sheet = ActiveSheet::Promote {
-            repo: repo.to_owned(),
-            base_branch: pair.to,
-            head_branch: pair.from,
-            head_sha: cmp.head_sha.clone(),
-            ahead_by: cmp.ahead_by,
-            open_pr_number,
-            commits: cmp.commits.clone(),
-        };
-        view! {
-            <button type="button" class=promo_cls on:click=move |_| ctx.sheet.set(Some(sheet.clone()))>
-                {label}
-            </button>
-        }
-    });
-    let pr_card = open_pr.map(|pr| render_compare_pr_card(repo, pr));
+    let pair = eligible_promotion_pair(base, head, cmp.ahead_by);
+    let promo_btn = render_promote_button(ctx, repo.to_owned(), pair, &cmp, linked);
+    let repo_card = repo.to_owned();
+    let pr_card = move || {
+        linked
+            .get()
+            .open
+            .map(|pr| render_compare_pr_card(&repo_card, pr))
+    };
     let commits_list = (!cmp.commits.is_empty()).then(|| {
         let count_lbl = plural(u64::try_from(cmp.commits.len()).unwrap_or(0), "commit");
         let rows = cmp
@@ -382,6 +391,43 @@ fn render_compare_body(
         <DiffView files=files repo=repo.to_owned() git_ref=head.to_owned() truncated=truncated />
     }
     .into_any()
+}
+
+fn render_promote_button(
+    ctx: AppCtx,
+    repo: String,
+    pair: Option<PromotionPair>,
+    cmp: &Compare,
+    linked: Memo<LinkedPr>,
+) -> AnyView {
+    let (ahead_by, head_sha, promoted) = (cmp.ahead_by, cmp.head_sha.clone(), cmp.commits.clone());
+    let button = move || {
+        let LinkedPr { checked, open } = linked.get();
+        let pair = pair
+            .clone()
+            .filter(|_| checked && !open.as_ref().is_some_and(|pr| pr.draft))?;
+        let promo_cls = if is_protected_base(&pair.to) {
+            "warn"
+        } else {
+            ""
+        };
+        let label = format!("promote {} → {}", pair.from, pair.to);
+        let sheet = ActiveSheet::Promote {
+            repo: repo.clone(),
+            base_branch: pair.to,
+            head_branch: pair.from,
+            head_sha: head_sha.clone(),
+            ahead_by,
+            open_pr_number: open.map(|pr| pr.number),
+            commits: promoted.clone(),
+        };
+        Some(view! {
+            <button type="button" class=promo_cls on:click=move |_| ctx.sheet.set(Some(sheet.clone()))>
+                {label}
+            </button>
+        })
+    };
+    button.into_any()
 }
 
 fn render_compare_pr_card(repo: &str, pr: PullRequest) -> AnyView {

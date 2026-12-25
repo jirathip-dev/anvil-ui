@@ -138,9 +138,7 @@ public struct IssueDetailView: View {
         .background(palette.bg)
         .navigationTitle(repo)
         .refreshable { await load() }
-        .task(id: "\(repo):\(number):\(store.liveRefreshToken)") {
-            await load()
-        }
+        .liveLoad(store, id: "\(repo):\(number)", load: load)
         .sheet(isPresented: $showEditSheet) {
             if let issue {
                 EditIssueSheet(store: store, issue: issue) { updated in
@@ -170,7 +168,9 @@ public struct IssueDetailView: View {
         actionError = nil
         defer { actionBusy = false }
         do {
-            issue = try await store.updateIssue(repo: repo, number: number, state: state)
+            issue = try await store.haptics.action(.closedOrReopened) {
+                try await store.updateIssue(repo: repo, number: number, state: state)
+            }
         } catch {
             actionError = AnvilFormatter.errorMessage(error)
         }
@@ -182,15 +182,17 @@ public struct IssueDetailView: View {
         actionError = nil
         defer { actionBusy = false }
         do {
-            if !text.isEmpty {
-                let posted = try await store.createIssueComment(repo: repo, number: number, body: text)
-                if !comments.contains(where: { $0.id == posted.id }) {
-                    comments.append(posted)
+            try await store.haptics.action(nextState == nil ? .commented : .closedOrReopened) {
+                if !text.isEmpty {
+                    let posted = try await store.createIssueComment(repo: repo, number: number, body: text)
+                    if !comments.contains(where: { $0.id == posted.id }) {
+                        comments.append(posted)
+                    }
+                    store.clearDraft(for: commentDraftKey)
                 }
-                store.clearDraft(for: commentDraftKey)
-            }
-            if let nextState {
-                issue = try await store.updateIssue(repo: repo, number: number, state: nextState)
+                if let nextState {
+                    issue = try await store.updateIssue(repo: repo, number: number, state: nextState)
+                }
             }
         } catch {
             actionError = AnvilFormatter.errorMessage(error)
@@ -281,13 +283,15 @@ struct EditIssueSheet: View {
         errorMessage = nil
         defer { isBusy = false }
         do {
-            let updated = try await store.updateIssue(
-                repo: issue.repo,
-                number: issue.number,
-                title: trimmed,
-                body: bodyText,
-                labels: parseProtectionList(text: labelsText)
-            )
+            let updated = try await store.haptics.action(nil) {
+                try await store.updateIssue(
+                    repo: issue.repo,
+                    number: issue.number,
+                    title: trimmed,
+                    body: bodyText,
+                    labels: parseProtectionList(text: labelsText)
+                )
+            }
             onSaved(updated)
             dismiss()
         } catch {

@@ -77,7 +77,7 @@ final class MockAnvilClient: AnvilFfiClientProtocol, @unchecked Sendable {
     private var _streamListener: AnvilEventListener?
 
     private var _startStreamCallCount = 0
-    private var _lastMergeArgs: (repo: String, number: UInt64, baseBranch: String, typedConfirmation: String)?
+    private var _lastMergeArgs: (repo: String, number: UInt64, baseBranch: String, expectedHead: String, typedConfirmation: String)?
     private var _lastPromoteArgs: (repo: String, baseBranch: String, headBranch: String, typedConfirmation: String)?
 
     private var _loads: [String: Int] = [:]
@@ -90,6 +90,20 @@ final class MockAnvilClient: AnvilFfiClientProtocol, @unchecked Sendable {
     private var _protectionError: FfiError?
 
     var gate: RequestGate?
+    /// Holds only the capability check open.
+    var supportGate: RequestGate?
+    /// Branches that moved since the screens loaded them.
+    var movedRefs: Set<String> = []
+    /// Branch checks that get no answer before the server recovers.
+    var unansweredChecks = 0
+    /// Branches the screens asked about, in order.
+    var checkedRefs: [String] = []
+    /// Holds the commits of one branch open.
+    var slowCommits: (ref: String, gate: RequestGate)?
+    /// Holds one page of a two-page-or-longer commit log open.
+    var slowPage: (skip: UInt32, gate: RequestGate)?
+    /// Keeps the first snapshot back, so only replies fill the lists.
+    var snapshotsAreSilent = false
     var version = "0.4.0"
     var listReposError: FfiError?
     var stateSubscription: FakeStreamSubscription?
@@ -160,7 +174,7 @@ final class MockAnvilClient: AnvilFfiClientProtocol, @unchecked Sendable {
     var currentToken: String? { lock.withLock { _token } }
     var currentSelectedRepo: String? { lock.withLock { _selectedRepo } }
     var startStreamCallCount: Int { lock.withLock { _startStreamCallCount } }
-    var lastMergeArgs: (repo: String, number: UInt64, baseBranch: String, typedConfirmation: String)? {
+    var lastMergeArgs: (repo: String, number: UInt64, baseBranch: String, expectedHead: String, typedConfirmation: String)? {
         lock.withLock { _lastMergeArgs }
     }
     var lastPromoteArgs: (repo: String, baseBranch: String, headBranch: String, typedConfirmation: String)? {
@@ -205,6 +219,8 @@ final class MockAnvilClient: AnvilFfiClientProtocol, @unchecked Sendable {
             selectedRepo: currentSelectedRepo,
             repos: repos,
             reposMeta: FfiLoadMeta(loading: false, stale: false, error: nil),
+            reposSaved: false,
+            repoActivity: [:],
             events: events,
             eventsMeta: FfiLoadMeta(loading: false, stale: false, error: nil),
             lastError: lastError
@@ -228,6 +244,8 @@ final class MockAnvilClient: AnvilFfiClientProtocol, @unchecked Sendable {
             selectedRepo: currentSelectedRepo,
             repos: repos,
             reposMeta: FfiLoadMeta(loading: false, stale: false, error: nil),
+            reposSaved: false,
+            repoActivity: [:],
             events: events,
             eventsMeta: FfiLoadMeta(loading: false, stale: false, error: nil),
             lastError: nil
@@ -240,7 +258,7 @@ final class MockAnvilClient: AnvilFfiClientProtocol, @unchecked Sendable {
             _observer = observer
             stateSubscription = sub
         }
-        observer.onSnapshot(snapshot: snapshot())
+        if !snapshotsAreSilent { observer.onSnapshot(snapshot: snapshot()) }
         return sub
     }
 
@@ -261,17 +279,43 @@ final class MockAnvilClient: AnvilFfiClientProtocol, @unchecked Sendable {
     }
 
     func detectCapabilities() async throws -> FfiCapabilities {
+        await supportGate?.pass()
         await gate?.pass()
         return caps
     }
 
+    func restore(saved: String) -> Bool { false }
+    func save() -> String? { nil }
+
+    func hasMoved(repo: String, gitRef: String, commit: String) async -> FfiMoved {
+        countLoad("moved")
+        return lock.withLock {
+            checkedRefs.append(gitRef)
+            if unansweredChecks > 0 {
+                unansweredChecks -= 1
+                return .unknown
+            }
+            return movedRefs.contains("\(repo)/\(gitRef)") ? .yes : .no
+        }
+    }
+
+    func statsChanged(repo: String, report: FfiStatsReport) async -> FfiMoved {
+        await hasMoved(repo: repo, gitRef: report.gitRef, commit: report.stats.commit)
+    }
+
+    func recheckPause(attempt: UInt32) async {
+        countLoad("pause")
+    }
+
     func listRepos() async throws -> [FfiRepoInfo] {
+        countLoad("repos")
         await gate?.pass()
         if let listReposError { throw listReposError }
         return repos
     }
 
     func listEvents(repo: String?, limit: UInt32) async throws -> [FfiForgeEvent] {
+        countLoad("events")
         await gate?.pass()
         return events
     }
@@ -306,7 +350,12 @@ final class MockAnvilClient: AnvilFfiClientProtocol, @unchecked Sendable {
 
     func listCommits(repo: String, gitRef: String, skip: UInt32, limit: UInt32) async throws -> FfiCommitLog {
         countLoad("commits")
-        return FfiCommitLog(gitRef: gitRef, commit: "abcdef1", commits: [], hasMore: false)
+        if let slowCommits, slowCommits.ref == gitRef { await slowCommits.gate.pass() }
+        guard let slowPage else { return FfiCommitLog(gitRef: gitRef, commit: "abcdef1", commits: [], hasMore: false) }
+        if slowPage.skip == skip { await slowPage.gate.pass() }
+        var first = try await getCommit(repo: repo, sha: "abcdef1").commit
+        first.summary = "from \(skip)"
+        return FfiCommitLog(gitRef: gitRef, commit: "abcdef1", commits: [first], hasMore: true)
     }
 
     func getCommit(repo: String, sha: String) async throws -> FfiCommitDetail {
@@ -382,9 +431,12 @@ final class MockAnvilClient: AnvilFfiClientProtocol, @unchecked Sendable {
         )
     }
 
-    func mergePr(repo: String, number: UInt64, baseBranch: String, typedConfirmation: String) async throws -> FfiPullRequest {
+    func mergePr(repo: String, number: UInt64, baseBranch: String, expectedHead: String, typedConfirmation: String) async throws -> FfiPullRequest {
+        guard expectedHead == samplePR.headSha else {
+            throw FfiError.HeadChanged(message: "New commits were pushed")
+        }
         lock.withLock {
-            _lastMergeArgs = (repo: repo, number: number, baseBranch: baseBranch, typedConfirmation: typedConfirmation)
+            _lastMergeArgs = (repo: repo, number: number, baseBranch: baseBranch, expectedHead: expectedHead, typedConfirmation: typedConfirmation)
         }
         return FfiPullRequest(draft: samplePR.draft, repo: repo, number: number, issue: samplePR.issue, headBranch: samplePR.headBranch, baseBranch: baseBranch, title: samplePR.title, body: samplePR.body, headSha: samplePR.headSha, state: "merged", labels: samplePR.labels, mergeSha: "deadbeef", createdAt: samplePR.createdAt, updatedAt: 1_700_000_400, mergedAt: 1_700_000_400)
     }
@@ -396,7 +448,7 @@ final class MockAnvilClient: AnvilFfiClientProtocol, @unchecked Sendable {
         listener?.onStep(step: .find)
         listener?.onStep(step: .merge(prNumber: 4))
         listener?.onStep(step: .done(prNumber: 4, mergeSha: "deadbeef"))
-        return try await mergePr(repo: repo, number: 4, baseBranch: baseBranch, typedConfirmation: typedConfirmation)
+        return try await mergePr(repo: repo, number: 4, baseBranch: baseBranch, expectedHead: samplePR.headSha, typedConfirmation: typedConfirmation)
     }
 
     func listChecks(repo: String, sha: String) async throws -> [FfiCheckRun] {

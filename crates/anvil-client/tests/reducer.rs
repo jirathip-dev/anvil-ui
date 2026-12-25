@@ -89,7 +89,10 @@ async fn assert_issue_and_pr_writes(store: &AnvilStore) {
     );
 
     let confirm = MergeConfirmation::build("staging", "", None).unwrap();
-    let _ = store.merge_pr("anvil-ui", 10, &confirm).await.unwrap();
+    let _ = store
+        .merge_pr("anvil-ui", 10, "aaaaaaa", &confirm)
+        .await
+        .unwrap();
     let after_merge = store.snapshot();
     let repo_merged = after_merge.repo("anvil-ui").unwrap();
     let merged = repo_merged.pr_details.get(&10).unwrap();
@@ -568,7 +571,10 @@ async fn merge_pr_marks_repo_mutable_caches_stale_and_keeps_immutable_commits_fr
         .unwrap();
 
     let confirm = MergeConfirmation::build("staging", "", None).unwrap();
-    let _ = store.merge_pr("anvil-ui", 10, &confirm).await.unwrap();
+    let _ = store
+        .merge_pr("anvil-ui", 10, "aaaaaaa", &confirm)
+        .await
+        .unwrap();
 
     store.read_state(|s| {
         assert!(s.repos.stale);

@@ -39,4 +39,5 @@ server, account or secret of its own: what it can do is what anvil's API allows.
   rendered by a small allowlisting renderer, and links are limited to safe schemes. `scripts/check-ui.mjs` fails
   on raw HTML sinks (`innerHTML` outside `views/dom.js`, `eval`, `document.write`), and the tests render each view
   from hostile data against a tag and attribute allowlist.
-- The browser keeps only preferences (`localStorage`) and unsent drafts (`sessionStorage`), both under `anvil.*`.
+- The browser keeps only preferences and the last repo list (`localStorage`) and unsent drafts (`sessionStorage`),
+  all under `anvil.*`. The iOS and macOS apps keep the same repo list. It holds no token, issue text or code.

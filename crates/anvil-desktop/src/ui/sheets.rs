@@ -653,6 +653,29 @@ fn render_merge_actions(
         )
 }
 
+fn render_head_moved_actions(palette: &Palette, cx: &mut Context<AnvilApp>) -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .justify_end()
+        .gap(px(8.0))
+        .child(
+            bracket_btn("merge-cancel", "cancel", palette, false, false, false)
+                .on_click(cx.listener(|this, _, _, cx| this.close_sheet(cx))),
+        )
+        .child(
+            bracket_btn(
+                "merge-load-new",
+                "load new commits",
+                palette,
+                true,
+                false,
+                false,
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.load_new_commits(cx))),
+        )
+}
+
 fn head_checks<'a>(
     state: &'a AppState,
     repo: &str,
@@ -693,7 +716,10 @@ fn render_merge_body(
     palette: &Palette,
     cx: &mut Context<AnvilApp>,
 ) -> AnyElement {
-    let checks = head_checks(state, repo, &pr.head_sha);
+    let Some(pinned) = &app.ui.merge else {
+        return empty_line("no active pull request", palette);
+    };
+    let checks = head_checks(state, repo, &pinned.head_sha);
     let protected = is_protected_base(&pr.base_branch);
     let busy = app.ui.busy == Some(BusyAction::Merge);
     let can_merge =
@@ -710,7 +736,7 @@ fn render_merge_body(
                 .child(format!("{} → {}", pr.head_branch, pr.base_branch)),
         )
         .child(render_checks_preview(checks, palette));
-    if protected {
+    if protected && !pinned.head_moved {
         let prompt = format!(
             "⛨ {} is a protected branch. Type `{}` to confirm:",
             pr.base_branch, pr.base_branch
@@ -733,6 +759,11 @@ fn render_merge_body(
         .filter(|e| e.action == BusyAction::Merge)
     {
         col = col.child(error_line(e.message.clone(), palette));
+    }
+    if pinned.head_moved {
+        return col
+            .child(render_head_moved_actions(palette, cx))
+            .into_any_element();
     }
     col.child(render_merge_actions(
         repo.to_owned(),

@@ -12,9 +12,17 @@ const page=await browser.newPage({viewport:{width,height:mobile?844:900},isMobil
 page.setDefaultTimeout(3500);
 const domain="https://forge.test";
 const state={writes:[],errors:[],fail:new Set()};
-page.on("pageerror",error=>state.errors.push(error.message));
+page.on("pageerror",error=>{
+  const cutByNavigation=/^\/forge\.test\/.* due to access control checks\.$/.test(error.message);
+  if(!cutByNavigation)state.errors.push(error.message);
+});
 page.on("console",msg=>{if(msg.type()==="error"&&process.env.DEBUG_UI)console.log(msg.text().slice(0,260));});
 await page.addInitScript(()=>{
+  const send=window.fetch;
+  window.fetch=(request,options)=>{
+    const hung=sessionStorage.getItem("test.hang"),path=new URL(request.url??request,location.href).pathname;
+    return hung&&new RegExp(hung).test(path)?new Promise(()=>{}):send.call(window,request,options);
+  };
   window.EventSource=class extends EventTarget {
     constructor(url){super();this.url=url;window.stream=this;this.readyState=1;queueMicrotask(()=>{this.onopen?.(new Event("open"));});}
     close(){this.readyState=2;}
@@ -24,15 +32,19 @@ await page.route("**/*",async route=>{
   const req=route.request(),url=new URL(req.url()),p=url.pathname;
   if(url.origin!==domain){state.errors.push("Unexpected origin "+url.origin);return route.abort();}
   if(p.startsWith("/api/v1/")){
+    state.gets?.push(p+url.search);
     if(state.fail.has(p))return route.fulfill({status:503,json:{error:"Temporarily unavailable"}});
     if(req.method()!=="GET"){
       state.writes.push({method:req.method(),path:p,data:req.postDataJSON()});
       if(state.pending)await state.pending;
+      const answer=state.answer?.(p);
+      if(answer)return route.fulfill(answer);
       if(state.acceptCreation && req.method()==="POST" && p==="/api/v1/repos/atlas/prs"){
         return route.fulfill({status:201,json:{...fixture.prs[0],...req.postDataJSON(),number:14}});
       }
       return route.fulfill({status:409,json:{error:"Fixture is read-only"}});
     }
+    if(state.slowBranches&&p.endsWith("/branches"))await new Promise(ok=>setTimeout(ok,state.slowBranches));
     const json=reply(url,state);
     if(json===null){state.errors.push("Missing fixture "+p);return route.fulfill({status:404,json:{error:"Unknown fixture"}});}
     return route.fulfill({json});
@@ -176,6 +188,48 @@ async function checkSheets(){
   assert.ok(await page.locator(".syn-keyword").count(),"file syntax");
   assert.ok(await page.locator(".syn-comment").count(),"file comments");
   assert.deepEqual(state.writes,[]);
+}
+async function checkMergeHead(){
+  const [pushed,raced]=["2".repeat(40),"3".repeat(40)];
+  const route="/api/v1/repos/atlas/prs/14/merge",confirm=button("confirm merge"),load=button("load new commits");
+  const open=async()=>{await button("Merge").click();await confirm.waitFor();};
+  const refuse=async name=>{
+    await confirm.click();
+    await load.waitFor();
+    assert.match(await sheet.innerText(),/New commits were pushed.*nothing was merged/);
+    assert.equal(await confirm.count(),0);
+    await snapshot(name,true);
+  };
+  const reloaded=()=>page.waitForResponse(res=>res.url().includes("/checks/")).then(res=>res.finished());
+  const reload=async head=>{
+    const fresh=reloaded();
+    await load.click();
+    await sheet.waitFor({state:"hidden"});
+    await fresh;
+    await page.getByText(head.slice(0,7)).first().waitFor({state:"attached"});
+  };
+  await visit("pr");
+  await open();
+  state.head=pushed;
+  await refuse("headMoved");
+  assert.deepEqual(state.writes,[],"A push after opening must stop the merge");
+  await reload(pushed);
+  await open();
+  state.answer=()=>{state.head=raced;return {status:409,json:{error:"PR head changed since review or checks, refresh before merging"}};};
+  await refuse("headRaced");
+  const reviewed=head=>({method:"POST",path:route+"-reviewed",data:{expected_head:head,actor:"ui"}});
+  assert.deepEqual(state.writes,[reviewed(pushed)],"A refusal must not fall back");
+  await reload(raced);
+  await open();
+  state.answer=p=>p===route?{json:{...fixture.prs[0],state:"merged"}}:{status:404,json:{error:"not found"}};
+  const fresh=reloaded();
+  await confirm.click();
+  await sheet.waitFor({state:"hidden"});
+  await fresh;
+  assert.deepEqual(state.writes.slice(1),[reviewed(raced),{method:"POST",path:route,data:{actor:"ui"}}]);
+  delete state.answer;
+  delete state.head;
+  state.writes.length=0;
 }
 async function checkMotion(){
   await visit("checks");
@@ -386,6 +440,195 @@ async function checkCommentImages(loads,record,commit){
   page.off("request",record);
   assert.deepEqual(loads,["staging/docs/mark.svg"],"A new issue preview must use the default branch");
 }
+const count=pattern=>state.gets.filter(p=>pattern.test(p)).length;
+const ticks=(times,every)=>page.evaluate(async([n,ms])=>{
+  for(let i=0;i<n;i++){
+    window.stream.dispatchEvent(new MessageEvent("update",{data:"tick"}));
+    await new Promise(ok=>setTimeout(ok,ms));
+  }
+},[times,every]);
+const until=async(ready,message)=>{
+  for(let i=0;i<70&&!ready();i++)await page.waitForTimeout(50);
+  assert(ready(),message);
+};
+const quiet=()=>page.waitForTimeout(1300);
+const hang=pattern=>page.evaluate(source=>sessionStorage.setItem("test.hang",source),pattern?.source??"");
+async function checkLists(){
+  await page.evaluate(()=>localStorage.clear());
+  await hang(/health|branches|protection|stats/);
+  await page.goto(domain+pages.repos);
+  await page.locator("main a.row .rv").first().waitFor();
+  assert.doesNotMatch(await main(),/Last known list/);
+  state.gets=[];
+  await ticks(50,20);
+  await quiet();
+  const lists=count(/\/repos$/);
+  assert(lists>=1&&lists<=4,"50 ticks caused "+lists+" list requests");
+  assert.equal(count(/\/events/),lists);
+  await hang(/health|repos$|events$/);
+  await page.goto(domain+pages.repos);
+  await page.getByText("Last known list",{exact:false}).waitFor();
+  assert.match(await main(),/atlas/);
+  assert.equal(await page.locator("main .err").count(),0);
+  await page.evaluate(()=>localStorage.setItem("anvil.saved",
+    localStorage.getItem("anvil.saved").replace("https://forge.test","https://other.test")));
+  await page.goto(domain+pages.repos);
+  await page.getByText("loading repos",{exact:false}).waitFor();
+  assert.doesNotMatch(await main(),/atlas|Last known/);
+  await hang();
+}
+async function checkCode(){
+  const loads={code:/\/tree\//,file:/\/blob\//,commits:/\/commits\/.*limit=50/,compare:/\/compare\//,stats:/\/stats/};
+  const asked=/\/commits\/.*limit=1&/;
+  state.now=Math.floor(Date.now()/1000);
+  for(const [name,load] of Object.entries(loads)){
+    await visit(name);
+    state.gets=[];
+    await hang(/health|branches/);
+    await page.reload();
+    await until(()=>count(load)===1,name+" must load while the support check has no answer");
+    await page.locator("main").locator("a.row,table.code,table.st,.bar .m").first().waitFor();
+    await quiet();
+    await page.evaluate(()=>{window.kept=document.querySelector("main").querySelector("a.row,table.code,table.st,.bar .m");window.scrollTo(0,40);});
+    const top=await page.evaluate(()=>window.scrollY);
+    state.gets=[];
+    await ticks(3,20);
+    await until(()=>count(asked)>0,name+" must ask whether its branch moved");
+    await quiet();
+    assert.equal(count(load),0,name+" reloaded for an unrelated write");
+    assert(await page.evaluate(()=>window.kept.isConnected),name+" was drawn again");
+    assert.equal(await page.evaluate(()=>window.scrollY),top);
+    state.head="f".repeat(40);
+    await ticks(1,0);
+    await until(()=>count(load)>0,name+" must reload after its branch moved");
+    await quiet();
+    delete state.head;
+    await hang();
+  }
+  delete state.gets;
+  delete state.now;
+}
+const options=()=>page.locator("select.ref option").allInnerTexts();
+const showsBranch=(name,message)=>page.waitForFunction(ref=>document.querySelector("select.ref")?.value===ref,name)
+  .catch(()=>assert.fail(message));
+async function checkDefaultBranch(){
+  const screens={"/atlas/tree":/\/tree\//,"/atlas/commits":/\/commits\/.*limit=50/,"/atlas/stats":/\/stats/};
+  state.now=Math.floor(Date.now()/1000);
+  for(const [path,load] of Object.entries(screens)){
+    delete state.default;
+    await visit("repos");
+    state.default="main";
+    state.gets=[];
+    await page.goto(domain+path);
+    await showsBranch("main",path+" must leave the saved default branch for the live one");
+    if(path!=="/atlas/stats")assert.match(state.gets.find(p=>load.test(p)),/\/staging/,"The saved branch opens first");
+    assert.equal(count(/\/repos$/),0,"The default branch must not cost a list of all repos");
+    await quiet();
+    const loaded=count(load);
+    await ticks(1,0);
+    await quiet();
+    assert.equal(count(load),loaded,path+" reloaded without a change");
+    state.default="staging";
+    await ticks(1,0);
+    await showsBranch("staging",path+" must follow a default branch that changes while it is open");
+  }
+  delete state.default;
+  await page.goto(domain+"/atlas/tree/main");
+  await showsBranch("main","A chosen branch must open");
+  state.default="staging";
+  await ticks(1,0);
+  await quiet();
+  await showsBranch("main","A chosen branch must stay when the default is another one");
+  delete state.default;
+  delete state.gets;
+  delete state.now;
+}
+async function checkSlowBranches(){
+  const cut=[],asked=/\/branches$/,inFlight=()=>count(asked)-done;
+  let done=0;
+  const failed=req=>{if(asked.test(req.url()))cut.push(req.url());};
+  const finished=req=>{if(asked.test(req.url()))done++;};
+  state.now=Math.floor(Date.now()/1000);
+  for(const path of ["/atlas/tree","/atlas/commits","/atlas/stats"]){
+    delete state.default;
+    delete state.pushed;
+    delete state.slowBranches;
+    await visit("repos");
+    state.default="main";
+    state.slowBranches=1500;
+    state.gets=[];
+    cut.length=done=0;
+    await page.goto(domain+path);
+    page.on("requestfailed",failed);
+    page.on("requestfinished",finished);
+    await page.waitForFunction(()=>window.stream);
+    let writing=true;
+    const writes=ticks(20,300).finally(()=>{writing=false;});
+    writes.catch(()=>{});
+    await page.waitForFunction(()=>document.querySelector("select.ref")?.value==="main",null,{timeout:5500})
+      .catch(()=>assert.fail(path+" must show the live default branch while writes keep coming"));
+    await page.locator("select.ref option",{hasText:"feature/cache"}).waitFor({state:"attached"});
+    assert(writing,path+" showed the live default branch only after the writes stopped");
+    state.pushed=["feature/late"];
+    await writes;
+    await page.locator("select.ref option",{hasText:"feature/late"}).waitFor({state:"attached",timeout:5000});
+    assert.deepEqual(cut,[],path+" must let a running branch request finish");
+    assert(count(asked)<=7,path+" sent "+count(asked)+" branch requests side by side");
+    await until(()=>inFlight()===0,path+" must stop asking once writes stop");
+    await ticks(1,0);
+    await until(()=>inFlight()===1,path+" must ask again after a write");
+    await page.locator(".repo-tabs a").getByText("Issues",{exact:true}).click();
+    await until(()=>cut.length===1,path+" must cancel the branch request when it closes");
+    page.off("requestfailed",failed);
+    page.off("requestfinished",finished);
+  }
+  for(const key of ["default","pushed","slowBranches","gets","now"])delete state[key];
+}
+async function checkOutage(){
+  state.now=Math.floor(Date.now()/1000);
+  const asked=/\/commits\/.*limit=1&/,tip="/api/v1/repos/atlas/commits/staging";
+  for(const [name,load] of [["code",/\/tree\//],["compare",/\/compare\//]]){
+    await visit(name);
+    state.gets=[];
+    state.head="e".repeat(40);
+    state.fail.add(tip);
+    await ticks(1,0);
+    await until(()=>count(asked)>=3,name+" must ask again after a failed branch check");
+    assert.equal(count(load),0,name+" loaded without knowing that its branch moved");
+    state.fail.clear();
+    await until(()=>count(load)>0,name+" must find the push once the server recovers, without another write");
+    await quiet();
+    const answered=count(asked);
+    await page.waitForTimeout(2500);
+    assert.equal(count(asked),answered,name+" must stop asking after an answer");
+    delete state.head;
+  }
+  await visit("stats");
+  state.gets=[];
+  const checks="/api/v1/repos/atlas/checks/"+fixture.prs[0].head_sha;
+  state.fail.add(checks);
+  await ticks(1,0);
+  await until(()=>count(/\/checks\//)>=2,"stats must ask again after a failed check request");
+  assert.equal(count(/\/stats/),0,"stats loaded without knowing that its checks changed");
+  state.checks=[{name:"queued",state:"pending",summary:"Awaiting runner"}];
+  state.fail.clear();
+  await until(()=>count(/\/stats/)>0,"stats must find the changed checks once the server recovers");
+  delete state.checks;
+  await visit("code");
+  state.gets=[];
+  state.pushed=["feature/new"];
+  await ticks(1,0);
+  await page.locator("select.ref option",{hasText:"feature/new"}).waitFor({state:"attached"});
+  state.fail.add("/api/v1/repos/atlas/branches");
+  await ticks(1,0);
+  await quiet();
+  assert((await options()).includes("feature/new"),"A failed branch list must keep the known branches");
+  assert.equal(count(/\/tree\//),0,"A new branch must not reload the code");
+  state.fail.clear();
+  delete state.pushed;
+  delete state.gets;
+  delete state.now;
+}
 try{
   const selected=process.env.VIEWS?.split(",")||Object.keys(pages);
   for(const name of selected){
@@ -399,11 +642,17 @@ try{
   if(!process.env.VIEWS || process.env.TEST_SHEETS) {
     await checkImages();
     await checkSheets();
+    await checkMergeHead();
     await checkMotion();
     await checkBackGuard();
     await checkFragmentBackGuard();
     await checkLabelCount();
     await checkNewPR();
+    await checkLists();
+    await checkCode();
+    await checkDefaultBranch();
+    await checkSlowBranches();
+    await checkOutage();
   }
   assert.deepEqual(state.errors,[]);
   console.log("ok",engine,width,colorScheme,selected.length,"routes",state.writes.length?"plus sheets, checks and mock writes":"");

@@ -55,7 +55,7 @@ struct AnvilFFIBridgeTests {
 
         for (base, typed) in [("main", "wrong"), ("main", ""), ("main", "Main"), ("master", "main")] {
             do {
-                _ = try await realClient.mergePr(repo: "demo", number: 4, baseBranch: base, typedConfirmation: typed)
+                _ = try await realClient.mergePr(repo: "demo", number: 4, baseBranch: base, expectedHead: "abc1234", typedConfirmation: typed)
                 Issue.record("Expected mergePr(\(base), \(typed)) to fail with FfiError.InvalidInput")
             } catch FfiError.InvalidInput {
                 // Expected: rejected synchronously by Rust MergeConfirmation::build before any HTTP request.
@@ -82,7 +82,7 @@ struct AnvilFFIBridgeTests {
 }
 
 @MainActor
-private func waitUntil(
+func waitUntil(
     timeout: Duration = .seconds(2),
     condition: @MainActor () -> Bool
 ) async -> Bool {
@@ -147,12 +147,13 @@ struct AnvilStoreTests {
         await store.connect(startLiveStream: false)
 
         let beforeMerge = store.liveRefreshToken
-        let merged = try await store.mergePullRequest(repo: "demo", number: 4, baseBranch: "main", typedConfirmation: "main")
+        let merged = try await store.mergePullRequest(repo: "demo", number: 4, baseBranch: "main", expectedHead: "abcdef1234567", typedConfirmation: "main")
         #expect(merged.state == "merged")
         #expect(merged.mergeSha == "deadbeef")
         #expect(mock.lastMergeArgs?.repo == "demo")
         #expect(mock.lastMergeArgs?.number == 4)
         #expect(mock.lastMergeArgs?.baseBranch == "main")
+        #expect(mock.lastMergeArgs?.expectedHead == "abcdef1234567")
         #expect(mock.lastMergeArgs?.typedConfirmation == "main")
         #expect(store.liveRefreshToken > beforeMerge)
 
@@ -171,6 +172,34 @@ struct AnvilStoreTests {
         #expect(mock.lastPromoteArgs?.typedConfirmation == "main")
         #expect(await waitUntil { seenSteps.count == 3 })
         #expect(seenSteps == [.find, .merge(prNumber: 4), .done(prNumber: 4, mergeSha: "deadbeef")])
+    }
+
+    @Test("A push after the merge sheet opened stops the merge until the new commits are loaded")
+    func pushAfterOpeningTheMergeSheetStopsIt() async throws {
+        let mock = MockAnvilClient()
+        let store = AnvilAppStore(
+            defaults: makeIsolatedDefaults(),
+            secretStore: InMemorySecretStore(),
+            clientFactory: { _, _, _ in mock }
+        )
+        await store.connect(startLiveStream: false)
+        let opened = MergeTarget(pr: mock.samplePR, runs: [])
+        mock.samplePR.headSha = "feedface1234567"
+
+        let refresh = store.liveRefreshToken
+        let refused = await store.merge(opened, typedConfirmation: "main")
+        #expect(refused == .headMoved("New commits were pushed"))
+        #expect(mock.lastMergeArgs == nil)
+        #expect(store.liveRefreshToken == refresh)
+
+        let reloaded = MergeTarget(pr: mock.samplePR, runs: [])
+        #expect(reloaded.id != opened.id)
+        guard case let .merged(pr) = await store.merge(reloaded, typedConfirmation: "main") else {
+            Issue.record("Expected the reloaded head to merge")
+            return
+        }
+        #expect(pr.state == "merged")
+        #expect(mock.lastMergeArgs?.expectedHead == "feedface1234567")
     }
 
     @Test("Saving a corrected token or actor restarts a dead stream on the same server URL")

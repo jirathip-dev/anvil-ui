@@ -181,9 +181,8 @@ public enum AnvilFormatter {
         return result
     }
 
-    public static func sortedRepos(_ repos: [FfiRepoInfo], events: [FfiForgeEvent]) -> [FfiRepoInfo] {
-        let last = lastActivityByRepo(events)
-        return repos.sorted { a, b in
+    public static func sortedRepos(_ repos: [FfiRepoInfo], activity last: [String: Int64]) -> [FfiRepoInfo] {
+        repos.sorted { a, b in
             let ta = last[a.name] ?? 0
             let tb = last[b.name] ?? 0
             if ta != tb { return ta > tb }
@@ -202,6 +201,7 @@ public enum AnvilFormatter {
             case let .Decode(message): return "Decode error: \(message)"
             case let .InvalidInput(message): return message
             case let .Local(message): return message
+            case let .HeadChanged(message): return message
             }
         }
         return error.localizedDescription

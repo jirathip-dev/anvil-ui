@@ -43,6 +43,7 @@ any missing evidence with the PR. The automated checks cannot detect every visua
 - Compare PR titles, states, checks and draft affordances. Check new and edit forms, source and
   target, Markdown preview, inline replies, timeline, failed requests and retry. Verify that a
   draft cannot start a merge or promotion. Preserve typed confirmation for protected targets.
+- Open the merge sheet, push to the PR, then confirm. Nothing may merge, and the sheet must offer to load the new commits.
 - Compare empty, failed, pending and running checks. Only fresh active checks on a live
   connection may animate. Confirm that Reduce Motion leaves the state readable.
 - Inspect code, folders, Markdown, commits, branches, comparisons, diffs, statistics, issues

@@ -26,11 +26,13 @@ public struct ReposView: View {
             LazyVStack(alignment: .leading, spacing: 10) {
                 if let error = store.lastError {
                     AnvilErrorBanner(error) {
-                        Task { await store.refreshTopLevel() }
+                        Task { await store.refreshLists() }
                     }
                 }
 
                 FilterFieldBar(text: $query, placeholder: "filter repos")
+
+                if store.reposAreSaved { SavedListNote() }
 
                 if store.isLoadingRepos && store.repos.isEmpty {
                     AnvilLoadingView("loading repos…")
@@ -58,8 +60,17 @@ public struct ReposView: View {
         }
         .background(palette.bg)
         .refreshable {
-            await store.refreshTopLevel()
+            await store.refreshLists()
         }
+    }
+}
+
+/// Marks a repo list that the server has not confirmed yet.
+struct SavedListNote: View {
+    @Environment(\.anvilPalette) private var palette
+
+    var body: some View {
+        Text(savedListNote()).font(.caption).foregroundStyle(palette.mute)
     }
 }
 

@@ -47,8 +47,7 @@ pub fn SettingsView(repo: String) -> impl IntoView {
         busy: RwSignal::new(false),
         result: RwSignal::new(None),
     };
-    let data = LocalResource::new(move || {
-        let _tick = ctx.tick.get();
+    let data = ctx.live_resource(move || {
         let can_prot = ctx.caps.get().supports_protection();
         let r = repo_stored.get_value();
         async move { load_settings(ctx, &r, can_prot, prot, mirror).await }

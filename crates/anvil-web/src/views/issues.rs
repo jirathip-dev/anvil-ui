@@ -13,8 +13,7 @@ pub fn IssuesView(repo: String, all: bool) -> impl IntoView {
     };
 
     let repo_stored = StoredValue::new(repo.clone());
-    let data = LocalResource::new(move || {
-        let _tick = ctx.tick.get();
+    let data = ctx.live_resource(move || {
         let client = ctx.client();
         let r = repo_stored.get_value();
         async move { client.list_issues(&r, !all).await }

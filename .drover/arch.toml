@@ -26,5 +26,10 @@ name = "apple"    # thin SwiftUI (@Observable) iPhone & iPad app over AnvilFFI
 paths = ["apple/**"]
 may_use = ["ffi"]
 
+[[size]]          # today's larger files are in arch-baseline.txt, which only shrinks
+paths = ["crates/**/*.rs", "apple/**/*.swift", "scripts/**/*.swift"]
+exclude = ["apple/AnvilFFI/Sources/AnvilFFI/anvil_ffi.swift"]   # git-ignored UniFFI output
+max_file_lines = 600
+
 [comments]
 policy = "strict"

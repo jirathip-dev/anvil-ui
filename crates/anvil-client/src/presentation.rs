@@ -27,6 +27,19 @@ impl PullRequest {
         self.display_state() == "open"
     }
 
+    pub(crate) fn require_head(&self, expected_head: &str) -> Result<(), ClientError> {
+        if expected_head.is_empty() {
+            return Err(ClientError::InvalidInput {
+                message: "this pull request has no head commit to merge".into(),
+            });
+        }
+        if self.head_sha.eq_ignore_ascii_case(expected_head) {
+            Ok(())
+        } else {
+            Err(ClientError::HeadChanged)
+        }
+    }
+
     pub(crate) fn require_ready_for_merge(&self) -> Result<(), ClientError> {
         if self.can_request_merge() {
             Ok(())

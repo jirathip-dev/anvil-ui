@@ -28,6 +28,17 @@ for(const [file,before,after] of [
   ["dist/@/app.css",".syn-keyword{color:var(--p)}",".syn-keyword{color:var(--mute)}"],
   ["dist/@/app.css",".md :is(p,li){white-space:pre-line}",""],
   [web+"views/code.rs","source: MdSource::File","source: MdSource::Discussion"],
+  [web+"live.rs","loads().idle()","loads().begin()"],
+  [web+"views/code.rs",".has_moved(",".get_blob("],
+  [web+"views/code.rs",".follow_default(",".read_default("],
+  [web+"live.rs",".until_known(",".ask_once("],
+  [web+"live.rs",".follow_branches(",".list_branches("],
+  ["crates/anvil-desktop/src/model/backend.rs",".open_checks()",".subscribe()"],
+  [swift+"Store/AnvilAppStore.swift","case .unknown: await client.recheckPause(","case .unknown: skip("],
+  [web+"views/stats.rs",".stats_changed(",".has_moved("],
+  ["crates/anvil-desktop/src/model/backend/routes.rs",".confirm_code(",".has_moved("],
+  [swift+"Views/CommitsView.swift",".hasMoved(",".getCommit("],
+  [swift+"Store/AnvilAppStore.swift","liveRefresh.request()","true"],
   [gpui+"code.rs","source: MdSource::File","source: MdSource::Discussion"],
   [swift+"Views/CodeBrowserView.swift","source: .file","source: .discussion"],
   [gpui+"prs.rs","pr_timeline_entries(","local_timeline("],
@@ -51,7 +62,12 @@ for(const [file,before,after] of [
   [web+"components.rs",".at_commit(fctx.commit)",""],
   [swift+"Theme/Markdown.swift","commit: pr.headSha","commit: nil"],
   [swift+"Theme/MarkdownImage.swift","allowsContentJavaScript = false","allowsContentJavaScript = true"],
-  [swift+"Views/SheetEdits.swift","interactiveDismissDisabled(","allowSwipe("]
+  [swift+"Views/SheetEdits.swift","interactiveDismissDisabled(","allowSwipe("],
+  [core+"http.rs","pr.require_head(expected_head)?;",""],
+  [web+"views/sheets.rs","pr_number, &head_sha,","pr_number, &live_sha,"],
+  [gpui+"mod.rs","&pinned.head_sha","&live_head"],
+  [swift+"Store/AnvilAppStore.swift","expectedHead: target.pr.headSha","expectedHead: liveHead"],
+  [swift+"Views/PullRequestDetailView.swift",".sheet(item: $mergeTarget)",".sheet(isPresented: $showMergeSheet)"]
 ]){
   test("reject drift in "+file+" · "+before,()=>{
     const original=readFileSync(file,"utf8");

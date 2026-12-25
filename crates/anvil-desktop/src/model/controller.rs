@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
 use anvil_client::{
-    BranchProtection, LineAnchor, PromotionStep, RepoInfo, UpdateProtectionRequest,
-    parse_settings_list,
+    BranchProtection, ClientError, LineAnchor, PromotionStep, PullRequest, RepoInfo,
+    UpdateProtectionRequest, parse_settings_list,
 };
 
 use super::config::{LaunchOverrides, Prefs};
@@ -48,6 +48,13 @@ pub enum DoneBanner {
 pub struct ErrorBanner {
     pub action: BusyAction,
     pub message: String,
+}
+
+/// The head commit that was on screen when the merge sheet opened.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PinnedMerge {
+    pub head_sha: String,
+    pub head_moved: bool,
 }
 
 /// Live progress inside the one-click promotion sheet.
@@ -100,6 +107,7 @@ pub struct UiState {
     pub error: Option<ErrorBanner>,
     pub done: Option<DoneBanner>,
     pub promote: Option<PromoteUiState>,
+    pub merge: Option<PinnedMerge>,
     pub key_state: KeyState,
     pub protect_reject_co_authored: Option<bool>,
     pub update: UpdateState,
@@ -131,6 +139,7 @@ impl UiState {
             error: None,
             done: None,
             promote: None,
+            merge: None,
             key_state: KeyState::default(),
             protect_reject_co_authored: None,
             update: UpdateState::Idle,
@@ -211,6 +220,7 @@ impl UiState {
         self.error = None;
         self.done = None;
         self.promote = None;
+        self.merge = None;
         self.protect_reject_co_authored = None;
     }
 
@@ -225,8 +235,35 @@ impl UiState {
         if matches!(sheet, ActiveSheet::Merge | ActiveSheet::Promote) {
             self.typed_confirm.clear();
             self.promote = None;
+            self.merge = None;
             self.error = None;
         }
+    }
+
+    pub(crate) fn open_merge_sheet(&mut self, head_sha: String) {
+        self.open_sheet(ActiveSheet::Merge);
+        self.merge = Some(PinnedMerge {
+            head_sha,
+            head_moved: false,
+        });
+    }
+
+    pub(crate) fn finish_merge(&mut self, result: Result<PullRequest, ClientError>) {
+        self.busy = None;
+        let Err(err) = result else {
+            self.close_sheet_if(ActiveSheet::Merge);
+            return;
+        };
+        if let Some(pinned) = &mut self.merge
+            && err == ClientError::HeadChanged
+        {
+            pinned.head_moved = true;
+            self.typed_confirm.clear();
+        }
+        self.error = Some(ErrorBanner {
+            action: BusyAction::Merge,
+            message: err.to_string(),
+        });
     }
 
     pub(crate) fn request_dismiss(&mut self) {
@@ -266,6 +303,7 @@ impl UiState {
         self.confirm_close = false;
         self.typed_confirm.clear();
         self.promote = None;
+        self.merge = None;
     }
 
     pub(crate) fn close_sheet_if(&mut self, expected: ActiveSheet) -> bool {

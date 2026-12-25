@@ -28,7 +28,7 @@ public struct PullRequestDetailView: View {
     @State private var loadError: String?
     @State private var commentBusy = false
     @State private var commentError: String?
-    @State private var showMergeSheet = false
+    @State private var mergeTarget: MergeTarget?
     @State private var showEditSheet = false
     @State private var loads = PullLoadGate()
 
@@ -47,6 +47,8 @@ public struct PullRequestDetailView: View {
         self._selectedTab = State(initialValue: initialTab)
         self._focusFile = State(initialValue: focusFile)
     }
+
+    private var tab: Binding<PRDetailTab> { store.haptics.tab($selectedTab) }
 
     private var inlineComments: [FfiIssueComment] {
         prComments.filter { $0.filePath != nil && $0.line != nil && $0.side != nil }
@@ -70,7 +72,7 @@ public struct PullRequestDetailView: View {
 
                     headerSection(pr: pr)
 
-                    Picker("Section", selection: $selectedTab) {
+                    Picker("Section", selection: tab) {
                         Text("Conversation").tag(PRDetailTab.conversation)
                         Text(diff.map { "Files \($0.files.count)" } ?? "Files").tag(PRDetailTab.files)
                         Text(summary.total > 0 ? "Checks \(summary.total)" : "Checks").tag(PRDetailTab.checks)
@@ -101,19 +103,15 @@ public struct PullRequestDetailView: View {
                 await loadDiff()
             }
         }
-        .task(id: "\(repo):\(number):\(store.liveRefreshToken)") {
-            await loadMain()
-        }
+        .liveLoad(store, id: "\(repo):\(number)", load: loadMain)
         .task(id: "\(selectedTab.rawValue):\(pr?.headSha ?? "")") {
             if selectedTab == .files {
                 await loadDiff()
             }
         }
-        .sheet(isPresented: $showMergeSheet) {
-            if let pr, pr.displayState == "open" {
-                MergePullRequestSheet(store: store, pr: pr, runs: checksUnavailable ? nil : checks) { merged in
-                    adopt(merged)
-                }
+        .sheet(item: $mergeTarget) { target in
+            MergePullRequestSheet(store: store, target: target, onMerged: adopt) {
+                Task { await loadMain() }
             }
         }
         .sheet(isPresented: $showEditSheet) {
@@ -228,7 +226,7 @@ public struct PullRequestDetailView: View {
                     let suffix = c.side == "old" ? " (old)" : ""
                     commentCard(author: c.author, subtitle: "on \(path):\(line)\(suffix)", createdAt: c.createdAt, body: c.body, scope: scope) {
                         focusFile = path
-                        selectedTab = .files
+                        tab.wrappedValue = .files
                     }
                 }
             }
@@ -351,10 +349,10 @@ public struct PullRequestDetailView: View {
             Label("Draft · Mark ready before merging", systemImage: "pencil.line")
                 .foregroundStyle(palette.amber)
                 .font(.subheadline)
-        } else if pr.state == "open" {
+        } else if pr.displayState == "open" {
             let isProtected = isProtectedMergeBase(branch: pr.baseBranch)
             let action = Button {
-                showMergeSheet = true
+                mergeTarget = MergeTarget(pr: pr, runs: checksUnavailable ? nil : checks)
             } label: {
                 if isProtected {
                     Label("Merge into \(pr.baseBranch)…", systemImage: "shield.lefthalf.filled")
@@ -391,7 +389,9 @@ public struct PullRequestDetailView: View {
                 canAdd: prCommentsSupported,
                 draftKeyPrefix: "lc:\(repo)#\(pr.number)"
             ) { anchor, body in
-                let posted = try await store.createPullRequestComment(repo: repo, number: pr.number, body: body, anchor: anchor)
+                let posted = try await store.haptics.action(.commented) {
+                    try await store.createPullRequestComment(repo: repo, number: pr.number, body: body, anchor: anchor)
+                }
                 if !prComments.contains(where: { $0.id == posted.id }) {
                     prComments.append(posted)
                 }
@@ -498,13 +498,13 @@ public struct PullRequestDetailView: View {
         show(next)
     }
 
-    /// Shows `next`, dropping every head-bound result (checks, diff, merge sheet, in-flight diff load)
-    /// when its head differs from the one on screen, so no evidence for another commit is ever shown.
+    /// Shows `next`, dropping every head-bound result (checks, diff, in-flight diff load) when its head
+    /// differs from the one on screen, so no evidence for another commit is ever shown. An open merge
+    /// sheet keeps the PR and checks it was opened with, and its merge is refused if the head moved.
     private func show(_ next: FfiPullRequest) {
         if pr?.headSha != next.headSha {
             checks = []
             checksUnavailable = true
-            showMergeSheet = false
             diff = nil
             isLoadingDiff = false
             loads.dropDiff()
@@ -537,12 +537,16 @@ public struct PullRequestDetailView: View {
         defer { commentBusy = false }
         do {
             if let issueNum {
-                let posted = try await store.createIssueComment(repo: repo, number: issueNum, body: text)
+                let posted = try await store.haptics.action(.commented) {
+                    try await store.createIssueComment(repo: repo, number: issueNum, body: text)
+                }
                 if !linkedComments.contains(where: { $0.id == posted.id }) {
                     linkedComments.append(posted)
                 }
             } else {
-                let posted = try await store.createPullRequestComment(repo: repo, number: number, body: text, anchor: nil)
+                let posted = try await store.haptics.action(.commented) {
+                    try await store.createPullRequestComment(repo: repo, number: number, body: text, anchor: nil)
+                }
                 if !prComments.contains(where: { $0.id == posted.id }) {
                     prComments.append(posted)
                 }
@@ -629,20 +633,43 @@ public struct PrEditDraft: Sendable {
     }
 }
 
+/// The PR and checks that were on screen when the merge sheet opened. A later refresh never changes them.
+public struct MergeTarget: Identifiable, Sendable {
+    public let pr: FfiPullRequest
+    public let runs: [FfiCheckRun]?
+
+    public init(pr: FfiPullRequest, runs: [FfiCheckRun]?) {
+        self.pr = pr
+        self.runs = runs
+    }
+
+    public var id: String { "\(pr.repo)#\(pr.number)@\(pr.headSha)" }
+}
+
+public enum MergeOutcome: Equatable, Sendable {
+    case merged(FfiPullRequest)
+    /// New commits were pushed after the sheet opened; nothing was merged.
+    case headMoved(String)
+    case failed(String)
+}
+
 /// Merge confirmation sheet enforcing typed branch-name confirmation for protected bases via `AnvilFFI`.
 struct MergePullRequestSheet: View {
     @Environment(\.anvilPalette) private var palette
     @Environment(\.dismiss) private var dismiss
     let store: AnvilAppStore
-    let pr: FfiPullRequest
-    let runs: [FfiCheckRun]?
+    let target: MergeTarget
     let onMerged: (FfiPullRequest) -> Void
+    let onLoadNewCommits: () -> Void
 
     @State private var typed = ""
     @State private var isBusy = false
+    @State private var headMoved = false
     @State private var errorMessage: String?
 
     var body: some View {
+        let pr = target.pr
+        let runs = target.runs
         let isProtected = isProtectedMergeBase(branch: pr.baseBranch)
         let ready = !isProtected || typed == pr.baseBranch
 
@@ -658,7 +685,7 @@ struct MergePullRequestSheet: View {
                     .anvilMono(12)
                     .foregroundStyle(palette.cyan)
 
-                if isProtected {
+                if isProtected && !headMoved {
                     ProtectedConfirmField(baseBranch: pr.baseBranch, typed: $typed)
                 }
 
@@ -673,12 +700,21 @@ struct MergePullRequestSheet: View {
                     if isBusy {
                         ProgressView().controlSize(.small)
                     }
-                    Button(isProtected ? "Merge into \(pr.baseBranch)" : "Merge") {
-                        Task { await confirmMerge() }
+                    if headMoved {
+                        Button("Load new commits") {
+                            dismiss()
+                            onLoadNewCommits()
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .anvilPrimary(palette.link)
+                    } else {
+                        Button(isProtected ? "Merge into \(pr.baseBranch)" : "Merge") {
+                            Task { await confirmMerge() }
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .anvilPrimary(isProtected ? palette.amber : palette.mergeTint(runs))
+                        .disabled(!ready || isBusy)
                     }
-                    .font(.subheadline.weight(.semibold))
-                    .anvilPrimary(isProtected ? palette.amber : palette.mergeTint(runs))
-                    .disabled(!ready || isBusy)
                 }
             }
             .padding(20)
@@ -696,17 +732,16 @@ struct MergePullRequestSheet: View {
         isBusy = true
         errorMessage = nil
         defer { isBusy = false }
-        do {
-            let merged = try await store.mergePullRequest(
-                repo: pr.repo,
-                number: pr.number,
-                baseBranch: pr.baseBranch,
-                typedConfirmation: typed
-            )
+        switch await store.merge(target, typedConfirmation: typed) {
+        case let .merged(merged):
             onMerged(merged)
             dismiss()
-        } catch {
-            errorMessage = AnvilFormatter.errorMessage(error)
+        case let .headMoved(message):
+            typed = ""
+            headMoved = true
+            errorMessage = message
+        case let .failed(message):
+            errorMessage = message
         }
     }
 }
@@ -780,7 +815,9 @@ struct EditPullRequestSheet: View {
         errorMessage = nil
         defer { isBusy = false }
         do {
-            let updated = try await store.updatePullRequest(repo: pr.repo, number: pr.number, title: edit.title, body: edit.body)
+            let updated = try await store.haptics.action(nil) {
+                try await store.updatePullRequest(repo: pr.repo, number: pr.number, title: edit.title, body: edit.body)
+            }
             onSaved(updated)
             if draft.didSave(submitted, title: updated.title, body: updated.body) {
                 dismiss()

@@ -161,9 +161,7 @@ public struct BranchesView: View {
         }
         .background(palette.bg)
         .refreshable { await load() }
-        .task(id: "\(repo):\(store.liveRefreshToken):\(store.capabilities.supportsBrowse)") {
-            await load()
-        }
+        .liveLoad(store, id: "\(repo):\(store.capabilities.supportsBrowse)", load: load)
     }
 
     private func load() async {
@@ -312,9 +310,8 @@ public struct CompareView: View {
         .background(palette.bg)
         .navigationTitle("\(base)…\(head)")
         .refreshable { await load() }
-        .task(id: "\(repo):\(base):\(head):\(threeDot):\(store.liveRefreshToken):\(store.capabilities.supportsBrowse)") {
-            await load()
-        }
+        .liveLoad(store, id: "\(repo):\(base):\(head):\(threeDot):\(store.capabilities.supportsBrowse)",
+                  load: load, refresh: refresh)
         .sheet(isPresented: $showPromoteSheet) {
             if let pair, let cmp, matchingOpenPR?.draft != true {
                 PromoteConfirmationSheet(
@@ -348,20 +345,36 @@ public struct CompareView: View {
             guard !Task.isCancelled else { return }
             headChecks = nil
             cmp = loadedCmp
-            if let loadedPRs {
-                openPRs = loadedPRs
-                if matchingOpenPR?.draft == true { showPromoteSheet = false }
-            }
+            adopt(loadedPRs)
             parsedFiles = parseUnifiedDiff(rawDiff: loadedCmp.diff)
-            if !loadedCmp.headSha.isEmpty,
-               let runs = try? await store.listChecks(repo: repo, sha: loadedCmp.headSha)
-            {
-                guard !Task.isCancelled, cmp?.headSha == loadedCmp.headSha else { return }
-                headChecks = runs
-            }
+            await loadChecks(head: loadedCmp.headSha)
         } catch {
             errorMessage = AnvilFormatter.errorMessage(error)
         }
+    }
+
+    private func refresh() async {
+        guard errorMessage == nil, let cmp else { return await load() }
+        async let baseMoved = store.hasMoved(repo: repo, gitRef: base, commit: cmp.baseSha)
+        async let headMoved = store.hasMoved(repo: repo, gitRef: head, commit: cmp.headSha)
+        async let prsTask = try? store.listPullRequests(repo: repo, openOnly: true)
+        let (movedBase, movedHead, loadedPRs) = await (baseMoved, headMoved, prsTask)
+        guard !Task.isCancelled else { return }
+        if movedBase || movedHead { return await load() }
+        adopt(loadedPRs)
+        await loadChecks(head: cmp.headSha)
+    }
+
+    private func adopt(_ loaded: [FfiPullRequest]?) {
+        guard let loaded else { return }
+        openPRs = loaded
+        if matchingOpenPR?.draft == true { showPromoteSheet = false }
+    }
+
+    private func loadChecks(head sha: String) async {
+        guard !sha.isEmpty, let runs = try? await store.listChecks(repo: repo, sha: sha),
+              !Task.isCancelled, cmp?.headSha == sha else { return }
+        headChecks = runs
     }
 }
 
@@ -498,13 +511,15 @@ struct PromoteConfirmationSheet: View {
         errorMessage = nil
         defer { isBusy = false }
         do {
-            let merged = try await store.promote(
-                repo: repo,
-                baseBranch: pair.to,
-                headBranch: pair.from,
-                typedConfirmation: typed
-            ) { nextStep in
-                self.step = nextStep
+            let merged = try await store.haptics.action(.merged) {
+                try await store.promote(
+                    repo: repo,
+                    baseBranch: pair.to,
+                    headBranch: pair.from,
+                    typedConfirmation: typed
+                ) { nextStep in
+                    self.step = nextStep
+                }
             }
             if !isDone {
                 step = .done(prNumber: merged.number, mergeSha: merged.mergeSha)
