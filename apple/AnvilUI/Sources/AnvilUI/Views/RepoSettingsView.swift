@@ -122,7 +122,9 @@ public struct RepoSettingsView: View {
         mirrorLeakHits = nil
         defer { isPushingMirror = false }
         do {
-            let res = try await store.mirrorPush(repo: repo, remoteUrl: remote, branch: targetBranch)
+            let res = try await store.haptics.action(nil) {
+                try await store.mirrorPush(repo: repo, remoteUrl: remote, branch: targetBranch)
+            }
             mirrorSuccess = (branch: targetBranch, sha: res.sha)
         } catch {
             let msg = AnvilFormatter.errorMessage(error)
@@ -226,12 +228,14 @@ private struct ProtectionForm: View {
         saved = false
         defer { isSaving = false }
         do {
-            show(try await store.updateProtection(
-                repo: repo,
-                protectedBranches: parseProtectionList(text: branchesText),
-                requireChecks: parseProtectionList(text: checksText),
-                rejectCoAuthoredBy: rejectCoAuthoredBy
-            ))
+            show(try await store.haptics.action(nil) {
+                try await store.updateProtection(
+                    repo: repo,
+                    protectedBranches: parseProtectionList(text: branchesText),
+                    requireChecks: parseProtectionList(text: checksText),
+                    rejectCoAuthoredBy: rejectCoAuthoredBy
+                )
+            })
             saved = true
         } catch {
             errorMessage = AnvilFormatter.errorMessage(error)

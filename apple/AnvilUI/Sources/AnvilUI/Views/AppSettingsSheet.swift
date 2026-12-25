@@ -171,6 +171,7 @@ public struct AppSettingsSheet: View {
             testStatus = AnvilFormatter.errorMessage(error)
             testFailed = true
         }
+        if testFailed { store.haptics.play(.failed) }
     }
 
     private func saveAndClose() async {

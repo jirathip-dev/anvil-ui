@@ -48,6 +48,8 @@ public struct PullRequestDetailView: View {
         self._focusFile = State(initialValue: focusFile)
     }
 
+    private var tab: Binding<PRDetailTab> { store.haptics.tab($selectedTab) }
+
     private var inlineComments: [FfiIssueComment] {
         prComments.filter { $0.filePath != nil && $0.line != nil && $0.side != nil }
     }
@@ -70,7 +72,7 @@ public struct PullRequestDetailView: View {
 
                     headerSection(pr: pr)
 
-                    Picker("Section", selection: $selectedTab) {
+                    Picker("Section", selection: tab) {
                         Text("Conversation").tag(PRDetailTab.conversation)
                         Text(diff.map { "Files \($0.files.count)" } ?? "Files").tag(PRDetailTab.files)
                         Text(summary.total > 0 ? "Checks \(summary.total)" : "Checks").tag(PRDetailTab.checks)
@@ -226,7 +228,7 @@ public struct PullRequestDetailView: View {
                     let suffix = c.side == "old" ? " (old)" : ""
                     commentCard(author: c.author, subtitle: "on \(path):\(line)\(suffix)", createdAt: c.createdAt, body: c.body, scope: scope) {
                         focusFile = path
-                        selectedTab = .files
+                        tab.wrappedValue = .files
                     }
                 }
             }
@@ -389,7 +391,9 @@ public struct PullRequestDetailView: View {
                 canAdd: prCommentsSupported,
                 draftKeyPrefix: "lc:\(repo)#\(pr.number)"
             ) { anchor, body in
-                let posted = try await store.createPullRequestComment(repo: repo, number: pr.number, body: body, anchor: anchor)
+                let posted = try await store.haptics.action(.commented) {
+                    try await store.createPullRequestComment(repo: repo, number: pr.number, body: body, anchor: anchor)
+                }
                 if !prComments.contains(where: { $0.id == posted.id }) {
                     prComments.append(posted)
                 }
@@ -535,12 +539,16 @@ public struct PullRequestDetailView: View {
         defer { commentBusy = false }
         do {
             if let issueNum {
-                let posted = try await store.createIssueComment(repo: repo, number: issueNum, body: text)
+                let posted = try await store.haptics.action(.commented) {
+                    try await store.createIssueComment(repo: repo, number: issueNum, body: text)
+                }
                 if !linkedComments.contains(where: { $0.id == posted.id }) {
                     linkedComments.append(posted)
                 }
             } else {
-                let posted = try await store.createPullRequestComment(repo: repo, number: number, body: text, anchor: nil)
+                let posted = try await store.haptics.action(.commented) {
+                    try await store.createPullRequestComment(repo: repo, number: number, body: text, anchor: nil)
+                }
                 if !prComments.contains(where: { $0.id == posted.id }) {
                     prComments.append(posted)
                 }
@@ -809,7 +817,9 @@ struct EditPullRequestSheet: View {
         errorMessage = nil
         defer { isBusy = false }
         do {
-            let updated = try await store.updatePullRequest(repo: pr.repo, number: pr.number, title: edit.title, body: edit.body)
+            let updated = try await store.haptics.action(nil) {
+                try await store.updatePullRequest(repo: pr.repo, number: pr.number, title: edit.title, body: edit.body)
+            }
             onSaved(updated)
             if draft.didSave(submitted, title: updated.title, body: updated.body) {
                 dismiss()

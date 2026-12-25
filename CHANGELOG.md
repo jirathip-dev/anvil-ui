@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- iPhone haptics: a success when a merge, comment, new item or close is accepted, an error when an action fails, and a
+  light tick when the selected tab changes. Live updates stay silent (#91).
 - Markdown images on web, desktop and iOS, from `![alt](path)` and a safe `<img>` subset (`src`, `alt`, `width`,
   `height`). A relative path loads from the same server at the commit being viewed. SVG is drawn as an image, never as
   markup; missing, oversized and outside images fall back to their alt text (#79).

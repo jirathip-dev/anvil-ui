@@ -498,13 +498,15 @@ struct PromoteConfirmationSheet: View {
         errorMessage = nil
         defer { isBusy = false }
         do {
-            let merged = try await store.promote(
-                repo: repo,
-                baseBranch: pair.to,
-                headBranch: pair.from,
-                typedConfirmation: typed
-            ) { nextStep in
-                self.step = nextStep
+            let merged = try await store.haptics.action(.merged) {
+                try await store.promote(
+                    repo: repo,
+                    baseBranch: pair.to,
+                    headBranch: pair.from,
+                    typedConfirmation: typed
+                ) { nextStep in
+                    self.step = nextStep
+                }
             }
             if !isDone {
                 step = .done(prNumber: merged.number, mergeSha: merged.mergeSha)

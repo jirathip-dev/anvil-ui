@@ -209,7 +209,9 @@ struct NewIssueSheet: View {
         errorMessage = nil
         defer { isBusy = false }
         do {
-            let created = try await store.createIssue(repo: repo, title: title, body: body, labels: labels)
+            let created = try await store.haptics.action(.created) {
+                try await store.createIssue(repo: repo, title: title, body: body, labels: labels)
+            }
             store.clearDraft(for: titleKey)
             store.clearDraft(for: bodyKey)
             store.clearDraft(for: labelsKey)

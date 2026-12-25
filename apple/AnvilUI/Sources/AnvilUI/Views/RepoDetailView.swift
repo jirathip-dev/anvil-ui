@@ -17,6 +17,8 @@ public struct RepoDetailView: View {
         self.onNavigate = onNavigate
     }
 
+    private var tab: Binding<RepoSection> { store.haptics.tab($section) }
+
     private var visibleSections: [RepoSection] {
         RepoSection.visible(for: store.capabilities)
     }
@@ -42,7 +44,7 @@ public struct RepoDetailView: View {
 
             if section == .code, let statsReport = store.repoStatsStrip[repo] {
                 LanguageStripView(report: statsReport) {
-                    section = .stats
+                    tab.wrappedValue = .stats
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 8)
@@ -121,7 +123,7 @@ public struct RepoDetailView: View {
                 let more = visibleSections.filter { ![.code, .pulls, .issues].contains($0) }
                 Menu {
                     ForEach(more) { item in
-                        Button { section = item } label: { Label(item.title, systemImage: item.systemImage) }
+                        Button { tab.wrappedValue = item } label: { Label(item.title, systemImage: item.systemImage) }
                     }
                 } label: {
                     HStack(spacing: 4) {
@@ -136,7 +138,7 @@ public struct RepoDetailView: View {
             .fixedSize(horizontal: true, vertical: false)
             Menu {
                 ForEach(visibleSections) { item in
-                    Button { section = item } label: { Label(item.title, systemImage: item.systemImage) }
+                    Button { tab.wrappedValue = item } label: { Label(item.title, systemImage: item.systemImage) }
                 }
             } label: {
                 Label(section.title, systemImage: "chevron.down").frame(minHeight: 44)
@@ -148,7 +150,7 @@ public struct RepoDetailView: View {
     private func sectionButton(_ item: RepoSection, compact: Bool) -> some View {
         let active = section == item
         let count = badgeCount(for: item)
-        return Button { section = item } label: {
+        return Button { tab.wrappedValue = item } label: {
             HStack(spacing: 5) {
                 if !compact { Image(systemName: item.systemImage).imageScale(.small) }
                 Text(item.title)

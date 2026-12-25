@@ -221,6 +221,8 @@ public final class AnvilAppStore {
     /// In-memory composer drafts so live SSE ticks never lose half-typed comments or forms.
     public var drafts: [String: String] = [:]
 
+    public let haptics = Haptics()
+
     private let defaults: UserDefaults
     private let secretStore: any AnvilSecretStore
     private let clientFactory: ClientFactory
@@ -733,13 +735,15 @@ public final class AnvilAppStore {
     /// Merges the PR a sheet was opened for, only at the head commit that was on screen then.
     public func merge(_ target: MergeTarget, typedConfirmation: String) async -> MergeOutcome {
         do {
-            return .merged(try await mergePullRequest(
-                repo: target.pr.repo,
-                number: target.pr.number,
-                baseBranch: target.pr.baseBranch,
-                expectedHead: target.pr.headSha,
-                typedConfirmation: typedConfirmation
-            ))
+            return .merged(try await haptics.action(.merged) {
+                try await mergePullRequest(
+                    repo: target.pr.repo,
+                    number: target.pr.number,
+                    baseBranch: target.pr.baseBranch,
+                    expectedHead: target.pr.headSha,
+                    typedConfirmation: typedConfirmation
+                )
+            })
         } catch let FfiError.HeadChanged(message) {
             return .headMoved(message)
         } catch {

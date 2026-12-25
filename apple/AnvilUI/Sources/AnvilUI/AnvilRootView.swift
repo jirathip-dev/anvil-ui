@@ -58,6 +58,7 @@ public struct AnvilRootView: View {
         .environment(\.anvilPalette, palette)
         .preferredColorScheme(store.preferences.scheme.preferredColorScheme)
         .tint(palette.link)
+        .modifier(HapticFeedback(haptics: store.haptics))
         .background {
             // Command-K stays registered whether or not a search button is in the toolbar.
             Button("Search", action: openSearch)
@@ -112,7 +113,7 @@ public struct AnvilRootView: View {
     // MARK: - iPhone Shell (Compact)
 
     private var phoneTabShell: some View {
-        TabView(selection: $phoneTab) {
+        TabView(selection: store.haptics.tab($phoneTab)) {
             NavigationStack(path: $reposPath) {
                 ReposView(store: store) { repoName in
                     reposPath.append(repoName)

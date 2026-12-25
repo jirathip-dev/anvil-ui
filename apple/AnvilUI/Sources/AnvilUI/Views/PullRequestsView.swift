@@ -251,14 +251,16 @@ struct NewPullRequestSheet: View {
         errorMessage = nil
         defer { isBusy = false }
         do {
-            let pr = try await store.createPullRequest(
-                repo: repo,
-                issue: form.issue,
-                headBranch: headBranch,
-                baseBranch: baseBranch,
-                title: trimmed,
-                body: bodyText
-            )
+            let pr = try await store.haptics.action(.created) {
+                try await store.createPullRequest(
+                    repo: repo,
+                    issue: form.issue,
+                    headBranch: headBranch,
+                    baseBranch: baseBranch,
+                    title: trimmed,
+                    body: bodyText
+                )
+            }
             onCreated(pr)
             dismiss()
         } catch {
