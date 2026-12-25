@@ -1,7 +1,7 @@
 use crate::components::{Icon, icon};
 use std::collections::BTreeMap;
 
-use anvil_client::{AnvilClient, CheckRun, PrTab, PullRequest, Route, ago, filter_matches};
+use anvil_client::{CheckRun, PrTab, PullRequest, Route, ago, filter_matches};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
@@ -20,13 +20,12 @@ pub fn PrsView(repo: String, all: bool) -> impl IntoView {
     let repo_stored = StoredValue::new(repo.clone());
     let checks_map = RwSignal::new(BTreeMap::<String, Vec<CheckRun>>::new());
 
-    let data = LocalResource::new(move || {
-        let _tick = ctx.tick.get();
+    let data = ctx.live_resource(move || {
         let client = ctx.client();
         let r = repo_stored.get_value();
         async move {
             let prs = client.list_prs(&r, !all).await?;
-            spawn_checks_fetch(client, r, &prs, checks_map);
+            spawn_checks_fetch(ctx, r, &prs, checks_map);
             Ok::<_, anvil_client::ClientError>(prs)
         }
     });
@@ -67,7 +66,7 @@ pub fn PrsView(repo: String, all: bool) -> impl IntoView {
 }
 
 fn spawn_checks_fetch(
-    client: AnvilClient,
+    ctx: AppCtx,
     repo: String,
     prs: &[PullRequest],
     checks_map: RwSignal<BTreeMap<String, Vec<CheckRun>>>,
@@ -81,6 +80,7 @@ fn spawn_checks_fetch(
     if shas.is_empty() {
         return;
     }
+    let (client, running) = (ctx.client(), ctx.loads().begin());
     spawn_local(async move {
         let mut map = BTreeMap::new();
         for sha in shas {
@@ -91,6 +91,7 @@ fn spawn_checks_fetch(
             }
         }
         let _ = checks_map.try_set(map);
+        drop(running);
     });
 }
 

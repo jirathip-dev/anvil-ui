@@ -9,11 +9,12 @@ use anvil_ffi::helpers::{
     sort_check_runs, summarize_check_runs, validate_pr_edit,
 };
 use anvil_ffi::models::{
-    FfiCheckClass, FfiCheckRun, FfiDiffSide, FfiIssueComment, FfiLineAnchor, FfiPromotionStep,
+    FfiCheckClass, FfiCheckRun, FfiDiffSide, FfiIssueComment, FfiLineAnchor, FfiMoved,
+    FfiPromotionStep,
 };
 use anvil_ffi::{
     AnvilEventListener, AnvilFfiClient, FfiAppSnapshot, FfiConnectionState, FfiError,
-    FfiStreamUpdate, PromoteListener, StateObserver, ffi_version,
+    FfiLiveRefresh, FfiStreamUpdate, PromoteListener, StateObserver, ffi_version, saved_list_note,
 };
 use axum::response::sse::{Event, Sse};
 use axum::routing::{get, post};
@@ -512,4 +513,53 @@ async fn ffi_promote_propagates_compare_error_and_cancel_releases_observer() {
     drop(sub);
 
     server_task.abort();
+}
+
+#[tokio::test]
+async fn ffi_saved_list_shows_until_the_same_server_answers() {
+    let (url, _tx, server) = start_mini_server().await;
+    let client = |url: &str| AnvilFfiClient::new(url.to_owned(), "ui".into(), None).unwrap();
+    let first = client(&url);
+    assert_eq!(first.save(), None);
+    first.list_repos().await.unwrap();
+    first.list_events(None, 200).await.unwrap();
+    let saved = first.save().unwrap();
+
+    let next = client(&url);
+    assert!(next.restore(saved.clone()));
+    let shown = next.snapshot();
+    assert!(shown.repos_saved);
+    assert_eq!(shown.repos.len(), 1);
+    assert_eq!(shown.repo_activity.get("demo"), Some(&1));
+    next.list_repos().await.unwrap();
+    assert!(!next.snapshot().repos_saved);
+
+    let other = client("http://127.0.0.1:1");
+    assert!(!other.restore(saved));
+    assert_eq!(other.snapshot().repos, []);
+    assert_eq!(saved_list_note(), anvil_client::SAVED_LIST_NOTE);
+    server.abort();
+}
+
+#[tokio::test]
+async fn ffi_live_refresh_repeats_once_for_ticks_that_arrive_meanwhile() {
+    let live = FfiLiveRefresh::new();
+    assert!(live.request());
+    assert!(!live.request());
+    live.settle().await;
+    assert!(!live.request());
+    assert!(live.finish());
+    live.settle().await;
+    assert!(!live.finish());
+}
+
+#[tokio::test]
+async fn ffi_branch_check_without_an_answer_is_unknown() {
+    let gone = AnvilFfiClient::new("http://127.0.0.1:1".to_owned(), "ui".into(), None).unwrap();
+    let check = async |git_ref: &str, commit: &str| {
+        gone.has_moved("demo".into(), git_ref.into(), commit.into())
+            .await
+    };
+    assert_eq!(check("staging", "abcdef1").await, FfiMoved::Unknown);
+    assert_eq!(check("abcdef1", "abcdef1").await, FfiMoved::No);
 }

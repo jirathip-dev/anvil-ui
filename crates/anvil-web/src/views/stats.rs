@@ -1,13 +1,26 @@
 use crate::components::{Icon, icon};
 use anvil_client::{
-    Branch, ChecksSummary, FileLoc, GatekeeperBaselines, Hotspot, LocSummary, Route, StatsReport,
-    ago, bar_segments, format_count, format_size, format_stats_pct, normalize_languages,
-    normalize_loc_split, plural, short_sha,
+    Branch, ChecksSummary, ClientError, FileLoc, GatekeeperBaselines, Hotspot, LocSummary, Route,
+    StatsReport, ago, bar_segments, format_count, format_size, format_stats_pct,
+    normalize_languages, normalize_loc_split, plural, short_sha,
 };
 use leptos::prelude::*;
 
 use crate::components::{RefPicker, StateTag, StatsBar};
 use crate::state::AppCtx;
+
+async fn load_stats(
+    ctx: AppCtx,
+    repo: String,
+    git_ref: Option<String>,
+    followed: StoredValue<Option<String>>,
+) -> Result<StatsReport, ClientError> {
+    let report = ctx.client().get_stats(&repo, git_ref.as_deref()).await?;
+    if git_ref.is_none() {
+        followed.try_set_value(Some(report.git_ref.clone()));
+    }
+    Ok(report)
+}
 
 /// Compact language bar strip shown atop repo views when `/stats` is supported.
 #[component]
@@ -16,20 +29,22 @@ pub fn RepoStatsStrip(repo: String) -> impl IntoView {
         return view! { <div></div> }.into_any();
     };
     let repo_stored = StoredValue::new(repo);
-    let data = LocalResource::new(move || {
-        let supported = ctx.caps.get().supports_stats();
-        let _tick = ctx.tick.get();
-        let client = ctx.client();
-        let r = repo_stored.get_value();
-        async move {
-            if !supported {
-                return None;
+    let reload = RwSignal::new(0);
+    let followed = ctx.follow_default(reload, repo_stored.get_value());
+    let data = ctx.code_resource(
+        reload,
+        move || load_stats(ctx, repo_stored.get_value(), None, followed),
+        move |report| {
+            let (client, r) = (ctx.client(), repo_stored.get_value());
+            async move {
+                client
+                    .has_moved(&r, &report.git_ref, &report.stats.commit)
+                    .await
             }
-            client.get_stats(&r, None).await.ok()
-        }
-    });
+        },
+    );
     view! {
-        {move || data.get().flatten().and_then(|report| render_stats_strip(&repo_stored.get_value(), &report))}
+        {move || data.get().and_then(Result::ok).and_then(|report| render_stats_strip(&repo_stored.get_value(), &report))}
     }
     .into_any()
 }
@@ -79,30 +94,44 @@ pub fn StatsView(repo: String, git_ref: Option<String>) -> impl IntoView {
     let Some(ctx) = use_context::<AppCtx>() else {
         return view! { <div class="empty">"context unavailable"</div> }.into_any();
     };
-    if !ctx.caps.get().supports_stats() {
+    if !ctx.caps.get_untracked().supports_stats() {
         return view! { <div class="empty">"code stats are not enabled on this server"</div> }
             .into_any();
     }
     let repo_stored = StoredValue::new(repo);
     let ref_stored = StoredValue::new(git_ref);
-    let data = LocalResource::new(move || {
-        let _tick = ctx.tick.get();
-        let client = ctx.client();
-        let r = repo_stored.get_value();
-        let rf = ref_stored.get_value();
-        async move {
-            let (stats_res, branches_res) = tokio::join!(
-                client.get_stats(&r, rf.as_deref()),
-                client.list_branches(&r)
-            );
-            Ok::<_, anvil_client::ClientError>((stats_res?, branches_res.unwrap_or_default()))
-        }
-    });
+    let reload = RwSignal::new(0);
+    let followed = ctx.follow_default(reload, repo_stored.get_value());
+    let data = ctx.code_resource(
+        reload,
+        move || {
+            load_stats(
+                ctx,
+                repo_stored.get_value(),
+                ref_stored.get_value(),
+                followed,
+            )
+        },
+        move |report| {
+            let (client, r) = (ctx.client(), repo_stored.get_value());
+            async move {
+                client
+                    .stats_changed(
+                        &r,
+                        &report.git_ref,
+                        &report.stats.commit,
+                        &report.checks.runs,
+                    )
+                    .await
+            }
+        },
+    );
+    let branches = ctx.ref_choices(repo_stored.get_value());
     view! {
         {move || match data.get() {
             None => view! { <div class="empty">"loading stats..."</div> }.into_any(),
             Some(Err(err)) => view! { <div class="err">{err.to_string()}</div> }.into_any(),
-            Some(Ok((report, branches))) => {
+            Some(Ok(report)) => {
                 render_stats_report(ctx, &repo_stored.get_value(), report, branches)
             }
         }}
@@ -114,7 +143,7 @@ fn render_stats_report(
     ctx: AppCtx,
     repo: &str,
     report: StatsReport,
-    branches: Vec<Branch>,
+    branches: Signal<Vec<Branch>>,
 ) -> AnyView {
     let current_ref = report.git_ref.clone();
     let now = ctx.now_secs.get();

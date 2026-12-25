@@ -158,19 +158,28 @@ public struct CommitsLogView: View {
         .background(palette.bg)
         .navigationTitle("Commits")
         .refreshable { await load() }
-        .task(id: "\(repo):\(activeRef ?? ""):\(skip):\(store.liveRefreshToken):\(store.capabilities.supportsBrowse)") {
-            await load()
-        }
+        .liveLoad(store, id: "\(repo):\(activeRef ?? ""):\(skip):\(store.capabilities.supportsBrowse)",
+                  load: load, refresh: refresh)
+    }
+
+    private func refresh() async {
+        if errorMessage == nil, let log,
+           await !store.hasMoved(repo: repo, gitRef: log.gitRef, commit: log.commit) { return }
+        await load()
     }
 
     private func load() async {
         guard store.capabilities.supportsBrowse, let ref = activeRef else { return }
+        let page = skip
         isLoading = true
         errorMessage = nil
         defer { isLoading = false }
         do {
-            log = try await store.listCommits(repo: repo, gitRef: ref, skip: skip, limit: 50)
+            let loaded = try await store.listCommits(repo: repo, gitRef: ref, skip: page, limit: 50)
+            guard ref == activeRef, page == skip else { return }
+            log = loaded
         } catch {
+            guard ref == activeRef, page == skip else { return }
             errorMessage = AnvilFormatter.errorMessage(error)
         }
     }

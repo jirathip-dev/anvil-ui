@@ -17,7 +17,7 @@ public struct EventsView: View {
             LazyVStack(alignment: .leading, spacing: 10) {
                 if let error = store.lastError {
                     AnvilErrorBanner(error) {
-                        Task { await store.refreshTopLevel() }
+                        Task { await store.refreshLists() }
                     }
                 }
 
@@ -42,7 +42,7 @@ public struct EventsView: View {
         }
         .background(palette.bg)
         .refreshable {
-            await store.refreshTopLevel()
+            await store.refreshLists()
         }
     }
 }

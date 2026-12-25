@@ -1,3 +1,5 @@
+mod live;
+
 use std::sync::Arc;
 
 use anvil_client::{
@@ -93,12 +95,6 @@ impl AnvilFfiClient {
     /// Clears `last_error` in the client reducer state.
     pub fn clear_error(&self) {
         let _ = self.store.dispatch(Action::ClearError);
-    }
-
-    /// Returns a snapshot of the top-level reducer state without cloning repo caches.
-    #[must_use]
-    pub fn snapshot(&self) -> FfiAppSnapshot {
-        self.store.read_state(|state| FfiAppSnapshot::from(state))
     }
 
     /// Subscribes `observer` to state snapshots (immediately delivers the current snapshot, then every subsequent revision change until cancelled).

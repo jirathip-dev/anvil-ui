@@ -103,9 +103,7 @@ public struct PullRequestDetailView: View {
                 await loadDiff()
             }
         }
-        .task(id: "\(repo):\(number):\(store.liveRefreshToken)") {
-            await loadMain()
-        }
+        .liveLoad(store, id: "\(repo):\(number)", load: loadMain)
         .task(id: "\(selectedTab.rawValue):\(pr?.headSha ?? "")") {
             if selectedTab == .files {
                 await loadDiff()

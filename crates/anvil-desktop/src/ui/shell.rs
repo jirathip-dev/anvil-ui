@@ -273,6 +273,7 @@ fn repo_tab_specs(
         .repos
         .data
         .as_deref()
+        .filter(|_| !state.repos_saved)
         .and_then(|list| list.iter().find(|r| r.name == repo));
     let open_prs = info.map(|r| r.open_prs).filter(|&n| n > 0);
     let open_issues = info.map(|r| r.open_issues).filter(|&n| n > 0);

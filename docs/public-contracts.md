@@ -30,6 +30,23 @@
 - The first stream initialization follows the initial page load. On reconnect
   invalidate cached state even if the server sends no tick. Changes can occur
   during the gap.
+- Stream ticks go through `LiveRefresh`: ticks within `TICK_GROUP_MS` share one refresh, refreshes run one
+  at a time, and a tick that arrives meanwhile leads to one more. A tick never cancels a running load.
+- After a tick an open code screen asks `AnvilClient::has_moved` (one commit of the log) and loads again only
+  if its branch moved. A push to a branch without a PR sends a tick but no event, so events cannot answer this.
+  Stats use `stats_changed`, which also compares the check runs.
+- Both answer with `Moved`. A timeout, a dropped connection, `408`, `429` or `5xx` is `Unknown`: the code stays
+  on screen but is never marked fresh, and the client asks again with growing pauses (`recheck_pause`) until
+  the server answers, without waiting for another tick. A refusal such as `404` counts as moved, so the reload shows it.
+- Only code screens may open the default branch from the saved list. They change to the branch the server
+  names as soon as it answers, and follow it when it changes later. Search, forms and issue text wait for the server.
+- The branch picker follows its list with `follow_branches` and keeps the last one if a request fails. A refresh
+  never cancels a running request; refreshes that arrive meanwhile share one more after it. Only closing the
+  screen cancels it, and neither the code nor a refresh waits for it.
+- Repos, events and the support check load side by side. None waits for another.
+- `AnvilStore::save` text holds the last repo list, its activity and the settled support, with the server URL.
+  A client keeps one copy and restores it at start. `restore` refuses the text of another server, and the
+  list is marked with `SAVED_LIST_NOTE` until the server answers. No tokens, issues or code are kept.
 - Use the server URL chosen for this session without rewriting the saved
   preference. Changes to the saved server require an explicit settings action.
 

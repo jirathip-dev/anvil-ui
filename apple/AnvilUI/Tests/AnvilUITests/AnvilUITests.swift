@@ -82,7 +82,7 @@ struct AnvilFFIBridgeTests {
 }
 
 @MainActor
-private func waitUntil(
+func waitUntil(
     timeout: Duration = .seconds(2),
     condition: @MainActor () -> Bool
 ) async -> Bool {

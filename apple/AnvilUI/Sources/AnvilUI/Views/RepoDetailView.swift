@@ -29,8 +29,8 @@ public struct RepoDetailView: View {
 
     private func badgeCount(for sec: RepoSection) -> UInt64 {
         switch sec {
-        case .pulls: info?.openPrs ?? 0
-        case .issues: info?.openIssues ?? 0
+        case .pulls where !store.reposAreSaved: info?.openPrs ?? 0
+        case .issues where !store.reposAreSaved: info?.openIssues ?? 0
         default: 0
         }
     }
@@ -103,7 +103,7 @@ public struct RepoDetailView: View {
                 section = allowed.first ?? .pulls
             }
         }
-        .task(id: "\(repo):\(store.capabilities.supportsStats):\(section == .code)") {
+        .task(id: "\(repo):\(info?.defaultBranch ?? ""):\(store.capabilities.supportsStats):\(section == .code)") {
             guard section == .code else { return }
             await store.loadStatsStripIfNeeded(repo: repo)
         }

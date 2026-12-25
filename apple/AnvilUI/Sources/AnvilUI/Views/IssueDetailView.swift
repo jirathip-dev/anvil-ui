@@ -138,9 +138,7 @@ public struct IssueDetailView: View {
         .background(palette.bg)
         .navigationTitle(repo)
         .refreshable { await load() }
-        .task(id: "\(repo):\(number):\(store.liveRefreshToken)") {
-            await load()
-        }
+        .liveLoad(store, id: "\(repo):\(number)", load: load)
         .sheet(isPresented: $showEditSheet) {
             if let issue {
                 EditIssueSheet(store: store, issue: issue) { updated in

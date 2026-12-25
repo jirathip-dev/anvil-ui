@@ -198,7 +198,7 @@ mod tests {
 
     #[test]
     fn a_page_loads_each_image_once_and_again_only_after_a_refresh() -> Result<(), String> {
-        let backend = DesktopBackend::connect(ClientConfig::new("http://127.0.0.1:1"))
+        let backend = DesktopBackend::connect(ClientConfig::new("http://127.0.0.1:1"), None)
             .map_err(|e| e.to_string())?;
         let mut slots = ImageSlots::new(Arc::new(backend));
         let logo = image("a.svg", None);

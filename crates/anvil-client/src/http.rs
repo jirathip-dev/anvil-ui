@@ -1,3 +1,5 @@
+mod recheck;
+
 use std::borrow::Cow;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -435,18 +437,6 @@ impl AnvilClient {
             }
         }
         (next_on_404 && !repos.is_empty()).then_some(false)
-    }
-
-    /// Waits before capability recheck number `attempt`, backing off like the live stream.
-    pub async fn capability_recheck_pause(&self, attempt: u32) {
-        let delay = self
-            .retry_base
-            .saturating_mul(2_u32.saturating_pow(attempt))
-            .min(self.retry_max);
-        #[cfg(not(target_arch = "wasm32"))]
-        tokio::time::sleep(delay).await;
-        #[cfg(target_arch = "wasm32")]
-        crate::http_wasm::sleep_ms(u64::try_from(delay.as_millis()).unwrap_or(u64::MAX)).await;
     }
 
     /// `GET /api/v1/repos`.

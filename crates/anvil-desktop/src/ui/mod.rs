@@ -69,7 +69,8 @@ pub(crate) fn launch(config: LaunchConfig) -> Result<(), String> {
         config.effective_actor().to_owned(),
     );
     let backend = Arc::new(
-        DesktopBackend::connect(client_cfg).map_err(|e| format!("failed to connect: {e}"))?,
+        DesktopBackend::connect(client_cfg, config.saved_list_path())
+            .map_err(|e| format!("failed to connect: {e}"))?,
     );
     backend.bootstrap(&Route::Repos);
 
@@ -196,7 +197,6 @@ impl AnvilApp {
             }
             BackendEvent::StreamTick => {
                 cx.global_mut::<ImageSlots>().refresh();
-                self.backend.ensure_route_data(self.ui.route());
                 cx.notify();
             }
             BackendEvent::PromoteProgress(step) => {

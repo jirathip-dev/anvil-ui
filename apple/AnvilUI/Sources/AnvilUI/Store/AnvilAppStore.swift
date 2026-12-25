@@ -80,107 +80,6 @@ public enum PRDetailTab: String, CaseIterable, Identifiable, Hashable, Sendable 
     }
 }
 
-/// Thread-safe holder so `AnvilAppStore.deinit` can cancel UniFFI subscriptions cleanly under Swift 6.
-private final class SubscriptionBag: @unchecked Sendable {
-    private let lock = NSLock()
-    private var stateSub: StreamSubscription?
-    private var streamSub: StreamSubscription?
-
-    func setState(_ sub: StreamSubscription?) {
-        let old: StreamSubscription? = lock.withLock {
-            let prev = stateSub
-            stateSub = sub
-            return prev
-        }
-        old?.cancel()
-    }
-
-    func setStream(_ sub: StreamSubscription?) {
-        let old: StreamSubscription? = lock.withLock {
-            let prev = streamSub
-            streamSub = sub
-            return prev
-        }
-        old?.cancel()
-    }
-
-    func cancelAll() {
-        let (s1, s2): (StreamSubscription?, StreamSubscription?) = lock.withLock {
-            let a = stateSub
-            let b = streamSub
-            stateSub = nil
-            streamSub = nil
-            return (a, b)
-        }
-        s1?.cancel()
-        s2?.cancel()
-    }
-
-    deinit {
-        cancelAll()
-    }
-}
-
-private final class WeakStateObserverProxy: StateObserver, @unchecked Sendable {
-    weak var store: AnvilAppStore?
-    let generation: UInt64
-
-    init(store: AnvilAppStore, generation: UInt64) {
-        self.store = store
-        self.generation = generation
-    }
-
-    func onSnapshot(snapshot: FfiAppSnapshot) {
-        let generation = self.generation
-        Task { @MainActor [weak store] in
-            store?.applySnapshot(snapshot, generation: generation)
-        }
-    }
-}
-
-private final class WeakEventListenerProxy: AnvilEventListener, @unchecked Sendable {
-    weak var store: AnvilAppStore?
-    let generation: UInt64
-
-    init(store: AnvilAppStore, generation: UInt64) {
-        self.store = store
-        self.generation = generation
-    }
-
-    func onStateChange(state: FfiConnectionState) {
-        let generation = self.generation
-        Task { @MainActor [weak store] in
-            store?.handleConnectionState(state, generation: generation)
-        }
-    }
-
-    func onUpdate(update: FfiStreamUpdate) {
-        let generation = self.generation
-        Task { @MainActor [weak store] in
-            store?.handleStreamUpdate(update, generation: generation)
-        }
-    }
-
-    func onEnd(error: FfiError?) {
-        let generation = self.generation
-        Task { @MainActor [weak store] in
-            store?.handleStreamEnd(error, generation: generation)
-        }
-    }
-}
-
-private final class PromoteProgressProxy: PromoteListener, @unchecked Sendable {
-    private let handler: @Sendable (FfiPromotionStep) -> Void
-
-    init(_ handler: @escaping @Sendable (FfiPromotionStep) -> Void) {
-        self.handler = handler
-    }
-
-    func onStep(step: FfiPromotionStep) {
-        handler(step)
-    }
-}
-
 /// Thin `@MainActor @Observable` SwiftUI shell over `AnvilFfiClientProtocol`.
 /// Owns no business logic — delegates all HTTP/SSE/reducer/diff/merge/check logic to `AnvilFFI`.
 @MainActor
@@ -192,14 +91,10 @@ public final class AnvilAppStore {
     public private(set) var hasToken: Bool
     public private(set) var connectionState: FfiConnectionState = .off
     public private(set) var isLiveStreamPaused = false
-    public private(set) var capabilities = FfiCapabilities(
-        features: [],
-        source: .probed,
-        supportsBrowse: false,
-        supportsProtection: false,
-        supportsStats: false
-    )
+    public private(set) var capabilities = AnvilAppStore.noSupport
     public private(set) var repos: [FfiRepoInfo] = []
+    /// True while `repos` is the last known list and the server has not answered yet.
+    public private(set) var reposAreSaved = false
     public private(set) var events: [FfiForgeEvent] = []
     public private(set) var isLoadingRepos = false
     public private(set) var isLoadingEvents = false
@@ -223,6 +118,15 @@ public final class AnvilAppStore {
 
     public let haptics = Haptics()
 
+    private static let savedKey = "anvil.saved"
+    private static let noSupport = FfiCapabilities(
+        features: [],
+        source: .probed,
+        supportsBrowse: false,
+        supportsProtection: false,
+        supportsStats: false
+    )
+
     private let defaults: UserDefaults
     private let secretStore: any AnvilSecretStore
     private let clientFactory: ClientFactory
@@ -230,7 +134,12 @@ public final class AnvilAppStore {
     private var client: (any AnvilFfiClientProtocol)?
     @ObservationIgnored private var drawnImages: [FfiMdImage: (source: FfiImage, drawn: DrawnImage)] = [:]
     private var topLevelRefreshes: UInt64 = 0
-    private var streamRefreshTask: Task<Void, Never>?
+    private var knownActivity: [String: Int64] = [:]
+    @ObservationIgnored let refreshSignals = RefreshSignals()
+    @ObservationIgnored private var liveRefresh = FfiLiveRefresh()
+    @ObservationIgnored private var repoLoads = LoadOrder()
+    @ObservationIgnored private var eventLoads = LoadOrder()
+    private(set) var streamRefreshTask: Task<Void, Never>?
     private var liveStreamEnded = false
     private var connectionGeneration: UInt64 = 0
     private var streamGeneration: UInt64 = 0
@@ -245,11 +154,11 @@ public final class AnvilAppStore {
     }
 
     public var sortedRepos: [FfiRepoInfo] {
-        AnvilFormatter.sortedRepos(repos, events: events)
+        AnvilFormatter.sortedRepos(repos, activity: lastActivityByRepo)
     }
 
     public var lastActivityByRepo: [String: Int64] {
-        AnvilFormatter.lastActivityByRepo(events)
+        events.isEmpty ? knownActivity : AnvilFormatter.lastActivityByRepo(events)
     }
 
     /// True when the live stream is paused, terminated, or offline and should be restarted on foreground return.
@@ -300,6 +209,9 @@ public final class AnvilAppStore {
             drawnImages.removeAll()
             if let selectedRepoName {
                 newClient.selectRepo(repo: selectedRepoName)
+            }
+            if let saved = defaults.string(forKey: Self.savedKey), newClient.restore(saved: saved) {
+                applySnapshot(newClient.snapshot(), generation: connectionGeneration)
             }
             let stateSub = try newClient.subscribeState(
                 observer: WeakStateObserverProxy(store: self, generation: connectionGeneration)
@@ -353,6 +265,7 @@ public final class AnvilAppStore {
         let generation = streamGeneration
         streamRefreshTask?.cancel()
         streamRefreshTask = nil
+        liveRefresh = FfiLiveRefresh()
         subscriptions.setStream(nil)
         connectionState = .reconnecting
         do {
@@ -384,38 +297,96 @@ public final class AnvilAppStore {
         return true
     }
 
+    /// Reloads repos, events and server support; each shows as soon as it arrives.
     public func refreshTopLevel() async {
+        topLevelRefreshes &+= 1
+        async let lists: Void = loadLists(quietly: false)
+        async let support: Void = loadSupport()
+        async let version: Void = loadVersion()
+        _ = await (lists, support, version)
+    }
+
+    /// Reloads repos and events for a pull to refresh, which does not wait for the support check.
+    public func refreshLists() async {
+        Task { await loadSupport() }
+        Task { await loadVersion() }
+        await loadLists(quietly: false)
+    }
+
+    private func loadSupport() async {
         guard let client else { return }
         let generation = connectionGeneration
-        topLevelRefreshes &+= 1
-        isLoadingRepos = true
-        isLoadingEvents = true
-        defer {
-            if generation == connectionGeneration {
-                isLoadingRepos = false
-                isLoadingEvents = false
-            }
-        }
+        guard let caps = try? await client.detectCapabilities(), generation == connectionGeneration else { return }
+        capabilities = caps
+        keepSaved(client)
+    }
 
+    private func loadVersion() async {
+        guard let client else { return }
+        let generation = connectionGeneration
+        let health = try? await client.health()
+        guard generation == connectionGeneration else { return }
+        serverVersion = health?.version
+    }
+
+    private func loadLists(quietly: Bool) async {
+        guard let client else { return }
+        let generation = connectionGeneration
+        async let reposTask = loadRepos(from: client, quietly: quietly)
+        async let eventsTask = loadEvents(from: client, quietly: quietly)
+        let loaded = await (reposTask, eventsTask)
+        guard generation == connectionGeneration else { return }
+        keepSaved(client)
+        if !quietly, loaded.0, loaded.1 { lastError = nil }
+    }
+
+    private func loadRepos(from client: any AnvilFfiClientProtocol, quietly: Bool) async -> Bool {
+        let (generation, ticket) = (connectionGeneration, repoLoads.begin())
+        if !quietly { isLoadingRepos = true }
+        defer { if !quietly, generation == connectionGeneration { isLoadingRepos = false } }
         do {
-            async let healthTask = try? client.health()
-            async let capsTask = client.detectCapabilities()
-            async let reposTask = client.listRepos()
-            async let eventsTask = client.listEvents(repo: nil, limit: 200)
-
-            let caps = try await capsTask
-            guard generation == connectionGeneration else { return }
-            capabilities = caps
-            let (health, loadedRepos, loadedEvents) = try await (healthTask, reposTask, eventsTask)
-            guard generation == connectionGeneration else { return }
-            serverVersion = health?.version
-            repos = loadedRepos
-            events = loadedEvents
-            lastError = nil
+            let loaded = try await client.listRepos()
+            guard generation == connectionGeneration else { return false }
+            if repoLoads.accept(ticket) {
+                repos = loaded
+                reposAreSaved = false
+            }
+            return true
         } catch {
-            guard generation == connectionGeneration else { return }
-            lastError = AnvilFormatter.errorMessage(error)
+            if !quietly, generation == connectionGeneration { lastError = AnvilFormatter.errorMessage(error) }
+            return false
         }
+    }
+
+    private func loadEvents(from client: any AnvilFfiClientProtocol, quietly: Bool) async -> Bool {
+        let (generation, ticket) = (connectionGeneration, eventLoads.begin())
+        if !quietly { isLoadingEvents = true }
+        defer { if !quietly, generation == connectionGeneration { isLoadingEvents = false } }
+        do {
+            let loaded = try await client.listEvents(repo: nil, limit: 200)
+            guard generation == connectionGeneration else { return false }
+            if eventLoads.accept(ticket) { events = loaded }
+            return true
+        } catch {
+            if !quietly, generation == connectionGeneration { lastError = AnvilFormatter.errorMessage(error) }
+            return false
+        }
+    }
+
+    private func keepSaved(_ client: any AnvilFfiClientProtocol) {
+        guard let text = client.save(), text != defaults.string(forKey: Self.savedKey) else { return }
+        defaults.set(text, forKey: Self.savedKey)
+    }
+
+    private func forgetServer() {
+        defaults.removeObject(forKey: Self.savedKey)
+        repoStatsStrip.removeAll()
+        capabilities = Self.noSupport
+        repos = []
+        reposAreSaved = false
+        knownActivity = [:]
+        events = []
+        serverVersion = nil
     }
 
     public func testConnection(url: String, actor: String, token: String?) async throws -> FfiHealth {
@@ -440,7 +411,7 @@ public final class AnvilAppStore {
         }
 
         if preferences.serverURL != oldURL {
-            repoStatsStrip.removeAll()
+            forgetServer()
             await connect()
         } else {
             let actorChanged = preferences.actor != oldActor
@@ -500,7 +471,9 @@ public final class AnvilAppStore {
         streamTicks = snapshot.streamTicks
         if !snapshot.repos.isEmpty || !snapshot.reposMeta.stale {
             repos = snapshot.repos
+            reposAreSaved = snapshot.reposSaved
         }
+        knownActivity = snapshot.repoActivity
         if !snapshot.events.isEmpty || !snapshot.eventsMeta.stale {
             events = snapshot.events
         }
@@ -518,10 +491,14 @@ public final class AnvilAppStore {
         guard generation == streamGeneration, !isLiveStreamPaused, !liveStreamEnded else { return }
         switch update {
         case .`init`, .tick:
-            liveRefreshToken &+= 1
-            streamRefreshTask?.cancel()
-            streamRefreshTask = Task { @MainActor [weak self] in
-                await self?.refreshReposAndEventsQuietly()
+            guard liveRefresh.request() else { return }
+            streamRefreshTask = Task { @MainActor [weak self, liveRefresh] in
+                repeat {
+                    await liveRefresh.settle()
+                    guard !Task.isCancelled, let self else { return }
+                    announceRefresh()
+                    await loadLists(quietly: true)
+                } while liveRefresh.finish()
             }
         case .unknown:
             break
@@ -538,15 +515,9 @@ public final class AnvilAppStore {
         }
     }
 
-    private func refreshReposAndEventsQuietly() async {
-        guard let client else { return }
-        let generation = connectionGeneration
-        if let loadedRepos = try? await client.listRepos(), generation == connectionGeneration {
-            repos = loadedRepos
-        }
-        if let loadedEvents = try? await client.listEvents(repo: nil, limit: 200), generation == connectionGeneration {
-            events = loadedEvents
-        }
+    private func announceRefresh() {
+        liveRefreshToken &+= 1
+        refreshSignals.send()
     }
 
     // MARK: - Thin FFI Action Pass-Throughs
@@ -559,17 +530,42 @@ public final class AnvilAppStore {
     }
 
     private func bumpLiveAfterMutation() {
-        liveRefreshToken &+= 1
+        announceRefresh()
+    }
+
+    /// True if `gitRef` no longer points at `commit`, so a screen that shows it must reload.
+    public func hasMoved(repo: String, gitRef: String, commit: String) async -> Bool {
+        await untilKnown { await $0.hasMoved(repo: repo, gitRef: gitRef, commit: commit) }
+    }
+
+    /// True if the branch or the check runs of `report` changed since it was loaded.
+    public func statsChanged(repo: String, report: FfiStatsReport) async -> Bool {
+        await untilKnown { await $0.statsChanged(repo: repo, report: report) }
+    }
+
+    /// Repeats a check with growing pauses until the server can answer it or the screen closes.
+    private func untilKnown(_ check: (any AnvilFfiClientProtocol) async -> FfiMoved) async -> Bool {
+        var attempt: UInt32 = 0
+        while !Task.isCancelled, let client {
+            switch await check(client) {
+            case .no: return false
+            case .yes: return true
+            case .unknown: await client.recheckPause(attempt: attempt)
+            }
+            attempt &+= 1
+        }
+        return false
     }
 
     public func loadStatsStripIfNeeded(repo: String) async {
         guard capabilities.supportsStats,
-              repoStatsStrip[repo] == nil,
               let def = repoInfo(named: repo)?.defaultBranch,
+              repoStatsStrip[repo]?.gitRef != def,
               let client
         else { return }
         let generation = connectionGeneration
-        if let report = try? await client.getStats(repo: repo, gitRef: def), generation == connectionGeneration {
+        if let report = try? await client.getStats(repo: repo, gitRef: def), generation == connectionGeneration,
+           def == repoInfo(named: repo)?.defaultBranch {
             repoStatsStrip[repo] = report
         }
     }

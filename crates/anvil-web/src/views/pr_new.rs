@@ -42,8 +42,7 @@ impl Form {
 pub(super) fn new_pull(ctx: AppCtx, repo: String) -> AnyView {
     let name = repo.clone();
     let cached = ctx
-        .repos_cache
-        .get_untracked()
+        .fresh_repos()
         .and_then(|items| items.into_iter().find(|item| item.name == repo));
     let branches = LocalResource::new(move || {
         let client = ctx.client();
@@ -53,7 +52,7 @@ pub(super) fn new_pull(ctx: AppCtx, repo: String) -> AnyView {
             let legacy = client.clone();
             let repos = move || async move {
                 let repos = legacy.list_repos().await?;
-                let _ = ctx.repos_cache.try_set(Some(repos.clone()));
+                ctx.set_repos(repos.clone());
                 Ok(repos)
             };
             branch_choices(&repo, client.list_branches(&repo).await, fallback, repos).await

@@ -299,14 +299,23 @@ fn render_md_spans(spans: Vec<Run>) -> Vec<AnyView> {
 /// Branch/ref dropdown selector (`select.ref`).
 #[component]
 pub fn RefPicker(
-    branches: Vec<Branch>,
+    #[prop(into)] branches: Signal<Vec<Branch>>,
     #[prop(into)] current: String,
     on_pick: Callback<String>,
 ) -> impl IntoView {
-    let mut names: Vec<String> = branches.into_iter().map(|b| b.name).collect();
-    if !current.is_empty() && !names.iter().any(|n| n == &current) {
-        names.insert(0, current.clone());
-    }
+    let options = move || {
+        let mut names: Vec<String> = branches.get().into_iter().map(|b| b.name).collect();
+        if !current.is_empty() && !names.iter().any(|n| n == &current) {
+            names.insert(0, current.clone());
+        }
+        names
+            .into_iter()
+            .map(|name| {
+                let (selected, value) = (name == current, name.clone());
+                view! { <option value=value selected=selected>{name}</option> }
+            })
+            .collect_view()
+    };
     view! {
         <select
             class="ref"
@@ -318,18 +327,7 @@ pub fn RefPicker(
                 }
             }
         >
-            {names
-                .into_iter()
-                .map(|name| {
-                    let selected = name == current;
-                    let val = name.clone();
-                    view! {
-                        <option value=val selected=selected>
-                            {name}
-                        </option>
-                    }
-                })
-                .collect_view()}
+            {options}
         </select>
     }
 }

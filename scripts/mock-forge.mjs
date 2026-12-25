@@ -19,9 +19,9 @@ const docs = {"docs/guide.md":guide,"art/logo.svg":art,"docs/mark.svg":art,"docs
 const now = () => Math.floor(Date.now()/1000);
 
 export function reply(url,state={}){
-  const time=now(), path=decodeURIComponent(url.pathname.slice('/api/v1'.length));
+  const time=state.now??now(), path=decodeURIComponent(url.pathname.slice('/api/v1'.length));
   if(path==='/health')return {ok:true,service:"anvil",version:"dev",features:state.features??["repos","issues","prs","checks","stream","events","stats","browse","protection"]};
-  if(path==='/repos')return state.empty ? [] : fixture.repos;
+  if(path==='/repos')return state.empty ? [] : fixture.repos.map(r=>r.name===repo&&state.default?{...r,default_branch:state.default}:r);
   const prs=fixture.prs.map((p,i)=>({...p,head_sha:(i===0&&state.head)||p.head_sha,created_at:time-9000-i*2100,updated_at:time-220-i*600}));
   const issues=fixture.issues.map((p,i)=>({...p,labels:(i===0&&state.issueLabels)||p.labels,created_at:time-9000-i*12000,updated_at:time-430-i*800}));
   const checks=sha=>(state.checks??fixture.checks[sha]??[]).map(c=>({...c,repo,sha,updated_at:time-(state.age??7)}));
@@ -32,7 +32,7 @@ export function reply(url,state={}){
     files:[{repo,path:"src/cache.rs"}],truncated:false};
   if(path==='/search')return {...search,repos_searched:4,repos_failed:[]};
   if(!name)return null;
-  const ref={ref:'staging',commit:sha};
+  const ref={ref:'staging',commit:state.head??sha};
   const commit=(x,hash,i)=>({sha:hash,short_sha:hash.slice(0,7),parents:[base],author_name:"Alex",author_email:"alex@example.invalid",
     author_time:time-i*1260-650,committer_name:"Alex",committer_email:"alex@example.invalid",committer_time:time-i*1260-650,
     summary:x,body:'Preserve the latest valid snapshot.\n\nSee #7 for the discussion.'});
@@ -48,11 +48,12 @@ export function reply(url,state={}){
     return state.empty?[]:items.filter(it=>!open||it.state==='open');
   }
   if(kind==='checks')return checks(id);
-  if(kind==='branches')return ['staging','main','feature/cache','fix/ordering'].map((name,i)=>({name,sha:i===0?sha:base,
-    default:i===0,ahead:[0,0,2,1][i],behind:i===1?3:0,summary:commits[i%3].summary,author:'Alex',timestamp:time-i*680}));
+  const at=name=>name==='main'?{ref:name,commit:base}:{};
+  if(kind==='branches')return ['staging','main','feature/cache','fix/ordering',...(state.pushed??[])].map((name,i)=>({name,sha:i===0?sha:base,
+    default:name===(state.default??'staging'),ahead:[0,0,2,1][i]??0,behind:i===1?3:0,summary:commits[i%3].summary,author:'Alex',timestamp:time-i*680}));
   if(kind==='tree'){
     const sub=path.endsWith('/src');
-    return {...ref,path:sub?"src":"",sha,entries:(sub?['cache.rs','lib.rs']:['src','tests','Cargo.toml','README.md']).map(filename=>{
+    return {...ref,...at(id),path:sub?"src":"",sha,entries:(sub?['cache.rs','lib.rs']:['src','tests','Cargo.toml','README.md']).map(filename=>{
       const dir=!filename.includes('.');
       return {name:filename,path:sub?"src/"+filename:filename,kind:dir?"tree":"blob",mode:dir?"040000":"100644",size:dir?null:820,sha};
     }),readme:sub?null:{name:"README.md",path:"README.md",content:"# Atlas\n\nA small **local index** for build reports. See #7.\n\n```sh\ncargo test --lib\n```"}};
@@ -65,15 +66,16 @@ export function reply(url,state={}){
     if(path.endsWith('/missing.svg'))return null;
   }
   if(kind==='blob')return {...ref,path:"src/cache.rs",name:"cache.rs",sha,size:198,binary:false,too_large:false,lines:6,content:fixture.source};
-  if(kind==='commits')return {...ref,commits,has_more:false};
+  if(kind==='commits')return {...ref,...at(id),commits,has_more:false};
   if(kind==='commit')return {...changes,...(commits.find(c=>c.sha===id)??commits[0])};
   if(kind==='compare')return {...changes,base:'main',head:'staging',base_sha:base,head_sha:sha,merge_base:base,three_dot:true,ahead_by:3,behind_by:0,commits};
   if(kind==='search')return {...ref,...search,repo};
   if(kind==='protection')return {repo,protected_branches:['main','staging'],require_checks:['build'],owner_token_set:false,reject_co_authored_by:true,updated_at:time-2400};
-  if(kind==='stats')return {...ref,cached:true,computed_at:time-60,version:1,commit_time:time-510,files:31,skipped_files:0,
+  const tip={...ref,...at(id??state.default)};
+  if(kind==='stats')return {...ref,...tip,cached:true,computed_at:time-60,version:1,commit_time:time-510,files:31,skipped_files:0,
     loc:{prod_loc:3820,test_loc:1417,docs_loc:220,config_loc:94,total_loc:5551,test_pct:25.5},
     languages:[{language:"Rust",files:25,loc:5237,bytes:173128,loc_pct:94.3,bytes_pct:93},{language:'Markdown',files:6,loc:314,bytes:12753,loc_pct:5.7,bytes_pct:7}],
     largest_files:[{path:"src/cache.rs",language:"Rust",loc:340,prod_loc:280,test_loc:60}],hotspots_14d:[{path:"src/cache.rs",commits:8,last_commit_time:time-510}],
-    gatekeeper:{ratchets:[],baselines:[]},checks:{state:"running",total:2,passed:1,failed:0,skipped:0,pending:1,runs:checks(sha)}};
+    gatekeeper:{ratchets:[],baselines:[]},checks:{state:"running",total:2,passed:1,failed:0,skipped:0,pending:1,runs:checks(tip.commit)}};
   return null;
 }

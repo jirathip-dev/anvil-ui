@@ -206,8 +206,7 @@ pub fn PrDetailView(
     let edit = init_pr_edit_signals(ctx, &repo, number);
     let composer = init_pr_composer_signals(ctx, &repo, number);
     let repo_stored = StoredValue::new(repo);
-    let data = LocalResource::new(move || {
-        let _tick = ctx.tick.get();
+    let data = ctx.live_resource(move || {
         let client = ctx.client();
         let r = repo_stored.get_value();
         async move { fetch_pr_bundle(&client, &r, number, tab).await }

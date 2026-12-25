@@ -12,7 +12,6 @@ use axum::extract::Query;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{Value, json};
-use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 
 use super::backend::{BackendEvent, DesktopBackend};
@@ -35,9 +34,11 @@ use super::keys::{
 use super::route::{NavHistory, PrTab, Route, Section};
 use super::theme::Palette;
 
+use super::live_tests::serve;
+
 static TEMP_DIR_SEQ: AtomicUsize = AtomicUsize::new(0);
 
-fn unique_test_dir(tag: &str) -> std::path::PathBuf {
+pub(super) fn unique_test_dir(tag: &str) -> std::path::PathBuf {
     let n = TEMP_DIR_SEQ.fetch_add(1, Ordering::Relaxed);
     std::env::temp_dir().join(format!("anvil-desktop-{tag}-{}-{n}", std::process::id()))
 }
@@ -606,7 +607,7 @@ fn mock_health(list_features: bool) -> Json<Value> {
     }
 }
 
-async fn mock_repos() -> Json<Value> {
+pub(super) async fn mock_repos() -> Json<Value> {
     Json(json!([{
         "name": "demo",
         "path": "/srv/demo.git",
@@ -617,7 +618,7 @@ async fn mock_repos() -> Json<Value> {
     }]))
 }
 
-async fn mock_events() -> Json<Value> {
+pub(super) async fn mock_events() -> Json<Value> {
     Json(json!([{
         "seq": 1,
         "ts": 1000,
@@ -646,7 +647,7 @@ async fn mock_tree() -> Json<Value> {
     }))
 }
 
-async fn mock_blob() -> Json<Value> {
+pub(super) async fn mock_blob() -> Json<Value> {
     Json(json!({
         "ref": "main",
         "commit": "abc1234",
@@ -982,29 +983,16 @@ pub(super) struct MockServer {
 }
 
 pub(super) fn spawn_mock_server(list_features: bool, open_prs_in_list: bool) -> Option<MockServer> {
-    let rt = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
-        .enable_all()
-        .build()
-        .ok()?;
     let merge_calls = Arc::new(AtomicUsize::new(0));
     let search_calls = Arc::new(AtomicUsize::new(0));
     let (search_tx, search_rx) = mpsc::unbounded_channel();
-    let router = build_mock_router(MockHarness {
+    let (rt, addr) = serve(build_mock_router(MockHarness {
         merge_calls: Arc::clone(&merge_calls),
         search_calls: Arc::clone(&search_calls),
         search_tx,
         list_features,
         open_prs_in_list,
-    });
-    let addr = rt.block_on(async {
-        let listener = TcpListener::bind("127.0.0.1:0").await.ok()?;
-        let addr = listener.local_addr().ok()?;
-        tokio::spawn(async move {
-            drop(axum::serve(listener, router).await);
-        });
-        Some(addr)
-    })?;
+    }))?;
     Some(MockServer {
         rt,
         addr,
@@ -1017,8 +1005,9 @@ pub(super) fn spawn_mock_server(list_features: bool, open_prs_in_list: bool) -> 
 #[test]
 fn backend_bootstrap_mutations_and_promote_against_mock_server() -> Result<(), &'static str> {
     let server = spawn_mock_server(true, false).ok_or("mock server failed to start")?;
-    let backend = DesktopBackend::connect(ClientConfig::new(format!("http://{}", server.addr)))
-        .map_err(|_| "backend failed to connect")?;
+    let backend =
+        DesktopBackend::connect(ClientConfig::new(format!("http://{}", server.addr)), None)
+            .map_err(|_| "backend failed to connect")?;
 
     let created = backend.block_on(backend.create_issue(
         "demo",
@@ -1076,8 +1065,9 @@ fn backend_bootstrap_mutations_and_promote_against_mock_server() -> Result<(), &
 fn push_after_opening_the_merge_sheet_stops_the_merge_until_it_is_reloaded()
 -> Result<(), &'static str> {
     let server = spawn_mock_server(true, true).ok_or("mock server failed to start")?;
-    let backend = DesktopBackend::connect(ClientConfig::new(format!("http://{}", server.addr)))
-        .map_err(|_| "backend failed to connect")?;
+    let backend =
+        DesktopBackend::connect(ClientConfig::new(format!("http://{}", server.addr)), None)
+            .map_err(|_| "backend failed to connect")?;
     let confirmed = MergeConfirmation::build("main", "main", None).map_err(|_| "confirmation")?;
     let mut ui = UiState::new(Prefs::default(), LaunchOverrides::default());
     let submit = |ui: &mut UiState| {
@@ -1311,8 +1301,9 @@ fn assert_repo_slices_loaded(s: &anvil_client::AppState) -> Result<(), &'static 
 #[test]
 fn backend_route_fetching_covers_all_routes() -> Result<(), &'static str> {
     let server = spawn_mock_server(true, true).ok_or("mock server failed to start")?;
-    let backend = DesktopBackend::connect(ClientConfig::new(format!("http://{}", server.addr)))
-        .map_err(|_| "backend failed to connect")?;
+    let backend =
+        DesktopBackend::connect(ClientConfig::new(format!("http://{}", server.addr)), None)
+            .map_err(|_| "backend failed to connect")?;
 
     backend.block_on(async {
         backend.bootstrap_route(&Route::Repos).await;
@@ -1385,7 +1376,7 @@ fn assert_reconnect_loads_route(
 fn backend_reconnect_keeps_known_support_only_for_the_same_server() -> Result<(), &'static str> {
     let server = spawn_mock_server(false, true).ok_or("mock server failed to start")?;
     let config = ClientConfig::new(format!("http://{}", server.addr));
-    let backend = DesktopBackend::connect(config.clone()).map_err(|_| "backend failed")?;
+    let backend = DesktopBackend::connect(config.clone(), None).map_err(|_| "backend failed")?;
     let mut events = backend
         .take_event_receiver()
         .ok_or("event receiver should be available")?;
@@ -1419,8 +1410,9 @@ fn backend_reconnect_keeps_known_support_only_for_the_same_server() -> Result<()
 fn backend_reconnect_repopulates_capability_gated_routes() -> Result<(), &'static str> {
     let modern = spawn_mock_server(true, true).ok_or("modern mock server failed to start")?;
     let legacy = spawn_mock_server(false, true).ok_or("legacy mock server failed to start")?;
-    let backend = DesktopBackend::connect(ClientConfig::new(format!("http://{}", modern.addr)))
-        .map_err(|_| "backend failed to connect")?;
+    let backend =
+        DesktopBackend::connect(ClientConfig::new(format!("http://{}", modern.addr)), None)
+            .map_err(|_| "backend failed to connect")?;
     let mut events = backend
         .take_event_receiver()
         .ok_or("event receiver should be available")?;
@@ -1460,8 +1452,9 @@ fn backend_reconnect_repopulates_capability_gated_routes() -> Result<(), &'stati
 #[test]
 fn backend_search_debounce_coalesces_rapid_keystrokes() -> Result<(), &'static str> {
     let mut server = spawn_mock_server(true, true).ok_or("mock server failed to start")?;
-    let backend = DesktopBackend::connect(ClientConfig::new(format!("http://{}", server.addr)))
-        .map_err(|_| "backend failed to connect")?;
+    let backend =
+        DesktopBackend::connect(ClientConfig::new(format!("http://{}", server.addr)), None)
+            .map_err(|_| "backend failed to connect")?;
 
     let delay = Duration::from_millis(40);
     for partial in ["h", "he", "hel", "hell", "hello"] {

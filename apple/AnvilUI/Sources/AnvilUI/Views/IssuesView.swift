@@ -84,9 +84,7 @@ public struct IssuesView: View {
         }
         .background(palette.bg)
         .refreshable { await load() }
-        .task(id: "\(repo):\(openOnly):\(store.liveRefreshToken)") {
-            await load()
-        }
+        .liveLoad(store, id: "\(repo):\(openOnly)", load: load)
         .sheet(isPresented: $showNewIssue) {
             NewIssueSheet(store: store, repo: repo) { created in
                 Task { await load() }

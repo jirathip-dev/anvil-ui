@@ -11,8 +11,7 @@ pub fn EventsView() -> impl IntoView {
         return view! { <div class="empty">"context unavailable"</div> }.into_any();
     };
 
-    let data = LocalResource::new(move || {
-        let _tick = ctx.tick.get();
+    let data = ctx.live_resource(move || {
         let client = ctx.client();
         async move { client.list_events(None, 200).await }
     });

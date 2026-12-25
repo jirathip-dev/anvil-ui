@@ -54,8 +54,7 @@ pub fn BranchesView(repo: String) -> impl IntoView {
     };
 
     let repo_stored = StoredValue::new(repo);
-    let data = LocalResource::new(move || {
-        let _tick = ctx.tick.get();
+    let data = ctx.live_resource(move || {
         let supports_browse = ctx.caps.get().supports_browse();
         let client = ctx.client();
         let r = repo_stored.get_value();
@@ -66,7 +65,7 @@ pub fn BranchesView(repo: String) -> impl IntoView {
                 Ok::<_, anvil_client::ClientError>(BranchesData::Rich(list))
             } else {
                 let repos = client.list_repos().await?;
-                ctx.repos_cache.set(Some(repos.clone()));
+                ctx.set_repos(repos.clone());
                 Ok(BranchesData::Legacy(legacy_branch_rows(&repos, &r)))
             }
         }

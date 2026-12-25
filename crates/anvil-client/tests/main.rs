@@ -3,6 +3,7 @@
 mod client_api;
 mod fake_server;
 mod images;
+mod live;
 mod markdown;
 mod markdown_flow;
 mod merge;

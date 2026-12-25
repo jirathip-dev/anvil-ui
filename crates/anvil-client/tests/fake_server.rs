@@ -1,3 +1,5 @@
+mod branch;
+
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
@@ -15,6 +17,8 @@ use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio::sync::{Notify, broadcast, oneshot};
 use tokio::task::JoinHandle;
+
+use branch::{list_branches, list_checks, list_commits};
 
 #[derive(Default)]
 #[allow(
@@ -39,6 +43,7 @@ pub struct Recorded {
     pub merge_refusal: Option<(StatusCode, &'static str)>,
     pub repos_calls: u64,
     pub no_repos: bool,
+    pub branch_head: Option<&'static str>,
     pub dropped: BTreeSet<&'static str>,
 }
 
@@ -135,7 +140,7 @@ impl FakeServer {
     }
 
     pub async fn start_with(initial: Recorded) -> Self {
-        let (ticks, _) = broadcast::channel(32);
+        let (ticks, _) = broadcast::channel(64);
         let state = FakeState {
             rec: Arc::new(Mutex::new(initial)),
             ticks,
@@ -309,31 +314,6 @@ async fn sse_stream(State(st): State<FakeState>, headers: HeaderMap) -> Response
     Sse::new(futures_util::StreamExt::chain(initial, updates)).into_response()
 }
 
-async fn list_branches(
-    State(st): State<FakeState>,
-    headers: HeaderMap,
-    Path(repo): Path<String>,
-) -> Response {
-    record(&st, &headers, "branches", json!({ "repo": repo }));
-    if let Some(cut) = dropped(&st, "branches") {
-        return cut;
-    }
-    if st.rec.lock().unwrap().browse_404 {
-        return (StatusCode::NOT_FOUND, Json(json!({ "error": "not found" }))).into_response();
-    }
-    Json(json!([{
-        "name": "staging",
-        "sha": "1111111111111111111111111111111111111111",
-        "default": true,
-        "ahead": 2,
-        "behind": 0,
-        "summary": "wave 1",
-        "author": "dev",
-        "timestamp": 1_700_000_000
-    }]))
-    .into_response()
-}
-
 async fn get_tree(
     State(st): State<FakeState>,
     headers: HeaderMap,
@@ -394,43 +374,6 @@ async fn get_blob(
         "content": content
     }))
     .into_response()
-}
-
-#[derive(Deserialize)]
-struct LogQ {
-    limit: Option<usize>,
-    skip: Option<usize>,
-}
-
-async fn list_commits(
-    State(st): State<FakeState>,
-    headers: HeaderMap,
-    Path((repo, git_ref)): Path<(String, String)>,
-    Query(q): Query<LogQ>,
-) -> Json<Value> {
-    record(
-        &st,
-        &headers,
-        "commits",
-        json!({ "repo": repo, "ref": git_ref, "limit": q.limit, "skip": q.skip }),
-    );
-    let mut commit = sample_commit_json();
-    if let Some(map) = commit.as_object_mut() {
-        map.insert(
-            "summary".into(),
-            json!(format!(
-                "skip={} limit={}",
-                q.skip.unwrap_or(0),
-                q.limit.unwrap_or(0)
-            )),
-        );
-    }
-    Json(json!({
-        "ref": git_ref,
-        "commit": "aaaaaaa",
-        "commits": [commit],
-        "has_more": false
-    }))
 }
 
 async fn get_commit(
@@ -876,22 +819,6 @@ async fn merge_reviewed(
     }
     let merged = sample_pr_json(&repo, number, "feat", "staging", "merged", Some("fedcba98"));
     Json(merged).into_response()
-}
-
-async fn list_checks(
-    State(st): State<FakeState>,
-    headers: HeaderMap,
-    Path((repo, sha)): Path<(String, String)>,
-) -> Json<Value> {
-    record(&st, &headers, "checks", json!({ "repo": repo, "sha": sha }));
-    Json(json!([{
-        "repo": repo,
-        "sha": sha,
-        "name": "gatekeeper",
-        "state": "pass",
-        "summary": "all green",
-        "updated_at": 1_700_000_000
-    }]))
 }
 
 async fn get_protection(

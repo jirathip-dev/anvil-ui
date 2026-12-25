@@ -195,6 +195,7 @@ public struct AnvilRootView: View {
                             .font(.system(size: 12))
                             .foregroundStyle(palette.mute)
                     } else {
+                        if store.reposAreSaved { SavedListNote() }
                         ForEach(store.sortedRepos, id: \.name) { repo in
                             let selected = padSidebarSelection == .repo(repo.name)
                             HStack(spacing: 6) {
@@ -202,12 +203,12 @@ public struct AnvilRootView: View {
                                     .font(.subheadline.weight(.medium))
                                     .lineLimit(2)
                                 Spacer(minLength: 2)
-                                if repo.openPrs > 0 {
+                                if repo.openPrs > 0, !store.reposAreSaved {
                                     Label("\(repo.openPrs)", systemImage: "arrow.triangle.pull")
                                         .accessibilityLabel("\(repo.openPrs) open pull requests")
                                         .foregroundStyle(selected ? .white : palette.green)
                                 }
-                                if repo.openIssues > 0 {
+                                if repo.openIssues > 0, !store.reposAreSaved {
                                     Label("\(repo.openIssues)", systemImage: "circle.dotted")
                                         .accessibilityLabel("\(repo.openIssues) open issues")
                                         .foregroundStyle(selected ? .white : palette.amber)
@@ -224,7 +225,7 @@ public struct AnvilRootView: View {
             .navigationTitle("Repos")
             .toolbar { globalToolbarItems }
             .refreshable {
-                await store.refreshTopLevel()
+                await store.refreshLists()
             }
             .onChange(of: padSidebarSelection) { _, selection in
                 padDetailPath = NavigationPath()

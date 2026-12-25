@@ -1,27 +1,28 @@
+mod routes;
+
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use anvil_client::{
-    Action, AnvilClient, AnvilStore, AppState, BranchProtection, ClientConfig, ClientError,
-    CommitLogKey, CommitSummary, CreateIssueRequest, CreatePrRequest, EventsKey, Issue,
-    IssueComment, LineAnchor, Loadable, MdImage, MergeConfirmation, MirrorPushRequest,
-    MirrorPushResult, PromotionPair, PromotionStep, PullRequest, SearchKey, StreamUpdate, SvgImage,
+    Action, AnvilClient, AnvilStore, AppState, BranchProtection, Capabilities, ClientConfig,
+    ClientError, CommitSummary, CreateIssueRequest, CreatePrRequest, Issue, IssueComment,
+    LineAnchor, LiveRefresh, MdImage, MergeConfirmation, MirrorPushRequest, MirrorPushResult,
+    PromotionPair, PromotionStep, PullRequest, RunningLoads, StreamUpdate, SvgImage,
     UpdateIssueRequest, UpdatePrRequest, UpdateProtectionRequest,
 };
 use tokio::runtime::{Builder, Runtime};
 use tokio::sync::{mpsc, watch};
 
-use super::route::{PrTab, Route};
+use routes::{bootstrap_and_fetch, fetch_route, fetch_search};
+
+use super::config::write_private;
+use super::route::Route;
 use super::updater::{
     AvailableUpdate, InstallStage, UpdateState, UpdaterConfig, check_for_update,
     download_verify_and_swap, map_check_outcome, relaunch_app_bundle, running_app_bundle_path,
 };
 
-const EVENTS_DASHBOARD_LIMIT: usize = 200;
-const EVENTS_FEED_LIMIT: usize = 100;
-const COMMITS_PAGE_SIZE: usize = 50;
-const PR_CHECKS_PREFETCH_LIMIT: usize = 30;
-const TICK_DEBOUNCE: Duration = Duration::from_millis(300);
 const SEARCH_DEBOUNCE: Duration = Duration::from_millis(200);
 
 /// High-level notification emitted from the background Tokio runtime to the UI shell.
@@ -34,6 +35,45 @@ pub enum BackendEvent {
     PromoteProgress(PromotionStep),
     UpdateStateChanged(UpdateState),
     UpdateReadyToRelaunch,
+}
+
+#[derive(Clone, Default)]
+struct Shown {
+    route: Arc<Mutex<Option<Route>>>,
+    loads: RunningLoads,
+    saved_path: Option<PathBuf>,
+}
+
+impl Shown {
+    fn show(&self, route: &Route) {
+        *self.route.lock().unwrap_or_else(PoisonError::into_inner) = Some(route.clone());
+    }
+
+    fn route(&self) -> Route {
+        self.route
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+            .unwrap_or(Route::Repos)
+    }
+
+    fn restore(&self, store: &AnvilStore) {
+        let Some(path) = &self.saved_path else { return };
+        if let Ok(raw) = std::fs::read_to_string(path)
+            && !store.restore(&raw)
+        {
+            std::fs::remove_file(path).ok();
+        }
+    }
+
+    fn keep(&self, store: &AnvilStore) {
+        if let Some(path) = &self.saved_path
+            && !store.read_state(|s| s.repos_saved)
+            && let Some(raw) = store.save()
+        {
+            write_private(path, &raw).ok();
+        }
+    }
 }
 
 #[must_use = "dropping the handle detaches the request without reporting its result"]
@@ -61,13 +101,17 @@ pub struct DesktopBackend {
     runtime: Arc<Runtime>,
     store: Mutex<AnvilStore>,
     stream_cancel: Mutex<watch::Sender<bool>>,
+    shown: Shown,
     search_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
     event_tx: mpsc::UnboundedSender<BackendEvent>,
     event_rx: Mutex<Option<mpsc::UnboundedReceiver<BackendEvent>>>,
 }
 
 impl DesktopBackend {
-    pub(crate) fn connect(config: ClientConfig) -> Result<Self, ClientError> {
+    pub(crate) fn connect(
+        config: ClientConfig,
+        saved_path: Option<PathBuf>,
+    ) -> Result<Self, ClientError> {
         let client = AnvilClient::new(config)?;
         let runtime = Arc::new(
             Builder::new_multi_thread()
@@ -81,11 +125,17 @@ impl DesktopBackend {
         );
         let store = AnvilStore::new(client);
         let (event_tx, event_rx) = mpsc::unbounded_channel();
-        let cancel_tx = spawn_store_watchers(&runtime, &store, &event_tx);
+        let shown = Shown {
+            saved_path,
+            ..Shown::default()
+        };
+        shown.restore(&store);
+        let cancel_tx = spawn_store_watchers(&runtime, &store, &event_tx, &shown);
         Ok(Self {
             runtime,
             store: Mutex::new(store),
             stream_cancel: Mutex::new(cancel_tx),
+            shown,
             search_task: Mutex::new(None),
             event_tx,
             event_rx: Mutex::new(Some(event_rx)),
@@ -140,9 +190,13 @@ impl DesktopBackend {
         let previous = self.store();
         if previous.client().base_url() == next_store.client().base_url() {
             let known = previous.read_state(|s| s.capabilities.clone());
-            next_store.dispatch(Action::CapabilitiesDetected(known));
+            if known != Capabilities::default() {
+                next_store.dispatch(Action::CapabilitiesDetected(known));
+            }
         }
-        let next_cancel = spawn_store_watchers(&self.runtime, &next_store, &self.event_tx);
+        self.shown.restore(&next_store);
+        let next_cancel =
+            spawn_store_watchers(&self.runtime, &next_store, &self.event_tx, &self.shown);
         self.cancel_pending_search();
         {
             let mut old_cancel = self
@@ -158,6 +212,8 @@ impl DesktopBackend {
     }
 
     pub(crate) fn bootstrap(&self, route: &Route) {
+        self.shown.show(route);
+        let shown = self.shown.clone();
         let store = self.store();
         let route = route.clone();
         let cancel_rx = self
@@ -169,15 +225,19 @@ impl DesktopBackend {
         self.spawn(async move {
             bootstrap_and_fetch(&store, &route).await;
             if !*cancel_rx.borrow() {
+                shown.keep(&store);
                 event_tx.send(BackendEvent::CapabilitiesReady).ok();
             }
         });
     }
 
     pub(crate) fn ensure_route_data(&self, route: &Route) {
+        self.shown.show(route);
+        let load = self.shown.loads.begin();
         let store = self.store();
         let route = route.clone();
         self.spawn(async move {
+            let _load = load;
             fetch_route(&store, &route).await;
         });
     }
@@ -421,23 +481,16 @@ impl Drop for DesktopBackend {
     }
 }
 
-fn needs_fetch<T>(slot: &Loadable<T>) -> bool {
-    (slot.data.is_none() || slot.stale) && !slot.loading
-}
-
-fn needs_initial<T>(slot: &Loadable<T>) -> bool {
-    slot.data.is_none() && !slot.loading
-}
-
 fn spawn_store_watchers(
     runtime: &Runtime,
     store: &AnvilStore,
     event_tx: &mpsc::UnboundedSender<BackendEvent>,
+    shown: &Shown,
 ) -> watch::Sender<bool> {
     let (cancel_tx, cancel_rx) = watch::channel(false);
     spawn_revision_watcher(runtime, store, cancel_rx.clone(), event_tx.clone());
-    let tick_tx = spawn_tick_debouncer(runtime, cancel_rx.clone(), event_tx.clone());
-    spawn_sse_loop(runtime, store.clone(), cancel_rx, tick_tx);
+    spawn_code_recheck(runtime, store.clone(), cancel_rx.clone(), shown.clone());
+    spawn_sse_loop(runtime, store.clone(), cancel_rx, event_tx, shown);
     cancel_tx
 }
 
@@ -470,436 +523,81 @@ fn spawn_revision_watcher(
     });
 }
 
-fn spawn_tick_debouncer(
+fn spawn_code_recheck(
     runtime: &Runtime,
+    store: AnvilStore,
     mut cancel: watch::Receiver<bool>,
-    event_tx: mpsc::UnboundedSender<BackendEvent>,
-) -> mpsc::UnboundedSender<()> {
-    let (tick_tx, mut tick_rx) = mpsc::unbounded_channel::<()>();
+    shown: Shown,
+) {
+    let mut open = store.open_checks();
     runtime.spawn(async move {
-        loop {
-            tokio::select! {
-                changed = cancel.changed() => {
-                    if changed.is_err() || *cancel.borrow() { break; }
-                }
-                msg = tick_rx.recv() => {
-                    if msg.is_none() { break; }
-                    if tokio::time::timeout(TICK_DEBOUNCE, cancel.changed()).await.is_ok() {
-                        break;
-                    }
-                    while tick_rx.try_recv().is_ok() {}
-                    event_tx.send(BackendEvent::StreamTick).ok();
-                }
+        let recheck = async {
+            let mut attempt = 0_u32;
+            while open.changed().await.is_ok() {
+                store.client().recheck_pause(attempt).await;
+                let load = shown.loads.begin();
+                fetch_route(&store, &shown.route()).await;
+                drop(load);
+                attempt = match open.has_changed() {
+                    Ok(true) => attempt.saturating_add(1),
+                    _ => 0,
+                };
             }
+        };
+        tokio::select! {
+            () = recheck => {}
+            _ = cancel.wait_for(|stopped| *stopped) => {}
         }
     });
-    tick_tx
 }
 
 fn spawn_sse_loop(
     runtime: &Runtime,
     store: AnvilStore,
     cancel_rx: watch::Receiver<bool>,
-    tick_tx: mpsc::UnboundedSender<()>,
+    event_tx: &mpsc::UnboundedSender<BackendEvent>,
+    shown: &Shown,
 ) {
+    let live = LiveRefresh::default();
+    let (handle, event_tx, shown) = (runtime.handle().clone(), event_tx.clone(), shown.clone());
     runtime.spawn(async move {
         let mut saw_connect = false;
-        drop(
-            store
-                .run_stream(
-                    cancel_rx,
-                    |_| {},
-                    move |update| match update {
-                        StreamUpdate::Init => {
-                            if saw_connect {
-                                tick_tx.send(()).ok();
-                            }
-                            saw_connect = true;
-                        }
-                        StreamUpdate::Tick => {
-                            tick_tx.send(()).ok();
-                        }
-                        StreamUpdate::Unknown { .. } => {}
-                    },
-                )
-                .await,
-        );
+        let refresh_store = store.clone();
+        let cancelled = cancel_rx.clone();
+        let on_update = move |update| {
+            let refresh = match update {
+                StreamUpdate::Init => std::mem::replace(&mut saw_connect, true),
+                StreamUpdate::Tick => true,
+                StreamUpdate::Unknown { .. } => false,
+            };
+            if !refresh {
+                return;
+            }
+            let (live, store, cancelled) = (live.clone(), refresh_store.clone(), cancelled.clone());
+            let (event_tx, shown) = (event_tx.clone(), shown.clone());
+            handle.spawn(async move {
+                live.run(|| refresh_shown(&store, &cancelled, &event_tx, &shown))
+                    .await;
+            });
+        };
+        drop(store.run_stream(cancel_rx, |_| {}, on_update).await);
     });
 }
 
-async fn bootstrap_and_fetch(store: &AnvilStore, route: &Route) {
-    store.refresh_repos().await.ok();
-    store.detect_capabilities().await;
-    fetch_route_after_repos(store, route).await;
-}
-
-async fn fetch_route(store: &AnvilStore, route: &Route) {
-    ensure_repos_loaded(store).await;
-    fetch_route_after_repos(store, route).await;
-}
-
-async fn fetch_route_after_repos(store: &AnvilStore, route: &Route) {
-    if let Some(repo) = route.repo() {
-        store.dispatch(Action::SelectRepo(Some(repo.to_owned())));
-        ensure_repo_stats_strip(store, repo).await;
-    } else {
-        store.dispatch(Action::SelectRepo(None));
-    }
-    match route {
-        Route::Repos => ensure_events(store, None, EVENTS_DASHBOARD_LIMIT).await,
-        Route::Events => ensure_events(store, None, EVENTS_FEED_LIMIT).await,
-        Route::Tree { repo, rest } => fetch_tree(store, repo, rest.as_deref()).await,
-        Route::Blob { repo, rest, .. } => fetch_blob(store, repo, rest).await,
-        Route::Commits {
-            repo,
-            git_ref,
-            skip,
-        } => fetch_commits(store, repo, git_ref.as_deref(), *skip).await,
-        Route::Commit { repo, sha } => fetch_commit(store, repo, sha).await,
-        Route::Compare {
-            repo,
-            base,
-            head,
-            three_dot,
-        } => fetch_compare(store, repo, base, head, *three_dot).await,
-        Route::Branches { repo } => fetch_branches(store, repo).await,
-        Route::Prs { repo, all } => fetch_prs(store, repo, !*all).await,
-        Route::PrDetail {
-            repo, number, tab, ..
-        } => fetch_pr_detail(store, repo, *number, *tab).await,
-        Route::Issues { repo, all } => fetch_issues(store, repo, !*all).await,
-        Route::IssueNew { .. } => {}
-        Route::IssueDetail { repo, number } => fetch_issue_detail(store, repo, *number).await,
-        Route::Search { repo, query } => fetch_search(store, repo.as_deref(), query).await,
-        Route::Stats { repo, git_ref } => fetch_stats(store, repo, git_ref.as_deref()).await,
-        Route::Settings { repo } => fetch_settings(store, repo).await,
-    }
-}
-
-async fn ensure_repos_loaded(store: &AnvilStore) {
-    if store.read_state(|s| needs_fetch(&s.repos)) {
-        store.refresh_repos().await.ok();
-    }
-}
-
-async fn ensure_repo_stats_strip(store: &AnvilStore, repo: &str) {
-    let (has_stats, default_ref) = store.read_state(|s| {
-        let def = super::controller::stats_ref(s, repo, None).map(str::to_owned);
-        (s.capabilities.supports_stats(), def)
-    });
-    if !has_stats {
+async fn refresh_shown(
+    store: &AnvilStore,
+    cancelled: &watch::Receiver<bool>,
+    event_tx: &mpsc::UnboundedSender<BackendEvent>,
+    shown: &Shown,
+) {
+    shown.loads.idle().await;
+    if *cancelled.borrow() {
         return;
     }
-    let Some(ref_name) = default_ref else {
-        return;
-    };
-    let needs = store.read_state(|s| {
-        s.repo(repo)
-            .and_then(|r| r.stats.get(&ref_name))
-            .is_none_or(needs_fetch)
-    });
-    if needs {
-        store.load_stats(repo, Some(&ref_name)).await.ok();
+    event_tx.send(BackendEvent::StreamTick).ok();
+    let route = shown.route();
+    fetch_route(store, &route).await;
+    if !*cancelled.borrow() {
+        shown.keep(store);
     }
-}
-
-async fn ensure_events(store: &AnvilStore, repo: Option<&str>, limit: usize) {
-    let key = EventsKey {
-        repo: repo.map(str::to_owned),
-        limit,
-    };
-    let needs = store.read_state(|s| s.events.get(&key).is_none_or(needs_fetch));
-    if needs {
-        store.refresh_events(repo, limit).await.ok();
-    }
-}
-
-async fn fetch_tree(store: &AnvilStore, repo: &str, rest: Option<&str>) {
-    let resolved = rest
-        .map(str::to_owned)
-        .or_else(|| resolve_default_branch(store, repo));
-    let Some(key) = resolved else { return };
-    let needs = store.read_state(|s| {
-        s.capabilities.supports_browse()
-            && s.repo(repo)
-                .and_then(|r| r.trees.get(&key))
-                .is_none_or(needs_fetch)
-    });
-    if needs {
-        store.load_tree(repo, &key).await.ok();
-    }
-}
-
-async fn fetch_blob(store: &AnvilStore, repo: &str, rest: &str) {
-    let needs = store.read_state(|s| {
-        s.capabilities.supports_browse()
-            && s.repo(repo)
-                .and_then(|r| r.blobs.get(rest))
-                .is_none_or(needs_fetch)
-    });
-    if needs {
-        store.load_blob(repo, rest).await.ok();
-    }
-}
-
-async fn fetch_commits(store: &AnvilStore, repo: &str, git_ref: Option<&str>, skip: usize) {
-    let resolved = git_ref
-        .map(str::to_owned)
-        .or_else(|| resolve_default_branch(store, repo));
-    let Some(ref_name) = resolved else { return };
-    let key = CommitLogKey {
-        git_ref: ref_name.clone(),
-        skip,
-        limit: COMMITS_PAGE_SIZE,
-    };
-    let needs = store.read_state(|s| {
-        s.capabilities.supports_browse()
-            && s.repo(repo)
-                .and_then(|r| r.commits.get(&key))
-                .is_none_or(needs_fetch)
-    });
-    if needs {
-        store
-            .load_commits(repo, &ref_name, skip, COMMITS_PAGE_SIZE)
-            .await
-            .ok();
-    }
-}
-
-async fn fetch_commit(store: &AnvilStore, repo: &str, sha: &str) {
-    let needs = store.read_state(|s| {
-        s.capabilities.supports_browse()
-            && s.repo(repo)
-                .and_then(|r| r.commit_details.get(sha))
-                .is_none_or(needs_initial)
-    });
-    if needs {
-        store.load_commit(repo, sha).await.ok();
-    }
-}
-
-async fn fetch_compare(store: &AnvilStore, repo: &str, base: &str, head: &str, three_dot: bool) {
-    let sep = if three_dot { "..." } else { ".." };
-    let key = format!("{base}{sep}{head}");
-    let needs_cmp = store.read_state(|s| {
-        s.capabilities.supports_browse()
-            && s.repo(repo)
-                .and_then(|r| r.compares.get(&key))
-                .is_none_or(needs_fetch)
-    });
-    if needs_cmp {
-        store.load_compare(repo, base, head, three_dot).await.ok();
-    }
-    fetch_prs(store, repo, true).await;
-    let head_sha = store.read_state(|s| {
-        s.repo(repo)
-            .and_then(|r| r.compares.get(&key))
-            .and_then(|c| c.data.as_ref())
-            .map(|c| c.head_sha.clone())
-    });
-    if let Some(sha) = head_sha {
-        ensure_checks(store, repo, &sha).await;
-    }
-}
-
-async fn fetch_branches(store: &AnvilStore, repo: &str) {
-    let needs = store.read_state(|s| {
-        s.capabilities.supports_browse() && s.repo(repo).is_none_or(|r| needs_fetch(&r.branches))
-    });
-    if needs {
-        store.load_branches(repo).await.ok();
-    }
-}
-
-async fn fetch_prs(store: &AnvilStore, repo: &str, open_only: bool) {
-    store.dispatch(Action::SetPrsFilter {
-        repo: repo.to_owned(),
-        open_only,
-    });
-    let needs = store.read_state(|s| {
-        s.repo(repo)
-            .map(|r| r.prs.get(open_only))
-            .is_none_or(needs_fetch)
-    });
-    if needs {
-        store.load_prs(repo, open_only).await.ok();
-    }
-    let shas: Vec<String> = store.read_state(|s| {
-        s.repo(repo)
-            .and_then(|r| r.prs.get(open_only).data.as_ref())
-            .map_or_default(|list| {
-                list.iter()
-                    .take(PR_CHECKS_PREFETCH_LIMIT)
-                    .filter(|p| p.state == "open")
-                    .map(|p| p.head_sha.clone())
-                    .collect()
-            })
-    });
-    for sha in shas {
-        ensure_checks(store, repo, &sha).await;
-    }
-}
-
-async fn fetch_pr_detail(store: &AnvilStore, repo: &str, number: u64, tab: PrTab) {
-    let needs_pr = store.read_state(|s| {
-        s.repo(repo)
-            .and_then(|r| r.pr_details.get(&number))
-            .is_none_or(|d| needs_fetch(&d.pr))
-    });
-    if needs_pr {
-        store.load_pr(repo, number).await.ok();
-    }
-    let pr_meta = store.read_state(|s| {
-        s.repo(repo)
-            .and_then(|r| r.pr_details.get(&number))
-            .and_then(|d| d.pr.data.as_ref())
-            .map(|p| (p.head_sha.clone(), p.issue))
-    });
-    let Some((sha, linked_issue)) = pr_meta else {
-        return;
-    };
-    ensure_checks(store, repo, &sha).await;
-    if tab != PrTab::Checks {
-        let needs_comments = store.read_state(|s| {
-            s.repo(repo)
-                .and_then(|r| r.pr_details.get(&number))
-                .is_none_or(|d| needs_fetch(&d.comments))
-        });
-        if needs_comments {
-            store.load_pr_comments(repo, number).await.ok();
-        }
-    }
-    if tab == PrTab::Files {
-        let needs_diff = store.read_state(|s| {
-            s.repo(repo)
-                .and_then(|r| r.pr_details.get(&number))
-                .is_none_or(|d| needs_fetch(&d.diff_raw))
-        });
-        if needs_diff {
-            store.load_pr_diff(repo, number).await.ok();
-        }
-    } else if tab == PrTab::Conversation {
-        ensure_events(store, Some(repo), anvil_client::PR_TIMELINE_EVENT_LIMIT).await;
-        if let Some(issue_num) = linked_issue {
-            ensure_issue_comments(store, repo, issue_num).await;
-        }
-    }
-}
-
-async fn fetch_issues(store: &AnvilStore, repo: &str, open_only: bool) {
-    store.dispatch(Action::SetIssuesFilter {
-        repo: repo.to_owned(),
-        open_only,
-    });
-    let needs = store.read_state(|s| {
-        s.repo(repo)
-            .map(|r| r.issues.get(open_only))
-            .is_none_or(needs_fetch)
-    });
-    if needs {
-        store.load_issues(repo, open_only).await.ok();
-    }
-}
-
-async fn fetch_issue_detail(store: &AnvilStore, repo: &str, number: u64) {
-    let needs_issue = store.read_state(|s| {
-        s.repo(repo)
-            .and_then(|r| r.issue_details.get(&number))
-            .is_none_or(|d| needs_fetch(&d.issue))
-    });
-    if needs_issue {
-        store.load_issue(repo, number).await.ok();
-    }
-    ensure_issue_comments(store, repo, number).await;
-}
-
-async fn ensure_issue_comments(store: &AnvilStore, repo: &str, number: u64) {
-    let needs = store.read_state(|s| {
-        s.repo(repo)
-            .and_then(|r| r.issue_details.get(&number))
-            .is_none_or(|d| needs_fetch(&d.comments))
-    });
-    if needs {
-        store.load_issue_comments(repo, number).await.ok();
-    }
-}
-
-async fn ensure_checks(store: &AnvilStore, repo: &str, sha: &str) {
-    if sha.is_empty() {
-        return;
-    }
-    let needs = store.read_state(|s| {
-        s.repo(repo)
-            .and_then(|r| r.checks.get(sha))
-            .is_none_or(needs_fetch)
-    });
-    if needs {
-        store.load_checks(repo, sha).await.ok();
-    }
-}
-
-async fn fetch_search(store: &AnvilStore, repo: Option<&str>, query: &str) {
-    let trimmed = query.trim();
-    if trimmed.is_empty() {
-        return;
-    }
-    let key = SearchKey {
-        repo: repo.map(str::to_owned),
-        query: trimmed.to_owned(),
-        git_ref: None,
-        limit: None,
-    };
-    let needs = store.read_state(|s| s.searches.get(&key).is_none_or(needs_fetch));
-    if !needs {
-        return;
-    }
-    if let Some(repo_name) = repo {
-        store.search_repo(repo_name, trimmed, None, None).await.ok();
-    } else {
-        store.search_all(trimmed, None).await.ok();
-    }
-}
-
-async fn fetch_stats(store: &AnvilStore, repo: &str, git_ref: Option<&str>) {
-    let resolved =
-        store.read_state(|s| super::controller::stats_ref(s, repo, git_ref).map(str::to_owned));
-    let key = resolved.as_deref().unwrap_or("");
-    let needs = store.read_state(|s| {
-        s.capabilities.supports_stats()
-            && s.repo(repo)
-                .and_then(|r| r.stats.get(key))
-                .is_none_or(needs_fetch)
-    });
-    if needs {
-        store.load_stats(repo, resolved.as_deref()).await.ok();
-    }
-    let commit = store.read_state(|s| {
-        s.repo(repo)
-            .and_then(|r| r.stats.get(key))
-            .and_then(|e| e.data.as_ref())
-            .map(|r| r.stats.commit.clone())
-    });
-    if let Some(sha) = commit {
-        ensure_checks(store, repo, &sha).await;
-    }
-}
-
-async fn fetch_settings(store: &AnvilStore, repo: &str) {
-    let needs = store.read_state(|s| {
-        s.capabilities.supports_protection()
-            && s.repo(repo).is_none_or(|r| needs_fetch(&r.protection))
-    });
-    if needs {
-        store.load_protection(repo).await.ok();
-    }
-}
-
-fn resolve_default_branch(store: &AnvilStore, repo: &str) -> Option<String> {
-    store.read_state(|s| {
-        s.repos
-            .data
-            .as_deref()
-            .and_then(|list| list.iter().find(|r| r.name == repo))
-            .map(|r| r.default_branch.clone())
-    })
 }

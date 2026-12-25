@@ -168,9 +168,13 @@ public struct StatsView: View {
         }
         .background(palette.bg)
         .refreshable { await load() }
-        .task(id: "\(repo):\(activeRef ?? ""):\(store.liveRefreshToken):\(store.capabilities.supportsStats)") {
-            await load()
-        }
+        .liveLoad(store, id: "\(repo):\(activeRef ?? ""):\(store.capabilities.supportsStats)",
+                  load: load, refresh: refresh)
+    }
+
+    private func refresh() async {
+        if errorMessage == nil, let report, await !store.statsChanged(repo: repo, report: report) { return }
+        await load()
     }
 
     @ViewBuilder
@@ -342,12 +346,16 @@ public struct StatsView: View {
 
     private func load() async {
         guard store.capabilities.supportsStats else { return }
+        let ref = activeRef
         isLoading = true
         errorMessage = nil
         defer { isLoading = false }
         do {
-            report = try await store.getStats(repo: repo, gitRef: activeRef)
+            let loaded = try await store.getStats(repo: repo, gitRef: ref)
+            guard ref == activeRef else { return }
+            report = loaded
         } catch {
+            guard ref == activeRef else { return }
             errorMessage = AnvilFormatter.errorMessage(error)
         }
     }

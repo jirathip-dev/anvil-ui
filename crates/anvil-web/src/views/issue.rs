@@ -119,8 +119,7 @@ pub fn IssueDetailView(repo: String, number: u64) -> impl IntoView {
         draft_key: StoredValue::new(draft_key),
     };
 
-    let data = LocalResource::new(move || {
-        let _tick = ctx.tick.get();
+    let data = ctx.live_resource(move || {
         let client = ctx.client();
         let r = repo_stored.get_value();
         async move {

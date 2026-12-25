@@ -99,7 +99,7 @@ Two deliberate differences from drover-ui:
 
 **Code & file search** (needs anvil #13 and browse). `/`, ⌘/Ctrl+K or the header `[/]` opens a modal: one input, then `files` (matching paths) and `code` (grouped by file, `line  text`, query marked). Inside a repo it calls `GET /repos/{r}/search?q=`; outside one, `GET /search?q=` and each row shows its repo. Input is debounced (pref `searchDelay`, 200 ms). `↓`/`↑` move between input and results, `Enter` opens the first result, and a result opens `/{repo}/blob/{ref}/{path}#L{n}` with that line highlighted. The modal shows the first 8 files and 20 lines; the last row opens the full results page `/{repo}/search?q=` (or `/?view=search&q=`). On a phone the modal drops from the top so the keyboard doesn't cover it.
 
-**Live updates.** `/stream` `tick` → refetch the current view (debounced 300ms), keep scroll and composer text. Header dot shows connection state.
+**Live updates.** `/stream` `tick` → refetch the current view (ticks within 500ms share one refresh), keep scroll and composer text. Code screens load again only when their branch moved. Header dot shows connection state.
 
 **Markdown & escaping.** A small in-repo renderer for a safe subset: paragraphs, headings, lists, task lists, code spans/fences, blockquotes, links, `#123` and sha autolinks. Every input string is escaped first (`esc()` same as drover-ui: `& < > " '`); raw HTML is never passed through, and an `<img>` tag is read only for `src`, `alt`, `width` and `height`; link `href` allowed only for `http:`, `https:`, `mailto:` and same-origin relative paths. Diff and blob text are only ever escaped, never parsed.
 
@@ -140,7 +140,7 @@ Ignored while Alt/Ctrl/Meta held (except Ctrl/⌘+Enter); while typing only `Esc
 - **Protection is hardcoded to `main`/`master`**, not `default_branch`; the UI mirrors the server rule exactly so it never disagrees, but repos with another default branch are unprotected.
 - **Not-found is `400`**, so the UI cannot tell "missing endpoint" from "bad input"; feature detection needs a capabilities field or real 404s.
 - **Large diffs** in one `{diff}` string: rendering cost on phone. Mitigated by collapsed large files and lazy rendering per file.
-- **Stream ticks carry no payload**: every write refetches the current view; fine locally, noisy at scale.
+- **Stream ticks carry no payload**: a write refetches the current list, and code screens ask for one commit to see if their branch moved.
 - **Markdown subset** will not match GitHub exactly; unsupported syntax shows as escaped text (safe, not pretty).
 
 ## 6. Open questions (one at a time, blocking first)

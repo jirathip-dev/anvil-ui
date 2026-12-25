@@ -98,9 +98,9 @@ struct HapticsTests {
         await store.connect()
         let before = store.liveRefreshToken
         mock.emitStreamUpdate(.tick)
+        #expect(await waitUntil { store.liveRefreshToken > before })
         mock.emitStreamEnd(FfiError.Local(message: "connection reset"))
         while store.connectionState != .offline { await Task.yield() }
-        #expect(store.liveRefreshToken > before)
         mock.listReposError = FfiError.Local(message: "connection reset")
         await store.refreshTopLevel()
         #expect(store.lastError != nil)

@@ -1,5 +1,7 @@
 mod browse;
 
+use std::collections::HashMap;
+
 pub use browse::{
     FfiBaseline, FfiBlob, FfiBranch, FfiChecksSummary, FfiCommitDetail, FfiCommitLog,
     FfiCommitSummary, FfiCompare, FfiDiffFile, FfiDiffFileStatus, FfiDiffHunk, FfiDiffLine,
@@ -11,8 +13,8 @@ pub use browse::{
 
 use anvil_client::{
     AppState, BranchProtection, Capabilities, CheckClass, CheckRun, CheckSummary, ConnectionState,
-    DiffSide, ForgeEvent, Health, Issue, IssueComment, LineAnchor, MirrorPushResult, PromotionPair,
-    PromotionStep, PullRequest, RepoInfo, StreamUpdate,
+    DiffSide, ForgeEvent, Health, Issue, IssueComment, LineAnchor, MirrorPushResult, Moved,
+    PromotionPair, PromotionStep, PullRequest, RepoInfo, StreamUpdate,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -30,6 +32,24 @@ impl From<Health> for FfiHealth {
             service: v.service,
             version: v.version,
             features: v.features,
+        }
+    }
+}
+
+/// Answer to whether the code on screen is still what its branch holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiMoved {
+    No,
+    Yes,
+    Unknown,
+}
+
+impl From<Moved> for FfiMoved {
+    fn from(v: Moved) -> Self {
+        match v {
+            Moved::No => Self::No,
+            Moved::Yes => Self::Yes,
+            Moved::Unknown => Self::Unknown,
         }
     }
 }
@@ -486,6 +506,10 @@ pub struct FfiAppSnapshot {
     pub selected_repo: Option<String>,
     pub repos: Vec<FfiRepoInfo>,
     pub repos_meta: FfiLoadMeta,
+    /// True while `repos` is the list an earlier start saved.
+    pub repos_saved: bool,
+    /// Newest event timestamp per repository.
+    pub repo_activity: HashMap<String, i64>,
     pub events: Vec<FfiForgeEvent>,
     pub events_meta: FfiLoadMeta,
     pub last_error: Option<String>,
@@ -533,6 +557,8 @@ impl From<&AppState> for FfiAppSnapshot {
                 stale: s.repos.stale,
                 error: s.repos.error.clone(),
             },
+            repos_saved: s.repos_saved,
+            repo_activity: s.repo_activity().into_iter().collect(),
             events,
             events_meta,
             last_error: s.last_error.clone(),

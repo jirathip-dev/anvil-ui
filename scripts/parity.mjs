@@ -48,17 +48,35 @@ export function checkAdapters(source=read) {
     assert(syntax.includes("case ."+role+": "+apple),"iOS "+kind);
   }
   needs(gpui+"meta.rs",/stats_slot\(state, repo, git_ref\)/);
-  needs("crates/anvil-desktop/src/model/backend.rs",/stats_ref\(s, repo, git_ref\)/);
+  needs("crates/anvil-desktop/src/model/backend/routes.rs",/stats_ref\(s, repo, git_ref\)/,/\.confirm_code\(/,/PR_TIMELINE_EVENT_LIMIT/);
   needs(gpui+"style.rs",/presentation::INLINE_SPACE/,/presentation::ROW_SPACE/);
   needs(gpui+"sheets.rs",/presentation::SHEET_SPACE/,/PullEditor/);
   needs(gpui+"prs.rs",/check_active\(/,/\.display_state\(\)/,/check_note\(/,/check_warning\(/,/pr_timeline_entries\(/,/open_pull_editor\(/,/render_pr_checks/,/ChecksView::of\(/);
   needs(gpui+"pr_editor.rs",/pr_create_request\(/,/pr_edit_request\(/,/\.create_pr\(/,/\.update_pr\(/);
   needs("crates/anvil-desktop/src/model/pulls.rs",/CreatePrRequest::from_fields\(/,/UpdatePrRequest::from_edits\(/,
         /::pr_timeline\(/,/PR_TIMELINE_EVENT_LIMIT/,/effective_server_url\(\)/);
-  needs("crates/anvil-desktop/src/model/backend.rs",/PR_TIMELINE_EVENT_LIMIT/,/self\.runtime\.spawn\(fut\)/);
+  needs("crates/anvil-desktop/src/model/backend.rs",/self\.runtime\.spawn\(fut\)/);
   needs(web+"views/pr_new.rs",/CreatePrRequest::from_fields\(/,/\.create_pr\(/);
   needs(web+"views/pr.rs",/can_request_merge\(/,/\.display_state\(\)/,/check_note\(/,/check_warning\(/,/\bpr_timeline\(/,/Working runs=/,/\.update_pr\(/,/UpdatePrRequest::from_edits\(/,/PR_TIMELINE_EVENT_LIMIT/);
   needs(web+"views/code.rs",/render_source\(/);
+  needs(web+"live.rs",/live\.run\(/,/\.idle\(\)/,/SavedServer::decode\(/,/\.until_known\(/,/\.follow_branches\(/);
+  for(const [view,times] of [["code",1],["commits",1],["stats",2]]){
+    assert.equal(src(web+"views/"+view+".rs").match(/\.follow_default\(/g)?.length,times,"web "+view+" must follow the live default branch");
+  }
+  needs(web+"views/repos.rs",/SAVED_LIST_NOTE/);
+  needs(web+"views/stats.rs",/\.stats_changed\(/);
+  needs("crates/anvil-desktop/src/model/backend.rs",/live\.run\(/,/loads\.idle\(\)/,/store\.restore\(/,/\.open_checks\(\)/,/\.recheck_pause\(/);
+  needs(gpui+"repos.rs",/SAVED_LIST_NOTE/);
+  needs(ffi+"lib.rs",/SAVED_LIST_NOTE/);
+  needs(swift+"Store/AnvilAppStore.swift",/liveRefresh\.request\(\)/,/liveRefresh\.finish\(\)/,/\.restore\(saved:/,/case \.unknown: await client\.recheckPause\(/);
+  needs(swift+"Views/ReposView.swift",/savedListNote\(\)/);
+  needs(swift+"Views/StatsView.swift",/\.statsChanged\(/);
+  for(const [view,times] of [["CodeBrowserView",2],["CommitsView",1],["BranchesCompareView",2]]){
+    assert.equal(src(swift+"Views/"+view+".swift").match(/\.hasMoved\(/g)?.length,times,view+" must reload only when its branch moved");
+  }
+  for(const [view,times] of [["code",2],["commits",3],["stats",1]]){
+    assert.equal(src(web+"views/"+view+".rs").match(/\.has_moved\(/g)?.length,times,"web "+view+" must reload only when its branch moved");
+  }
   for(const [view,file] of [[web+"views/code.rs",/MdSource::File/g],[gpui+"code.rs",/MdSource::File/g],[swift+"Views/CodeBrowserView.swift",/source: \.file/g]]){
     assert.equal(src(view).match(file)?.length,2,view+" must render the README and Markdown files as files");
   }

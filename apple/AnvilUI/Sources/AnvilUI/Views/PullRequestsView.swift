@@ -85,9 +85,7 @@ public struct PullRequestsView: View {
         }
         .background(palette.bg)
         .refreshable { await load() }
-        .task(id: "\(repo):\(openOnly):\(store.liveRefreshToken)") {
-            await load()
-        }
+        .liveLoad(store, id: "\(repo):\(openOnly)", load: load)
         .sheet(isPresented: $showNewPR) {
             NewPullRequestSheet(store: store, repo: repo) { created in
                 Task { await load() }

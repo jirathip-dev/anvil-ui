@@ -54,7 +54,7 @@ web-sys = { workspace = true, features = [
 [dev-dependencies]
 axum.workspace = true
 futures-util.workspace = true
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "test-util", "time"] }
 
 [lints]
 workspace = true

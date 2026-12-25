@@ -87,7 +87,7 @@ async fn fetch_search_payload(
         return Ok(None);
     }
     let client = ctx.client();
-    let cached_repos = ctx.repos_cache.get_untracked();
+    let cached_repos = ctx.fresh_repos();
     if let Some(r) = scope_repo {
         let res = client.search_repo(&r, trimmed, None, Some(limit)).await?;
         let explicit_ref = (!res.git_ref.trim().is_empty()).then_some(res.git_ref);
@@ -110,7 +110,7 @@ async fn fetch_search_payload(
                 tokio::join!(client.search_all(trimmed, Some(limit)), client.list_repos());
             let map = if let Ok(repos) = repos_out {
                 let m = repo_refs_from_list(&repos);
-                ctx.repos_cache.set(Some(repos));
+                ctx.set_repos(repos);
                 m
             } else {
                 BTreeMap::new()
