@@ -84,3 +84,9 @@ Use [scripts/archive-ios-testflight.sh](../scripts/archive-ios-testflight.sh) an
   --bundle-id com.jirathip.anvil \
   --upload
 ```
+
+On a GitHub runner each archive makes Xcode create an "Apple Development: Created via API" certificate, because the
+runner's temporary keychain starts empty. An Apple account holds only a few of them, for all its apps together. When it
+ends, also after a failure, the script revokes the development certificate that is in its own keychain and was not in
+the account before the archive. If it cannot, it prints a warning and keeps the result of the build. A local run uses
+your own keychain and revokes nothing.

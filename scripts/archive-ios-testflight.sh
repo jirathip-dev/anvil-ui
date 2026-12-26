@@ -53,13 +53,76 @@ tmp="$(mktemp -d)"
 kc=""
 default_kc=""
 prev_kcs=()
+archiving=0
+certs_before="$tmp/certificates-before.json"
 log_file="$tmp/xcodebuild.log"
 touch "$log_file"
 
 explain_failure() {
-    if grep -qiE 'cloud signing permission|no signing certificate|not have permission' "$log_file"; then
+    # At the limit Xcode also reports missing certificates and profiles, which is only a result of it.
+    if grep -qi 'error: .*maximum number of certificates' "$log_file"; then
+        echo "error: The Apple account has no room for another certificate. Revoke old development certificates marked \"Created via API\" at https://developer.apple.com/account/resources/certificates/list, then rerun." >&2
+    elif grep -qiE 'cloud signing permission|no signing certificate|not have permission' "$log_file"; then
         echo "error: The App Store Connect API key cannot cloud-sign. Give the key the Admin role in App Store Connect -> Users and Access -> Integrations -> Team Keys." >&2
     fi
+}
+
+asc_api() {
+    curl -gsS --fail-with-body \
+        -H "Authorization: Bearer $asc_token" \
+        -H 'Content-Type: application/json' \
+        "https://api.appstoreconnect.apple.com/v1/$1" "${@:2}"
+}
+
+# Fails on a second page, because an incomplete list could make an older certificate look new.
+list_certificates() {
+    asc_api "certificates?limit=200&fields[certificates]=serialNumber,certificateType" --retry 3 --max-time 60 -o "$tmp/certificates.json" &&
+        jq -e 'if .links.next then error("more than one page of certificates") else
+            [.data[] | {id, type: .attributes.certificateType, serial: (.attributes.serialNumber // "" | ascii_upcase | sub("^0+"; ""))}] end' "$tmp/certificates.json"
+}
+
+# Xcode makes a development certificate for each archive, and its private key is lost with the temporary keychain.
+revoke_own_certificates() {
+    local line pem="" serial serials="" ids id
+    ((archiving)) && [[ -n "$kc" && -f "$kc" ]] || return 0
+    if [[ ! -s "$certs_before" ]]; then
+        echo "warning: The certificates in the Apple account could not be read before the archive, so this run revokes none. Look for a new development certificate marked \"Created via API\" at developer.apple.com." >&2
+        return 0
+    fi
+    # Read from a file, because a pipe into the loop would hide a failed lookup.
+    security find-certificate -a -c "Apple Development" -p "$kc" > "$tmp/own-certificates.pem" || return 1
+    while IFS= read -r line; do
+        pem+="$line"$'\n'
+        if [[ "$line" == "-----END CERTIFICATE-----" ]]; then
+            serial="$(openssl x509 -noout -serial <<< "$pem")" || return 1
+            serials+="${serial#serial=} "
+            pem=""
+        fi
+    done < "$tmp/own-certificates.pem"
+    if [[ -z "$serials" ]]; then
+        echo "==> No Apple Development certificate in this run's keychain, nothing to revoke"
+        return 0
+    fi
+    # The first token can expire during the build.
+    asc_token="$(swift "$root/scripts/asc-token.swift")" || return 1
+    list_certificates > "$tmp/certificates-after.json" || return 1
+    ids="$(jq -r --arg serials "$serials" --slurpfile before "$certs_before" '
+        ($serials | ascii_upcase | split(" ") | map(sub("^0+"; "")) | map(select(. != ""))) as $own
+        | .[]
+        | select(.type | IN("DEVELOPMENT", "IOS_DEVELOPMENT", "MAC_APP_DEVELOPMENT"))
+        | select(.serial | IN($own[]))
+        | select(.id as $id | .serial as $serial | $before[0] | any(.id == $id or .serial == $serial) | not)
+        | .id' "$tmp/certificates-after.json")" || return 1
+    if [[ -z "$ids" ]]; then
+        echo "==> The Apple account lists no new development certificate from this run, nothing to revoke"
+    fi
+    for id in $ids; do
+        if asc_api "certificates/$id" -X DELETE --retry 3 --max-time 60 >&2; then
+            echo "==> Revoked development certificate $id, made by this run"
+        else
+            echo "warning: Could not revoke development certificate $id, made by this run. Revoke it at developer.apple.com." >&2
+        fi
+    done
 }
 
 cleanup() {
@@ -67,6 +130,8 @@ cleanup() {
     if ((status != 0)); then
         explain_failure || true
     fi
+    revoke_own_certificates ||
+        echo "warning: Could not look up the development certificate this run made, so it was not revoked. Revoke it at developer.apple.com." >&2
     if [[ -n "$kc" && -f "$kc" ]]; then
         security delete-keychain "$kc" 2>/dev/null || true
     fi
@@ -119,12 +184,6 @@ if ((use_asc)); then
     fi
 
     asc_token="$(swift "$root/scripts/asc-token.swift")"
-    asc_api() {
-        curl -gsS --fail-with-body \
-            -H "Authorization: Bearer $asc_token" \
-            -H 'Content-Type: application/json' \
-            "https://api.appstoreconnect.apple.com/v1/$1" "${@:2}"
-    }
 
     if [[ -z "$team" ]]; then
         team="$(asc_api "bundleIds?filter[identifier]=$bundle_id&fields[bundleIds]=identifier,seedId" \
@@ -183,6 +242,11 @@ else
     xcode_args+=("CODE_SIGNING_ALLOWED=NO")
     echo "==> No --team / DEVELOPMENT_TEAM / ASC credentials specified; building unsigned archive"
 fi
+
+if [[ -n "$kc" ]]; then
+    list_certificates > "$certs_before" || rm -f "$certs_before"
+fi
+archiving=1
 
 echo "==> Archiving Anvil.app -> $archive_path"
 xcodebuild "${xcode_args[@]}" archive 2>&1 | tee -a "$log_file"
