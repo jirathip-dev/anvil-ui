@@ -218,11 +218,8 @@ public final class AnvilAppStore {
             )
             subscriptions.setState(stateSub)
 
-            if startLiveStream {
-                resumeLiveStream()
-            } else {
-                connectionState = .off
-            }
+            connectionState = .off
+            if startLiveStream { openLiveStream() }
 
             await refreshTopLevel()
         } catch {
@@ -257,7 +254,13 @@ public final class AnvilAppStore {
         connectionState = .off
     }
 
+    /// Opens the stream again; its first update refreshes the screens, which may have missed changes.
     public func resumeLiveStream() {
+        openLiveStream()
+        liveRefresh.onState(state: .offline)
+    }
+
+    private func openLiveStream() {
         guard let client else { return }
         isLiveStreamPaused = false
         liveStreamEnded = false
@@ -484,24 +487,20 @@ public final class AnvilAppStore {
 
     func handleConnectionState(_ state: FfiConnectionState, generation: UInt64) {
         guard generation == streamGeneration, !isLiveStreamPaused, !liveStreamEnded else { return }
+        liveRefresh.onState(state: state)
         connectionState = state
     }
 
     func handleStreamUpdate(_ update: FfiStreamUpdate, generation: UInt64) {
         guard generation == streamGeneration, !isLiveStreamPaused, !liveStreamEnded else { return }
-        switch update {
-        case .`init`, .tick:
-            guard liveRefresh.request() else { return }
-            streamRefreshTask = Task { @MainActor [weak self, liveRefresh] in
-                repeat {
-                    await liveRefresh.settle()
-                    guard !Task.isCancelled, let self else { return }
-                    announceRefresh()
-                    await loadLists(quietly: true)
-                } while liveRefresh.finish()
-            }
-        case .unknown:
-            break
+        guard liveRefresh.request(update: update) else { return }
+        streamRefreshTask = Task { @MainActor [weak self, liveRefresh] in
+            repeat {
+                await liveRefresh.settle()
+                guard !Task.isCancelled, let self else { return }
+                announceRefresh()
+                await loadLists(quietly: true)
+            } while liveRefresh.finish()
         }
     }
 
@@ -522,7 +521,7 @@ public final class AnvilAppStore {
 
     // MARK: - Thin FFI Action Pass-Throughs
 
-    private func requireClient() throws -> any AnvilFfiClientProtocol {
+    func requireClient() throws -> any AnvilFfiClientProtocol {
         guard let client else {
             throw FfiError.Local(message: "Not connected to an Anvil server.")
         }

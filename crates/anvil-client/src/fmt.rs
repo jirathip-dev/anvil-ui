@@ -209,7 +209,7 @@ pub fn describe_event(ev: &ForgeEvent) -> EventDescription {
             num.map_or_else(String::new, |n| format!("#{n}")),
             issue_route(&ev.repo, num),
         ),
-        "pr.opened" => event_desc(
+        "pr.opened" | "pr.closed" | "pr.reopened" => event_desc(
             format_num_tail(num, &format!("{} → {}", field("head"), field("base"))),
             pr_route(&ev.repo, num),
         ),

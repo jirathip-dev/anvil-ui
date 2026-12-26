@@ -2,18 +2,19 @@ use crate::components::{Icon, icon};
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use anvil_client::look::{Tone, checks_tone, pull_mark};
 use anvil_client::{
-    CheckClass, CheckRun, ClientError, DiffFile, ForgeEvent, IssueComment, LineAnchor, MdContext,
-    PrDiffCache, PrTab, PrTimelineEntry, PrTimelineKind, PullRequest, Route, UpdatePrRequest, ago,
+    CheckRun, ClientError, DiffFile, ForgeEvent, IssueComment, LineAnchor, MdContext, PrDiffCache,
+    PrTab, PrTimelineEntry, PrTimelineKind, PullRequest, Route, UpdatePrRequest, ago,
     classify_check_state, diff_totals, is_protected_base, pr_timeline, short_sha, sort_checks,
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
 use crate::components::{
-    DiffView, EditLifecycle, MarkdownView, MdComposer, StateTag, TitleBodyEditor,
-    render_comment_card,
+    DiffView, EditLifecycle, MarkdownView, MdComposer, TitleBodyEditor, render_comment_card,
 };
+use crate::marks::StateTag;
 use crate::state::{ActiveSheet, AppCtx};
 
 #[derive(Clone)]
@@ -101,31 +102,30 @@ pub fn pr_checks_tab_label(checks: &Result<Vec<CheckRun>, ClientError>) -> Strin
     }
 }
 
-/// Computes `(warn_style, message)` describing head-commit check evidence.
+/// Describes the evidence of the head commit's checks and its tone.
 #[must_use]
-pub fn pr_checks_evidence(checks: &Result<Vec<CheckRun>, ClientError>) -> (bool, String) {
+pub fn pr_checks_evidence(checks: &Result<Vec<CheckRun>, ClientError>) -> (Tone, String) {
     let runs = checks.as_deref().ok();
     let note = anvil_client::presentation::check_note(runs);
-    let warn = anvil_client::presentation::check_warning(runs);
-    match checks {
-        Err(err) => (warn, format!("{note} · {err}")),
-        Ok(_) => (warn, note),
-    }
+    let note = match checks {
+        Err(err) => format!("{note} · {err}"),
+        Ok(_) => note,
+    };
+    (checks_tone(runs), note)
 }
 
-/// Computes `(warn_style, message)` for the PR merge readiness banner.
+/// The same evidence for the merge card, which also names a protected target branch.
 #[must_use]
 pub fn pr_merge_card_banner(
     base_branch: &str,
     checks: &Result<Vec<CheckRun>, ClientError>,
-) -> (bool, String) {
-    let protected = is_protected_base(base_branch);
-    let (check_warn, mut note) = pr_checks_evidence(checks);
-    let warn = protected || check_warn;
-    if protected {
-        note = format!("{note} · {base_branch} is protected. Type the branch name to confirm.");
+) -> (Tone, String) {
+    let (tone, note) = pr_checks_evidence(checks);
+    if is_protected_base(base_branch) {
+        let note = format!("{note} · {base_branch} is protected. Type the branch name to confirm.");
+        return (tone, note);
     }
-    (warn, note)
+    (tone, note)
 }
 
 /// Loads a PR diff only when `tab == PrTab::Files`, reusing `cache` when `(repo, number, head_sha)` already exists and storing newly fetched diffs by `head_sha`.
@@ -307,7 +307,7 @@ fn merge_sheet(
     if !pr.can_request_merge() {
         return None;
     }
-    let (checks_warn, checks_note) = pr_checks_evidence(checks);
+    let (checks_tone, checks_note) = pr_checks_evidence(checks);
     Some(ActiveSheet::Merge {
         repo: pr.repo.clone(),
         pr_number: pr.number,
@@ -316,7 +316,7 @@ fn merge_sheet(
         head_sha: pr.head_sha.clone(),
         pr_title: pr.title.clone(),
         checks_note,
-        checks_warn,
+        checks_tone,
     })
 }
 
@@ -475,7 +475,7 @@ fn render_pr_header(ctx: AppCtx, pr: &PullRequest, now: i64, edit: PrEditSignals
     };
     view! {
         <div class="detail-title">
-            <h1 class="title"><span class="ref">{icon(anvil_client::presentation::pull_icon(pr.display_state()))}{format!("#{}", pr.number)}</span>" "{pr.title.clone()}</h1>
+            <h1 class="title"><span class="ref">{icon(pull_mark(pr.display_state()).icon)}{format!("#{}", pr.number)}</span>" "{pr.title.clone()}</h1>
             <button type="button" on:click=start_edit>{icon(Icon::Edit)}"Edit"</button>
         </div>
         <div class="meta">
@@ -610,12 +610,7 @@ fn render_pr_timeline_entry(entry: &PrTimelineEntry, now: i64) -> AnyView {
             .into_any()
         }
         PrTimelineKind::CheckUpdated { name, state, class } => {
-            let cls = match class {
-                CheckClass::Ok => "ok",
-                CheckClass::Bad => "ba",
-                CheckClass::Warn => "wa",
-                CheckClass::Other => "m",
-            };
+            let cls = Tone::from(*class).css_class();
             let label = format!("{name} {state}");
             view! {
                 <div class="ev">"check "<span class=cls>{label}</span>" · "{when}</div>
@@ -715,26 +710,23 @@ fn render_pr_merge_card(
     pr: &PullRequest,
     checks: &Result<Vec<CheckRun>, ClientError>,
 ) -> AnyView {
-    let protected = is_protected_base(&pr.base_branch);
-    let (warn, note) = pr_merge_card_banner(&pr.base_branch, checks);
+    let (tone, note) = pr_merge_card_banner(&pr.base_branch, checks);
     let activity = checks
         .as_ref()
         .ok()
-        .map(|runs| view! {<crate::components::Working runs=runs.clone()/>});
-    let tone = crate::components::check_class(checks.as_deref().ok());
+        .map(|runs| view! {<crate::marks::Working runs=runs.clone()/>});
+    let tone = tone.css_class();
     if pr.draft {
         return view! {<div class="draft-note">"Draft · Mark ready before merging"<div class="check-fact">{activity}<span class=tone>{pr_checks_evidence(checks).1}</span></div></div>}
             .into_any();
     }
-    let warn_cls = if warn { "card warn" } else { "card" };
-    let btn_cls = if protected { "warn" } else { "" };
     let pr_m = pr.clone();
     let checks_m = checks.clone();
     view! {
-        <div class=warn_cls>
+        <div class="card">
             <div class="line">
                 <span class="grow check-fact">{activity}<span class=tone>{note}</span></span>
-                <button type="button" class=btn_cls on:click=move |_| open_merge_sheet(ctx, &pr_m, &checks_m)>
+                <button type="button" class="primary" on:click=move |_| open_merge_sheet(ctx, &pr_m, &checks_m)>
                     {icon(Icon::Merge)}"Merge"
                 </button>
             </div>
@@ -883,14 +875,8 @@ fn render_pr_checks(checks: &Result<Vec<CheckRun>, ClientError>, now: i64, open:
     sorted
         .into_iter()
         .map(|run| {
-            let cls = match classify_check_state(&run.state) {
-                CheckClass::Ok => "ok",
-                CheckClass::Bad => "ba",
-                CheckClass::Warn => "wa",
-                CheckClass::Other => "m",
-            };
-            let activity =
-                open.then(|| view! {<crate::components::Working runs=vec![run.clone()] />});
+            let cls = Tone::from(classify_check_state(&run.state)).css_class();
+            let activity = open.then(|| view! {<crate::marks::Working runs=vec![run.clone()] />});
             let summary_text = (!run.summary.trim().is_empty()).then_some(run.summary);
             view! {
                 <div class="card">
@@ -1060,12 +1046,12 @@ mod tests {
         assert_eq!(pr_checks_tab_label(&empty_ok), "checks 0");
         assert_eq!(pr_checks_tab_label(&failed), "checks !");
 
-        let (warn_ok, msg_ok) = pr_merge_card_banner("staging", &empty_ok);
-        assert!(!warn_ok);
+        let (tone_ok, msg_ok) = pr_merge_card_banner("staging", &empty_ok);
+        assert_eq!(tone_ok, Tone::Quiet);
         assert_eq!(msg_ok, "No checks reported");
 
-        let (warn_err, msg_err) = pr_merge_card_banner("staging", &failed);
-        assert!(warn_err);
+        let (tone_err, msg_err) = pr_merge_card_banner("staging", &failed);
+        assert_eq!(tone_err, Tone::Failed);
         assert!(msg_err.contains("Checks unavailable"));
         assert!(!msg_err.contains("ready to merge"));
 
@@ -1080,18 +1066,18 @@ mod tests {
                 updated_at: 0,
             })
             .collect());
-        let (warn_mixed, msg_mixed) = pr_checks_evidence(&mixed);
-        assert!(warn_mixed);
+        let (tone_mixed, msg_mixed) = pr_checks_evidence(&mixed);
+        assert_eq!(tone_mixed, Tone::Failed);
         assert_eq!(
             msg_mixed,
             "1 check failed · 1 check pending · 1 check unclassified"
         );
-        let (warn_failed, msg_failed) = pr_checks_evidence(&failed);
-        assert!(warn_failed);
+        let (tone_failed, msg_failed) = pr_checks_evidence(&failed);
+        assert_eq!(tone_failed, Tone::Failed);
         assert!(msg_failed.contains("Checks unavailable") && msg_failed.contains("timed out"));
 
-        let (warn_prot_err, msg_prot_err) = pr_merge_card_banner("main", &failed);
-        assert!(warn_prot_err);
+        let (tone_prot_err, msg_prot_err) = pr_merge_card_banner("main", &failed);
+        assert_eq!(tone_prot_err, Tone::Failed);
         assert!(msg_prot_err.contains("protected"));
         assert!(msg_prot_err.contains("Checks unavailable"));
     }

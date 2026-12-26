@@ -58,6 +58,17 @@ struct LiveLoadTests {
         #expect(store.liveRefreshToken == before.token + 2)
     }
 
+    @Test("A start that the server refused at first refreshes once the stream is up", .timeLimit(.minutes(1)))
+    func refusedStart() async {
+        let mock = MockAnvilClient()
+        mock.streamIsSilent = true
+        let store = store(mock)
+        await store.connect()
+        for state in [FfiConnectionState.reconnecting, .reconnecting, .live] { mock.emitConnectionState(state) }
+        mock.emitStreamUpdate(.`init`)
+        #expect(await waitUntil { mock.loads("repos") == 2 })
+    }
+
     @Test("The last known list shows until fresh data, and never for another server", .timeLimit(.minutes(1)))
     func savedList() async {
         let saved = #"{"server":"http://127.0.0.1:9","repos":[{"name":"kept","path":"/kept.git","default_branch":"main"}],"#
@@ -175,29 +186,6 @@ struct LiveLoadTests {
         }
         #expect(element(in: window, named: "from 50") == nil)
         #expect(element(in: window, named: "from 100") != nil)
-    }
-
-    private func element(in window: NSWindow, named name: String) -> NSObject? {
-        var open: [NSObject] = window.contentView.map { [$0] } ?? []
-        while let node = open.popLast() {
-            let texts = ["accessibilityLabel", "accessibilityTitle", "accessibilityValue"]
-                .filter { node.responds(to: Selector($0)) }
-                .compactMap { node.value(forKey: $0) }
-            if texts.contains(where: { "\($0)".contains(name) }) { return node }
-            guard node.responds(to: Selector(("accessibilityChildren"))) else { continue }
-            open += node.value(forKey: "accessibilityChildren") as? [NSObject] ?? []
-        }
-        return nil
-    }
-
-    private func settle(_ window: NSWindow, until condition: () -> Bool) async -> Bool {
-        let deadline = ContinuousClock.now + .seconds(10)
-        while !condition() {
-            if ContinuousClock.now >= deadline { return false }
-            window.layoutIfNeeded()
-            await Task.yield()
-        }
-        return true
     }
     #endif
 }

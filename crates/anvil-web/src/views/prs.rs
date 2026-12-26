@@ -5,7 +5,7 @@ use anvil_client::{CheckRun, PrTab, PullRequest, Route, ago, filter_matches};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
-use crate::components::{WorkRow, check_class};
+use crate::marks::WorkRow;
 use crate::state::AppCtx;
 
 const MAX_CHECK_PRS: usize = 30;
@@ -117,7 +117,7 @@ fn render_prs_list(
     if filtered.is_empty() {
         return view! { <div class="empty">"no pull requests"</div> }.into_any();
     }
-    filtered
+    let rows = filtered
         .into_iter()
         .map(|pr| {
             let href = Route::PrDetail {
@@ -127,27 +127,18 @@ fn render_prs_list(
                 target_comment: None,
             }
             .to_href();
+            let open = pr.state == "open";
             let runs = checks.get(&pr.head_sha).cloned().unwrap_or_default();
-            let state = pr.display_state().to_owned();
-            let open = pr.state=="open";
+            let mark = anvil_client::look::pull_mark(pr.display_state());
             let age = ago(pr.updated_at,now);
-            let glyph = anvil_client::presentation::pull_icon(&state);
-            let caption = anvil_client::presentation::check_caption(&runs);
-            let tone = check_class(Some(&runs));
             let branch = format!("{} → {}", pr.head_branch, pr.base_branch);
             view! {
-                <WorkRow href=href glyph=glyph number=pr.number title=pr.title state=state age=age>
-                    {(!caption.is_empty()).then(|| view! {
-                        <span class="check-fact">
-                            {open.then(||view!{<crate::components::Working runs=runs.clone()/>})}
-                            <span class=tone>{caption}</span>
-                        </span>
-                    })}
+                <WorkRow href=href mark=mark number=pr.number title=pr.title age=age checks=runs open=open>
                     {pr.issue.map(|id|view!{<span class="ref">{icon(Icon::Issue)}{format!("#{id}")}</span>})}
                     <span class="clip" title=branch.clone()>{icon(Icon::Branch)}{branch.clone()}</span>
                 </WorkRow>
             }
         })
-        .collect_view()
-        .into_any()
+        .collect_view();
+    view! { <div class="soft">{rows}</div> }.into_any()
 }

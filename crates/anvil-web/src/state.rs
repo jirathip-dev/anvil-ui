@@ -225,7 +225,7 @@ pub enum ActiveSheet {
         head_sha: String,
         pr_title: String,
         checks_note: String,
-        checks_warn: bool,
+        checks_tone: anvil_client::look::Tone,
     },
     Promote {
         repo: String,
@@ -473,7 +473,7 @@ impl AppCtx {
             .and_then(|list| list.into_iter().find(|r| r.name == name))
     }
 
-    /// Builds a [`MdContext`] for safe Markdown rendering in the given repo/ref/dir.
+    /// Builds a [`MdContext`] for the given repo/ref/dir; `MarkdownView` decides whether commits are links.
     #[must_use]
     pub fn md_ctx(
         &self,
@@ -487,7 +487,6 @@ impl AppCtx {
             git_ref: git_ref.map(str::to_owned),
             commit: None,
             base_dir: base_dir.to_owned(),
-            commits_enabled: self.caps.get_untracked().supports_browse(),
             known_dirs,
             ..MdContext::default()
         }

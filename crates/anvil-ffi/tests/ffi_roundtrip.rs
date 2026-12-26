@@ -544,13 +544,31 @@ async fn ffi_saved_list_shows_until_the_same_server_answers() {
 #[tokio::test]
 async fn ffi_live_refresh_repeats_once_for_ticks_that_arrive_meanwhile() {
     let live = FfiLiveRefresh::new();
-    assert!(live.request());
-    assert!(!live.request());
+    assert!(live.request(FfiStreamUpdate::Tick));
+    assert!(!live.request(FfiStreamUpdate::Tick));
     live.settle().await;
-    assert!(!live.request());
+    assert!(!live.request(FfiStreamUpdate::Tick));
     assert!(live.finish());
     live.settle().await;
     assert!(!live.finish());
+}
+
+#[test]
+fn ffi_live_refresh_skips_only_the_init_that_follows_the_first_load() {
+    let init = |before: &[FfiConnectionState]| {
+        let live = FfiLiveRefresh::new();
+        for state in before {
+            live.on_state(*state);
+        }
+        (
+            live.request(FfiStreamUpdate::Init),
+            live.request(FfiStreamUpdate::Init),
+        )
+    };
+    let (connecting, up) = (FfiConnectionState::Reconnecting, FfiConnectionState::Live);
+    assert_eq!(init(&[connecting, up]), (false, true));
+    assert!(init(&[connecting, connecting, up]).0);
+    assert!(init(&[FfiConnectionState::Offline, connecting, up]).0);
 }
 
 #[tokio::test]

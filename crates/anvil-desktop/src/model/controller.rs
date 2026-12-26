@@ -81,6 +81,13 @@ impl MoreTabs {
     }
 }
 
+/// How many failing pull requests Repos shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FailingRows {
+    First,
+    All,
+}
+
 /// All transient desktop UI state outside `anvil_client::AppState`.
 #[derive(Debug, Clone)]
 pub struct UiState {
@@ -95,6 +102,7 @@ pub struct UiState {
     pub filter_query: String,
     pub search_query: String,
     pub selected_row: usize,
+    pub failing_rows: FailingRows,
     pub selected_file: usize,
     pub blob_show_source: bool,
     pub editing_issue: bool,
@@ -127,6 +135,7 @@ impl UiState {
             filter_query: String::new(),
             search_query: String::new(),
             selected_row: 0,
+            failing_rows: FailingRows::First,
             selected_file: 0,
             blob_show_source: false,
             editing_issue: false,
@@ -212,6 +221,7 @@ impl UiState {
         self.confirm_close = false;
         self.filter_query.clear();
         self.selected_row = 0;
+        self.failing_rows = FailingRows::First;
         self.selected_file = 0;
         self.blob_show_source = false;
         self.editing_issue = false;

@@ -412,7 +412,7 @@ pub(crate) fn render_comment_card(
                 .text_color(hsla(palette.mute))
                 .child(ago(comment.created_at, now_secs)),
         );
-    card(palette, false).child(header).child(render_markdown(
+    card(palette).child(header).child(render_markdown(
         &comment.body,
         md_ctx,
         palette,
@@ -443,7 +443,7 @@ pub(crate) fn render_md_composer(
         if value.trim().is_empty() {
             empty_line("nothing to preview", palette)
         } else {
-            card(palette, false)
+            card(palette)
                 .child(render_markdown(
                     &value,
                     md_ctx,
@@ -601,7 +601,7 @@ mod tests {
             "ordinary buttons must inherit root UI_FONT instead of overriding with MONO_FONT"
         );
 
-        let mut surface = card(&palette, false);
+        let mut surface = card(&palette);
         assert_eq!(surface.style().text.font_family, None);
 
         let mut badge = pill("open", super::super::style::hsla(palette.ok));

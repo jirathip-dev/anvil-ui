@@ -11,6 +11,7 @@ public struct IssueDetailView: View {
 
     @State private var issue: FfiIssue?
     @State private var comments: [FfiIssueComment] = []
+    @State private var opener: String?
     @State private var isLoading = false
     @State private var loadError: String?
     @State private var actionBusy = false
@@ -41,14 +42,14 @@ public struct IssueDetailView: View {
 
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Image(systemName: "circle.circle").foregroundStyle(isOpen ? palette.green : palette.red)
+                            StateIcon(mark: issueMark(state: issue.state))
                             Text("#\(issue.number)").font(.headline).fixedSize()
                             Text(issue.title).font(.headline).foregroundStyle(palette.fg)
                         }
 
                         HStack(spacing: 8) {
-                            StatePill.forState(issue.state)
-                            Text("opened \(AnvilFormatter.ago(issue.createdAt))")
+                            StatePill.forIssue(issue.state)
+                            Text(["opened \(AnvilFormatter.ago(issue.createdAt))", opener.map { "by \($0)" }].compactMap(\.self).joined(separator: " "))
                                 .font(.system(size: 11))
                                 .foregroundStyle(palette.mute)
                             if let closedAt = issue.closedAt {
@@ -67,14 +68,14 @@ public struct IssueDetailView: View {
                             showEditSheet = true
                         }
                         .anvilMono(12, weight: .semibold)
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.soft)
                         .disabled(actionBusy)
 
                         Button(isOpen ? "Close" : "Reopen") {
                             Task { await toggleState(to: isOpen ? "closed" : "open") }
                         }
                         .anvilMono(12, weight: .semibold)
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.soft)
                         .disabled(actionBusy)
                     }
 
@@ -121,7 +122,7 @@ public struct IssueDetailView: View {
                             Task { await submitComment(nextState: isOpen ? "closed" : "open") }
                         }
                         .anvilMono(12)
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.soft)
                         .disabled(actionBusy)
 
                         Button("Comment") {
@@ -158,6 +159,9 @@ public struct IssueDetailView: View {
             let (loadedIssue, loadedComments) = try await (issueTask, commentsTask)
             issue = loadedIssue
             comments = loadedComments
+            if opener == nil, let events = try? await store.listEvents(repo: repo, limit: 200) {
+                opener = issueOpener(events: events, number: number)
+            }
         } catch {
             loadError = AnvilFormatter.errorMessage(error)
         }
@@ -229,8 +233,7 @@ struct EditIssueSheet: View {
                     TextField("Title", text: $title)
                         .font(.system(size: 14, weight: .semibold))
                         .padding(10)
-                        .background(palette.card, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(palette.edge, lineWidth: 1))
+                        .sunk()
 
                     MarkdownComposerView(
                         text: $bodyText,
@@ -250,8 +253,7 @@ struct EditIssueSheet: View {
                         .textInputAutocapitalization(.never)
                         #endif
                         .padding(10)
-                        .background(palette.card, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(palette.edge, lineWidth: 1))
+                        .sunk()
                 }
                 .disabled(isBusy)
                 .padding(Metrics.sheet)

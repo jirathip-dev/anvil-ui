@@ -112,9 +112,9 @@ public struct DiffViewerView: View {
                 if truncated {
                     Text("diff truncated by the server")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(palette.amber)
+                        .foregroundStyle(palette.fg)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .anvilCard(palette, highlighted: palette.amber.opacity(0.6))
+                        .anvilCard(palette)
                 }
 
                 ForEach(files, id: \.path) { file in
@@ -178,7 +178,7 @@ public struct DiffViewerView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
 
                 if let st = statusLabel(file.status) {
-                    StatePill(st, tone: file.status == .added ? .ok : (file.status == .deleted ? .bad : .neutral))
+                    StatePill(st, tone: file.status == .added ? .passed : (file.status == .deleted ? .failed : .quiet))
                 }
 
                 if commentCount > 0 {
@@ -199,7 +199,7 @@ public struct DiffViewerView: View {
                         openOverrides[file.path] = !expanded
                     }
                     .font(.caption.weight(.semibold))
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.soft)
                 }
             }
             .padding(10)
@@ -431,7 +431,7 @@ public struct DiffViewerView: View {
                 inlineError = nil
             }
             .font(.subheadline)
-            .buttonStyle(.bordered)
+            .buttonStyle(.soft)
             .disabled(inlineBusy)
 
             Button("Comment") {

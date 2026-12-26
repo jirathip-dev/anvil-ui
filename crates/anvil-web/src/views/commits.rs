@@ -1,8 +1,8 @@
-use crate::components::{Icon, StateTag, icon};
+use crate::components::{Icon, icon};
+use crate::marks::StateTag;
 use anvil_client::{
     Branch, CommitDetail, CommitLog, CommitSummary, Compare, Moved, PrTab, PromotionPair,
-    PullRequest, Route, ago, day, is_protected_base, open_promotion_pr, parse_diff, plural,
-    promotion_pair, short_sha,
+    PullRequest, Route, ago, day, open_promotion_pr, parse_diff, plural, promotion_pair, short_sha,
 };
 use leptos::prelude::*;
 
@@ -107,7 +107,7 @@ fn render_commits_body(
 
     let (newer_href, older_href) = commit_page_hrefs(repo, &current_ref, skip, log.has_more);
     let show_pager = newer_href.is_some() || older_href.is_some();
-    let grouped = render_grouped_commits(repo, log.commits, ctx.now_secs.get());
+    let grouped = render_grouped_commits(repo, &log.commits, ctx.now_secs.get());
 
     view! {
         <div class="bar"><RefPicker branches=branches current=current_ref on_pick=on_pick /></div>
@@ -127,18 +127,18 @@ fn render_commits_body(
     .into_any()
 }
 
-fn render_grouped_commits(repo: &str, commits: Vec<CommitSummary>, now: i64) -> Vec<AnyView> {
-    let mut out = Vec::new();
-    let mut prev_day = String::new();
-    for c in commits {
-        let d = day(c.author_time);
-        if d != prev_day {
-            prev_day.clone_from(&d);
-            out.push(view! { <div class="day">{d}</div> }.into_any());
-        }
-        out.push(render_commit_row(repo, c, now));
-    }
-    out
+fn render_grouped_commits(repo: &str, commits: &[CommitSummary], now: i64) -> Vec<AnyView> {
+    commits
+        .chunk_by(|a, b| day(a.author_time) == day(b.author_time))
+        .map(|group| {
+            let date = group.first().map(|c| day(c.author_time));
+            let rows = group
+                .iter()
+                .map(|c| render_commit_row(repo, c.clone(), now))
+                .collect_view();
+            view! { <div class="day">{date}</div><div class="soft">{rows}</div> }.into_any()
+        })
+        .collect()
 }
 
 fn render_commit_row(repo: &str, c: CommitSummary, now: i64) -> AnyView {
@@ -374,7 +374,7 @@ fn render_compare_body(
             .into_iter()
             .map(|c| render_commit_row(repo, c, now))
             .collect_view();
-        view! { <div class="day">{count_lbl}</div>{rows} }
+        view! { <div class="day">{count_lbl}</div><div class="soft">{rows}</div> }
     });
 
     view! {
@@ -406,11 +406,6 @@ fn render_promote_button(
         let pair = pair
             .clone()
             .filter(|_| checked && !open.as_ref().is_some_and(|pr| pr.draft))?;
-        let promo_cls = if is_protected_base(&pair.to) {
-            "warn"
-        } else {
-            ""
-        };
         let label = format!("promote {} → {}", pair.from, pair.to);
         let sheet = ActiveSheet::Promote {
             repo: repo.clone(),
@@ -422,7 +417,7 @@ fn render_promote_button(
             commits: promoted.clone(),
         };
         Some(view! {
-            <button type="button" class=promo_cls on:click=move |_| ctx.sheet.set(Some(sheet.clone()))>
+            <button type="button" class="primary" on:click=move |_| ctx.sheet.set(Some(sheet.clone()))>
                 {label}
             </button>
         })

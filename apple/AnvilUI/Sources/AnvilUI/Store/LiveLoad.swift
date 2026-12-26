@@ -39,14 +39,14 @@ final class RefreshSignals {
 }
 
 extension View {
-    /// Loads now and when `id` changes, then refreshes on every live update without cutting a running load short.
+    /// Loads now, when `id` changes and when the app connects again, then refreshes on every live update without cutting a running load short.
     func liveLoad(
         _ store: AnvilAppStore,
         id: String,
         load: @escaping @MainActor () async -> Void,
         refresh: (@MainActor () async -> Void)? = nil
     ) -> some View {
-        task(id: id) {
+        task(id: "\(store.connection):\(id)") {
             let signals = store.refreshSignals.subscribe()
             await load()
             for await _ in signals {

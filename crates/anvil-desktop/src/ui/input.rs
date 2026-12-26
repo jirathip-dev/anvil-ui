@@ -3,6 +3,7 @@ use gpui::{Div, SharedString, div, px};
 
 use crate::model::theme::Palette;
 
+use super::soft::Soft;
 use super::style::hsla;
 
 /// Identifies which editable text field currently owns keyboard input.
@@ -43,9 +44,9 @@ pub(crate) fn text_field_box(
     palette: &Palette,
 ) -> gpui::Stateful<Div> {
     let border = if focused {
-        palette.accent
+        hsla(palette.accent)
     } else {
-        palette.edge
+        gpui::transparent_black()
     };
     let shown = if masked && !value.is_empty() {
         "•".repeat(value.chars().count().min(32))
@@ -71,10 +72,10 @@ pub(crate) fn text_field_box(
         .min_h(if multiline { px(88.0) } else { px(30.0) })
         .px(px(10.0))
         .py(px(6.0))
-        .rounded(px(6.0))
-        .bg(hsla(palette.card))
+        .rounded(px(anvil_client::look::CONTROL_RADIUS))
+        .sunk(palette)
         .border_1()
-        .border_color(hsla(border))
+        .border_color(border)
         .text_size(px(13.0))
         .text_color(text_color)
         .cursor_text()

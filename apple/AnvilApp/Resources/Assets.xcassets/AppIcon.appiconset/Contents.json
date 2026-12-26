@@ -1,13 +1,13 @@
 {
   "images": [
     {
-      "filename": "AppIcon-1024.png",
+      "filename": "light.png",
       "idiom": "universal",
       "platform": "ios",
       "size": "1024x1024"
     },
     {
-      "filename": "icon-dark.png",
+      "filename": "dark.png",
       "idiom": "universal",
       "platform": "ios",
       "size": "1024x1024",

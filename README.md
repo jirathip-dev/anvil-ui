@@ -1,4 +1,4 @@
-# <img src="assets/logo/anvil.svg" width="48" height="48" alt=""> anvil-ui
+# <img src="assets/logo/anvil-light.svg" width="48" height="48" alt=""> anvil-ui
 
 **The web UI for anvil: browse code, review pull requests, work issues and merge from your phone or desk, served as plain files by `anvil serve --ui-dir`.**
 
@@ -101,7 +101,7 @@ The URLs follow anvil's repo names, so a link is easy to type or share:
 | `/{repo}/commits/{ref}`, `/{repo}/commit/{sha}`, `/{repo}/compare/{base}...{head}` | history and compares |
 | `/{repo}/branches`, `/{repo}/stats`, `/{repo}/search?q=` | branches, code stats, search in a repo |
 
-Static files live under `/@/` (`/@/anvil_web.js`, `/@/anvil_web_bg.wasm`, `/@/app.css`, `/@/icon.svg`). `@` cannot
+Static files live under `/@/` (`/@/anvil_web.js`, `/@/anvil_web_bg.wasm`, `/@/app.css`, `/@/icon-light.svg`). `@` cannot
 appear in an anvil repo name, so no asset path can collide with a repo URL. How it is built:
 [docs/architecture.md](docs/architecture.md). Everything else: [docs/README.md](docs/README.md).
 

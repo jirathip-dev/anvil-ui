@@ -62,6 +62,7 @@ struct GroupedCommitRowsView: View {
                         }
                     }
                 }
+                .anvilRows()
             }
         }
     }
@@ -123,7 +124,7 @@ public struct CommitsLogView: View {
                             onNavigate(.tree(repo: repo, refAndPath: ref))
                         }
                         .anvilMono(12, weight: .semibold)
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.soft)
                     }
 
                     if log.commits.isEmpty {
@@ -139,7 +140,7 @@ public struct CommitsLogView: View {
                                     skip = skip >= 50 ? skip - 50 : 0
                                 }
                                 .anvilMono(12, weight: .semibold)
-                                .buttonStyle(.bordered)
+                                .buttonStyle(.soft)
                             }
                             Spacer()
                             if log.hasMore {
@@ -147,7 +148,7 @@ public struct CommitsLogView: View {
                                     skip += 50
                                 }
                                 .anvilMono(12, weight: .semibold)
-                                .buttonStyle(.bordered)
+                                .buttonStyle(.soft)
                             }
                         }
                     }
@@ -231,7 +232,7 @@ public struct CommitDetailView: View {
                                 onNavigate(.tree(repo: repo, refAndPath: c.sha))
                             }
                             .anvilMono(12, weight: .semibold)
-                            .buttonStyle(.bordered)
+                            .buttonStyle(.soft)
                         }
                         .anvilMono(12)
 

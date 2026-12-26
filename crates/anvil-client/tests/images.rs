@@ -65,10 +65,10 @@ fn this_readme_title_has_the_logo_beside_the_name() {
     let [("", logo)] = found.as_slice() else {
         unreachable!("expected one logo, got {found:?}");
     };
-    assert_eq!(logo.path, "assets/logo/anvil.svg");
+    assert_eq!(logo.path, "assets/logo/anvil-light.svg");
     assert_eq!(logo.git_ref, COMMIT);
     assert_eq!((logo.width, logo.height), (Some(48), Some(48)));
-    let drawn = SvgImage::parse(include_str!("../../../assets/logo/anvil.svg")).unwrap();
+    let drawn = SvgImage::parse(include_str!("../../../assets/logo/anvil-light.svg")).unwrap();
     assert_eq!(drawn.natural_size(), (1024.0, 1024.0));
     assert_eq!(drawn.drawn_size(logo.width, logo.height), (48.0, 48.0));
 }

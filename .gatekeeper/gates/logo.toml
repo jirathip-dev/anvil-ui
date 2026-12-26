@@ -1,0 +1,9 @@
+about = "Every copy of the logo matches assets/logo/ and no replaced logo file is anywhere in the repo"
+fix = "run `scripts/icons.sh` after changing assets/logo/, remove the old logo files it names, then run `node scripts/logo.mjs`"
+budget_secs = 10
+setup = ["node"]
+cache = false
+# `projects` with `paths` is what makes a gate run on files that [scope] ignore lists, such as docs/.
+projects = ["crates/*"]
+paths = ["**"]
+run = "node scripts/logo.mjs"

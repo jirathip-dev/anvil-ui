@@ -319,20 +319,20 @@ public struct PullRequestDetailView: View {
         }
     }
 
+    private var headChecks: HeadChecks {
+        HeadChecks(runs: checksUnavailable ? nil : checks, loading: isLoading)
+    }
+
     private var checkSummary: some View {
-        HStack(spacing: Metrics.inline) {
-            CheckActivity(runs: checks, live: store.connectionState == .live && pr?.state == "open")
-            Text(checkStatusNote(runs: checksUnavailable ? nil : checks))
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(palette.checkTone(checksUnavailable ? nil : checks))
-        }
+        CheckSummary(checks: headChecks,
+                     live: store.connectionState == .live && pr?.state == "open")
     }
 
     @ViewBuilder
     private func mergeBox(pr: FfiPullRequest) -> some View {
         if pr.state == "merged" {
             HStack(spacing: 8) {
-                StatePill("merged", tone: .merged)
+                StatePill("merged", tone: .passed)
                 Text("into \(pr.baseBranch)")
                     .font(.system(size: 12))
                     .foregroundStyle(palette.fg)
@@ -347,12 +347,12 @@ public struct PullRequestDetailView: View {
         } else if pr.displayState == "draft" {
             checkSummary
             Label("Draft · Mark ready before merging", systemImage: "pencil.line")
-                .foregroundStyle(palette.amber)
+                .foregroundStyle(palette.mute)
                 .font(.subheadline)
         } else if pr.displayState == "open" {
             let isProtected = isProtectedMergeBase(branch: pr.baseBranch)
             let action = Button {
-                mergeTarget = MergeTarget(pr: pr, runs: checksUnavailable ? nil : checks)
+                mergeTarget = MergeTarget(pr: pr, checks: headChecks)
             } label: {
                 if isProtected {
                     Label("Merge into \(pr.baseBranch)…", systemImage: "shield.lefthalf.filled")
@@ -361,7 +361,7 @@ public struct PullRequestDetailView: View {
                 }
             }
             .font(.subheadline.weight(.semibold))
-            .anvilPrimary(isProtected ? palette.amber : palette.mergeTint(checksUnavailable ? nil : checks))
+            .anvilPrimary()
             ViewThatFits(in: .horizontal) {
                 HStack {
                     checkSummary.fixedSize(horizontal: true, vertical: false)
@@ -374,7 +374,7 @@ public struct PullRequestDetailView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .anvilCard(palette, highlighted: isProtected ? palette.amber.opacity(0.7) : nil)
+            .anvilCard(palette)
         }
     }
 
@@ -412,7 +412,7 @@ public struct PullRequestDetailView: View {
     private func checksTab() -> some View {
         let ordered = sortCheckRuns(runs: checks)
         if checksUnavailable {
-            AnvilEmptyState(isLoading ? "Loading checks…" : "Checks unavailable")
+            AnvilEmptyState(headChecks.note)
         } else if ordered.isEmpty {
             AnvilEmptyState("No checks reported")
         } else {
@@ -434,7 +434,7 @@ public struct PullRequestDetailView: View {
                         Text(AnvilFormatter.ago(run.updatedAt))
                             .font(.caption)
                             .foregroundStyle(palette.mute)
-                        StatePill.forCheckState(run.state)
+                        StatePill.forState(run.state)
                     }
                     .padding(.vertical, 9)
 
@@ -500,7 +500,7 @@ public struct PullRequestDetailView: View {
 
     /// Shows `next`, dropping every head-bound result (checks, diff, in-flight diff load) when its head
     /// differs from the one on screen, so no evidence for another commit is ever shown. An open merge
-    /// sheet keeps the PR and checks it was opened with, and its merge is refused if the head moved.
+    /// sheet keeps the PR and commit it was opened with, and its merge is refused if the head moved.
     private func show(_ next: FfiPullRequest) {
         if pr?.headSha != next.headSha {
             checks = []
@@ -633,119 +633,6 @@ public struct PrEditDraft: Sendable {
     }
 }
 
-/// The PR and checks that were on screen when the merge sheet opened. A later refresh never changes them.
-public struct MergeTarget: Identifiable, Sendable {
-    public let pr: FfiPullRequest
-    public let runs: [FfiCheckRun]?
-
-    public init(pr: FfiPullRequest, runs: [FfiCheckRun]?) {
-        self.pr = pr
-        self.runs = runs
-    }
-
-    public var id: String { "\(pr.repo)#\(pr.number)@\(pr.headSha)" }
-}
-
-public enum MergeOutcome: Equatable, Sendable {
-    case merged(FfiPullRequest)
-    /// New commits were pushed after the sheet opened; nothing was merged.
-    case headMoved(String)
-    case failed(String)
-}
-
-/// Merge confirmation sheet enforcing typed branch-name confirmation for protected bases via `AnvilFFI`.
-struct MergePullRequestSheet: View {
-    @Environment(\.anvilPalette) private var palette
-    @Environment(\.dismiss) private var dismiss
-    let store: AnvilAppStore
-    let target: MergeTarget
-    let onMerged: (FfiPullRequest) -> Void
-    let onLoadNewCommits: () -> Void
-
-    @State private var typed = ""
-    @State private var isBusy = false
-    @State private var headMoved = false
-    @State private var errorMessage: String?
-
-    var body: some View {
-        let pr = target.pr
-        let runs = target.runs
-        let isProtected = isProtectedMergeBase(branch: pr.baseBranch)
-        let ready = !isProtected || typed == pr.baseBranch
-
-        NavigationStack {
-            VStack(alignment: .leading, spacing: 14) {
-                Label("Merge #\(pr.number) into \(pr.baseBranch)", systemImage: isProtected ? "lock" : "arrow.triangle.merge")
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(isProtected ? palette.amber : palette.fg)
-
-                ChecksMetaBanner(runs: runs)
-
-                Text("\(pr.headBranch) → \(pr.baseBranch)")
-                    .anvilMono(12)
-                    .foregroundStyle(palette.cyan)
-
-                if isProtected && !headMoved {
-                    ProtectedConfirmField(baseBranch: pr.baseBranch, typed: $typed)
-                }
-
-                if let errorMessage {
-                    AnvilErrorBanner(errorMessage)
-                }
-
-                Spacer()
-
-                HStack {
-                    Spacer()
-                    if isBusy {
-                        ProgressView().controlSize(.small)
-                    }
-                    if headMoved {
-                        Button("Load new commits") {
-                            dismiss()
-                            onLoadNewCommits()
-                        }
-                        .font(.subheadline.weight(.semibold))
-                        .anvilPrimary(palette.link)
-                    } else {
-                        Button(isProtected ? "Merge into \(pr.baseBranch)" : "Merge") {
-                            Task { await confirmMerge() }
-                        }
-                        .font(.subheadline.weight(.semibold))
-                        .anvilPrimary(isProtected ? palette.amber : palette.mergeTint(runs))
-                        .disabled(!ready || isBusy)
-                    }
-                }
-            }
-            .padding(20)
-            .background(palette.bg)
-            .modifier(SheetEdits(dirty: !typed.isEmpty, pending: isBusy))
-            .navigationTitle("Confirm Merge")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-        }
-        .presentationDetents([.medium, .large])
-    }
-
-    private func confirmMerge() async {
-        isBusy = true
-        errorMessage = nil
-        defer { isBusy = false }
-        switch await store.merge(target, typedConfirmation: typed) {
-        case let .merged(merged):
-            onMerged(merged)
-            dismiss()
-        case let .headMoved(message):
-            typed = ""
-            headMoved = true
-            errorMessage = message
-        case let .failed(message):
-            errorMessage = message
-        }
-    }
-}
-
 struct EditPullRequestSheet: View {
     @Environment(\.anvilPalette) private var palette
     @Environment(\.dismiss) private var dismiss
@@ -771,8 +658,7 @@ struct EditPullRequestSheet: View {
                     TextField("Title", text: $draft.title)
                         .font(.system(size: 14, weight: .semibold))
                         .padding(10)
-                        .background(palette.card, in: RoundedRectangle(cornerRadius: 8))
-                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(palette.edge, lineWidth: 1))
+                        .sunk()
 
                     MarkdownComposerView(
                         text: $draft.body,

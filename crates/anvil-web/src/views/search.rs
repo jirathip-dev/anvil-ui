@@ -197,7 +197,7 @@ fn render_file_hits(
     let count = files.len();
     view! {
         <h3 class="hits">{icon(Icon::File)}{format!("Files ({count})")}</h3>
-        {files
+        <div class="soft">{files
             .into_iter()
             .map(|f| {
                 let r = if f.repo.is_empty() { scope_repo.unwrap_or("").to_owned() } else { f.repo };
@@ -216,7 +216,7 @@ fn render_file_hits(
                     </a>
                 }
             })
-            .collect_view()}
+            .collect_view()}</div>
     }
     .into_any()
 }
@@ -281,7 +281,7 @@ fn render_line_hit_group(
         .collect_view();
     view! {
         <div class="hitfile"><a href=file_href>{header}</a></div>
-        {rows}
+        <div class="soft">{rows}</div>
     }
     .into_any()
 }

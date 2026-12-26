@@ -21,15 +21,15 @@ struct PresentationTests {
         #expect(!checkIsActive(run: check, live: false, now: 110))
         #expect(!checkIsActive(run: check, live: true, now: 99))
         #expect(checkStatusNote(runs: nil) == "Checks unavailable")
-        #expect(checkStatusTone(runs: []) == .other)
-        #expect(checkStatusTone(runs: [check]) == .warn)
+        #expect(checksTone(runs: []) == .quiet)
+        #expect(checksTone(runs: [check]) == .checking)
         for state in ["queued", "pending", "waiting", "unknown", "failed", "pass"] {
             check.state = state
             #expect(!checkIsActive(run: check, live: true, now: 111))
         }
-        #expect(checkStatusTone(runs: [check]) == .ok)
+        #expect(checksTone(runs: [check]) == .passed)
         check.state = "failed"
-        #expect(checkStatusTone(runs: [check]) == .bad)
+        #expect(checksTone(runs: [check]) == .failed)
         #expect(checkStatusNote(runs: [check]) == "1 check failed")
     }
 
@@ -39,9 +39,9 @@ struct PresentationTests {
                               summary: "", updatedAt: 100)
         let active = run
         run.state = "failed"
-        #expect(checkCaption(runs: [active, run]) == "1 failed")
-        #expect(checkCaption(runs: [active]) == "1 pending")
-        #expect(checkCaption(runs: []) == "")
+        #expect(checksMark(runs: [active, run])?.words == "1 failed")
+        #expect(checksMark(runs: [active])?.words == nil)
+        #expect(checksMark(runs: []) == nil)
         let labels = labelCaption(labels: ["ui", "cache", "sync", "docs"])
         #expect(labels.names == "ui · cache")
         #expect(labels.more == "+2")

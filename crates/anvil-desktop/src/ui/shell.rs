@@ -1,6 +1,7 @@
+use anvil_client::look;
 use anvil_client::{AppState, ConnectionState, StatsReport};
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Div, FontWeight, SharedString, div, px};
+use gpui::{AnyElement, Context, Div, FontWeight, div, px};
 
 use crate::model::controller::{ActiveSheet, MoreTabs};
 use crate::model::fmt::format_pct;
@@ -8,7 +9,9 @@ use crate::model::route::{Route, Section};
 use crate::model::theme::Palette;
 
 use super::AnvilApp;
-use super::style::{Icon, bracket_btn, glyph, hsla, pill, proportional_bar, tool};
+use super::soft::Soft;
+use super::style::{Icon, bracket_btn, hsla, pill, proportional_bar, tool};
+use super::tabs::{render_header_tabs, tab_base, tab_item};
 
 #[must_use]
 pub(crate) fn render_header(
@@ -22,9 +25,8 @@ pub(crate) fn render_header(
         .w_full()
         .px(px(16.0))
         .py(px(8.0))
+        .min_h(px(56.0))
         .bg(hsla(palette.bg))
-        .border_b_1()
-        .border_color(hsla(palette.line))
         .flex()
         .flex_row()
         .items_center()
@@ -40,42 +42,8 @@ fn render_header_crumb(
     cx: &mut Context<AnvilApp>,
 ) -> Div {
     let repo = app.ui.route().repo().map(str::to_owned);
-    let search = matches!(app.ui.route(), Route::Search { .. });
-    let activity = matches!(app.ui.route(), Route::Events);
-    let mut crumb = history_buttons(app, palette, cx)
-        .child(tab_item(
-            "tab-repos",
-            "Repos",
-            None,
-            !activity && !search,
-            Route::Repos,
-            palette,
-            cx,
-        ))
-        .child(tab_item(
-            "tab-events",
-            "Activity",
-            None,
-            activity,
-            Route::Events,
-            palette,
-            cx,
-        ));
-    if has_browse {
-        crumb = crumb.child(tab_item(
-            "tab-search",
-            "Search",
-            None,
-            search,
-            Route::Search {
-                repo: None,
-                query: String::new(),
-            },
-            palette,
-            cx,
-        ));
-    }
-
+    let mut crumb =
+        history_buttons(app, palette, cx).child(render_header_tabs(app, has_browse, palette, cx));
     if let Some(repo_name) = repo {
         let target = Route::repo_home(repo_name.clone(), has_browse);
         crumb = crumb
@@ -107,7 +75,7 @@ fn render_header_update_pill(
         _ => return None,
     };
     Some(
-        bracket_btn("hdr-update", label, palette, true, false, false).on_click(
+        bracket_btn("hdr-update", label, palette, false, false, false).on_click(
             cx.listener(|this, _, _, cx| this.open_sheet_focus(ActiveSheet::Settings, None, cx)),
         ),
     )
@@ -121,21 +89,30 @@ fn render_header_controls(
     cx: &mut Context<AnvilApp>,
 ) -> Div {
     let (dot_color, dot_label) = connection_indicator(state.connection, palette);
-    let mut controls = div().flex().flex_row().items_center().gap(px(6.0)).child(
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(5.0))
-            .mr(px(6.0))
-            .child(div().size(px(8.0)).rounded(px(4.0)).bg(hsla(dot_color)))
-            .child(
-                div()
-                    .text_size(px(12.0))
-                    .text_color(hsla(dot_color))
-                    .child(dot_label),
-            ),
-    );
+    let mut controls = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(4.0))
+        .px(px(8.0))
+        .h(px(36.0))
+        .rounded(px(look::CARD_RADIUS))
+        .raised(palette)
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(5.0))
+                .mr(px(6.0))
+                .child(div().size(px(8.0)).rounded(px(4.0)).bg(hsla(dot_color)))
+                .child(
+                    div()
+                        .text_size(px(12.0))
+                        .text_color(hsla(dot_color))
+                        .child(dot_label),
+                ),
+        );
     if let Some(update_pill) = render_header_update_pill(app, palette, cx) {
         controls = controls.child(update_pill);
     }
@@ -355,11 +332,10 @@ pub(crate) fn render_stats_strip(
         .id("stats-strip")
         .w_full()
         .mb(px(12.0))
-        .p(px(8.0))
-        .rounded(px(6.0))
-        .bg(hsla(palette.card))
-        .border_1()
-        .border_color(hsla(palette.line))
+        .px(px(14.0))
+        .py(px(10.0))
+        .rounded(px(look::CARD_RADIUS))
+        .raised(palette)
         .cursor_pointer()
         .flex()
         .flex_col()
@@ -426,64 +402,13 @@ fn render_stats_strip_legend(report: &StatsReport, palette: &Palette) -> Div {
     legend
 }
 
-fn tab_item(
-    id: &'static str,
-    label: &'static str,
-    badge: Option<u64>,
-    active: bool,
-    target: Route,
-    palette: &Palette,
-    cx: &mut Context<AnvilApp>,
-) -> gpui::Stateful<Div> {
-    let icon = match target.section() {
-        Some(Section::Repos) => Icon::Repo,
-        Some(Section::Events) => Icon::Activity,
-        Some(Section::Code) => Icon::Code,
-        Some(Section::Prs) => Icon::Pull,
-        Some(Section::Issues) => Icon::Issue,
-        Some(Section::Commits) => Icon::Commit,
-        Some(Section::Branches) => Icon::Branch,
-        Some(Section::Stats) => Icon::Stats,
-        Some(Section::Settings) => Icon::Settings,
-        None => Icon::Search,
-    };
-    let fg = hsla(if active { palette.link } else { palette.mute });
-    tab_base(id, active, palette)
-        .on_click(cx.listener(move |this, _, _, cx| this.navigate(target.clone(), cx)))
-        .child(glyph(icon, fg, 16.))
-        .child(label)
-        .when_some(badge, |el, n| {
-            el.child(div().text_size(px(12.)).child(n.to_string()))
-        })
-}
-
-fn tab_base(id: &'static str, active: bool, palette: &Palette) -> gpui::Stateful<Div> {
-    let fg = hsla(if active { palette.link } else { palette.mute });
-    let hover = hsla(palette.card);
-    div()
-        .id(SharedString::from(id))
-        .px(px(10.))
-        .h(px(32.))
-        .rounded(px(8.))
-        .when(active, |el| el.bg(hsla(palette.link.with_alpha(0x20))))
-        .hover(move |el| el.bg(hover))
-        .cursor_pointer()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(6.))
-        .text_color(fg)
-        .text_size(px(14.))
-        .font_weight(FontWeight::MEDIUM)
-}
-
 const fn connection_indicator(
     state: ConnectionState,
     palette: &Palette,
 ) -> (crate::model::theme::RgbaColor, &'static str) {
     match state {
         ConnectionState::Live => (palette.ok, "Live"),
-        ConnectionState::Reconnecting => (palette.warn, "Reconnecting"),
+        ConnectionState::Reconnecting => (palette.mute, "Reconnecting"),
         ConnectionState::Offline => (palette.bad, "Offline"),
         ConnectionState::Off => (palette.mute, "Paused"),
     }

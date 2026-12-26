@@ -1,3 +1,4 @@
+mod lists;
 mod live;
 
 use std::sync::{Arc, PoisonError, RwLock};
@@ -5,8 +6,8 @@ use std::sync::{Arc, PoisonError, RwLock};
 use tokio::sync::watch;
 
 use super::{
-    Action, AppState, CommitLogKey, Effect, EventsKey, FetchTarget, SearchKey, SearchResult,
-    begin_fetch, reduce,
+    Action, AppState, CommitLogKey, Effect, FetchTarget, SearchKey, SearchResult, begin_fetch,
+    reduce,
 };
 use crate::diff::{DiffFile, parse_diff};
 use crate::error::ClientError;
@@ -14,9 +15,9 @@ use crate::helpers::{MergeConfirmation, PromotionPair, PromotionStep};
 use crate::http::AnvilClient;
 use crate::models::{
     Blob, Branch, BranchProtection, Capabilities, CheckRun, CommitDetail, CommitLog, CommitSummary,
-    Compare, CreateIssueRequest, CreatePrRequest, ForgeEvent, GlobalSearch, Issue, IssueComment,
-    LineAnchor, MirrorPushRequest, MirrorPushResult, PullRequest, RepoInfo, RepoSearch,
-    StatsReport, Tree, UpdateIssueRequest, UpdatePrRequest, UpdateProtectionRequest,
+    Compare, CreateIssueRequest, CreatePrRequest, GlobalSearch, Issue, IssueComment, LineAnchor,
+    MirrorPushRequest, MirrorPushResult, PullRequest, RepoSearch, StatsReport, Tree,
+    UpdateIssueRequest, UpdatePrRequest, UpdateProtectionRequest,
 };
 use crate::sse::{ConnectionState, StreamUpdate};
 
@@ -145,45 +146,12 @@ impl AnvilStore {
         version
     }
 
-    /// Loads repositories and updates `AppState.repos`.
-    pub async fn refresh_repos(&self) -> Result<Vec<RepoInfo>, ClientError> {
-        let guard = FetchGuard::start(self, FetchTarget::Repos);
-        let res = self.client.list_repos().await;
-        let version = guard.version();
-        guard.finish(Action::ReposLoaded {
-            version,
-            result: res.clone().map_err(|e| e.to_string()),
-        });
-        res
-    }
-
     /// Detects server capabilities (including `/stats`), updates `AppState.capabilities` and returns it; features the check could not decide keep their last known support.
     pub async fn detect_capabilities(&self) -> Capabilities {
         let repos = self.read_state(|s| s.repos.data.clone().unwrap_or_default());
         let caps = self.client.detect_capabilities(&repos).await;
         self.dispatch(Action::CapabilitiesDetected(caps));
         self.read_state(|s| s.capabilities.clone())
-    }
-
-    /// Loads forge events and updates `AppState.events[(repo, limit)]`.
-    pub async fn refresh_events(
-        &self,
-        repo: Option<&str>,
-        limit: usize,
-    ) -> Result<Vec<ForgeEvent>, ClientError> {
-        let key = EventsKey {
-            repo: repo.filter(|r| !r.is_empty()).map(str::to_owned),
-            limit,
-        };
-        let guard = FetchGuard::start(self, FetchTarget::Events { key: key.clone() });
-        let res = self.client.list_events(repo, limit).await;
-        let version = guard.version();
-        guard.finish(Action::EventsLoaded {
-            key,
-            version,
-            result: res.clone().map_err(|e| e.to_string()),
-        });
-        res
     }
 
     /// Loads branches for `repo`.

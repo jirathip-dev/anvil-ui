@@ -189,7 +189,7 @@ fn render_protection_form(
                 None => None,
             }}
             <div class="acts">
-                <button type="submit" data-submit="1" disabled=move || prot.busy.get()>
+                <button type="submit" class="primary" data-submit="1" disabled=move || prot.busy.get()>
                     {move || if prot.busy.get() { "saving..." } else { "save protection" }}
                 </button>
             </div>
@@ -272,7 +272,7 @@ fn render_mirror_form(ctx: AppCtx, repo: StoredValue<String>, mirror: MirrorStat
             </div>
             {move || mirror.result.get().map(|res| render_mirror_result(res, mirror))}
             <div class="acts">
-                <button type="submit" class="warn" disabled=disabled>
+                <button type="submit" class="primary" disabled=disabled>
                     {move || if mirror.busy.get() { "pushing..." } else { "mirror push" }}
                 </button>
             </div>
@@ -295,7 +295,7 @@ fn render_mirror_result(res: Result<MirrorPushResult, String>, mirror: MirrorSta
         Err(err) => {
             let hits = parse_leak_hits(&err).unwrap_or_default();
             view! {
-                <div class="card warn">
+                <div class="card">
                     <div class="err">{err}</div>
                     {(!hits.is_empty()).then(|| view! {
                         <div class="small">

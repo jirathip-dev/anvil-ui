@@ -8,6 +8,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Web, Mac and iPhone: Repos starts with "Needs a look" while checks are failing: the number of failed checks and a row
+  for each open pull request, in any repository, whose newest commit has one. A row opens the pull request. Five rows
+  show first, then "Show all". Nothing shows when no checks failed, and a failed load says so. The list takes one
+  request and needs a server with `GET /api/v1/prs/failing` (#99).
+- iPhone and iPad: swipe a pull request to open its files, or to merge it. Merge shows only for an open pull request
+  whose checks all passed and that cannot conflict with its base, and it opens the usual confirmation. If the pull
+  request changed in the meantime, nothing is merged and the row refreshes. VoiceOver lists the same actions (#100).
+- iPhone and iPad: **App Icon** in Settings, with Match iPhone (the default), Light and Dark. The browser tab and, on
+  macOS 26 or newer, the Mac app follow the system instead (#101).
 - iPhone haptics: a success when a merge, comment, new item or close is accepted, an error when an action fails, and a
   light tick when the selected tab changes. Live updates stay silent (#91).
 - Markdown images on web, desktop and iOS, from `![alt](path)` and a safe `<img>` subset (`src`, `alt`, `width`,
@@ -33,6 +42,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- iPhone and iPad load each list once at start instead of twice. The Mac app fills Repos by itself when the server
+  answers only after the app started, and it asks once for a list that the server refuses (#99).
 - Repos and activity show as soon as each arrives on iOS, macOS and Web, even if the server's support check is slow or
   fails. The last known repo list shows at once on start, marked as possibly out of date, and only for the same
   server. Code opens without waiting for the support check once its answer is known (#89).
@@ -54,6 +65,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- A new look on web, macOS and iPhone. It uses Drover's Graphite greys and state colors in Light and Dark, soft raised
+  cards and buttons, sunken search fields, and one soft pill for the top buttons. The tab bar floats, shrinks while you
+  scroll down and grows back when you scroll up. PR and Activity rows show normal states as one colored icon with a
+  spoken label and a tooltip. Words stay for failed checks and rare events. The commit code moved to the detail page, and
+  so did the actor where that page names them. Amber now only means that something needs you (#98).
 - Prioritize repository work on Web, GPUI and iOS. PR and issue rows show the title, state and the most
   important check or labels. Open a row for the full details. Code and Stats show language information.
   Sheets protect unsaved changes and pending submissions. Markdown preserves nested formatting (#72).
@@ -61,6 +77,8 @@ All notable changes to this project are documented here. The format follows
 - Enforce the strict Rust and TypeScript comment policy in source and tests.
   Document reconnect behavior and the shared client contracts. See [API contracts](docs/public-contracts.md).
 
+- New logo everywhere: a slate anvil with the branch mark above it, light and dark. It replaces every earlier logo file
+  (#101).
 - Refresh Light and Dark appearance, navigation and Whisper app icons (#66).
 - Single-repo routes now skip eager `/api/v1/repos` fetches and render immediately in parallel with capability
   detection, and `dist/index.html` loads a single zero-dependency bundle (`dist/@/app.bundle.js`, built by

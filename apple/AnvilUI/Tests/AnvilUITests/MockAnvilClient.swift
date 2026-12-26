@@ -90,6 +90,14 @@ final class MockAnvilClient: AnvilFfiClientProtocol, @unchecked Sendable {
     private var _protectionError: FfiError?
 
     var gate: RequestGate?
+    /// Holds the checks of a commit open.
+    var checksGate: RequestGate?
+    var checksError: FfiError?
+    var checkState = "pass"
+    /// What the core says about merging any pull request with checks.
+    var offered = true
+    /// Holds the answer about merging open.
+    var offerGate: RequestGate?
     /// Holds only the capability check open.
     var supportGate: RequestGate?
     /// Branches that moved since the screens loaded them.
@@ -104,8 +112,12 @@ final class MockAnvilClient: AnvilFfiClientProtocol, @unchecked Sendable {
     var slowPage: (skip: UInt32, gate: RequestGate)?
     /// Keeps the first snapshot back, so only replies fill the lists.
     var snapshotsAreSilent = false
+    /// Leaves the first connection to the test.
+    var streamIsSilent = false
     var version = "0.4.0"
     var listReposError: FfiError?
+    /// Pull requests with failed checks, and why loading them failed.
+    var failing = FfiFailingPrs(pulls: [], problem: nil)
     var stateSubscription: FakeStreamSubscription?
     var streamSubscription: FakeStreamSubscription?
     var caps = FfiCapabilities(
@@ -269,7 +281,9 @@ final class MockAnvilClient: AnvilFfiClientProtocol, @unchecked Sendable {
             _streamListener = listener
             streamSubscription = sub
         }
+        if streamIsSilent { return sub }
         listener.onStateChange(state: .live)
+        listener.onUpdate(update: .`init`)
         return sub
     }
 
@@ -312,6 +326,11 @@ final class MockAnvilClient: AnvilFfiClientProtocol, @unchecked Sendable {
         await gate?.pass()
         if let listReposError { throw listReposError }
         return repos
+    }
+
+    func failingPrs() async -> FfiFailingPrs {
+        countLoad("failing")
+        return failing
     }
 
     func listEvents(repo: String?, limit: UInt32) async throws -> [FfiForgeEvent] {
@@ -452,7 +471,18 @@ final class MockAnvilClient: AnvilFfiClientProtocol, @unchecked Sendable {
     }
 
     func listChecks(repo: String, sha: String) async throws -> [FfiCheckRun] {
-        [FfiCheckRun(repo: repo, sha: sha, name: "ci", state: "pass", summary: "ok", updatedAt: 1_700_000_100)]
+        countLoad("checks:\(sha)")
+        await checksGate?.pass()
+        if let checksError { throw checksError }
+        return [FfiCheckRun(repo: repo, sha: sha, name: "ci", state: checkState, summary: "ok", updatedAt: 1_700_000_100)]
+    }
+
+    func mergeOffers(repo: String, pulls: [FfiShownPull]) async -> [UInt64] {
+        guard !pulls.isEmpty else { return [] }
+        let numbers = offered ? pulls.map(\.pr.number) : []
+        countLoad("offer")
+        await offerGate?.pass()
+        return numbers
     }
 
     func getProtection(repo: String) async throws -> FfiBranchProtection {

@@ -45,11 +45,13 @@ public struct BranchesView: View {
                                         .anvilMono(13, weight: .bold)
                                         .foregroundStyle(palette.fg)
                                     if name == info.defaultBranch {
-                                        StatePill("default", tone: .neutral)
+                                        StatePill("default")
                                     }
                                     if isProtectedMergeBase(branch: name) {
                                         Image(systemName: "shield.lefthalf.filled")
-                                            .foregroundStyle(palette.amber)
+                                            .foregroundStyle(palette.mute)
+                                            .accessibilityLabel("Protected")
+                                            .help("Protected")
                                     }
                                     Spacer()
                                 }
@@ -59,7 +61,7 @@ public struct BranchesView: View {
                                 }
                             }
                         }
-                        .anvilCard(palette)
+                        .anvilRows()
                     } else {
                         AnvilEmptyState("no such repo")
                     }
@@ -78,8 +80,8 @@ public struct BranchesView: View {
                             onNavigate(.compare(repo: repo, base: base, head: "staging", threeDot: true))
                         } label: {
                             HStack(spacing: 8) {
-                                Image(systemName: "arrow.up.right.circle.fill")
-                                    .foregroundStyle(palette.amber)
+                                Image(systemName: "arrow.up.right.circle")
+                                    .foregroundStyle(palette.mute)
                                 Text("\(base) ← staging")
                                     .anvilMono(13, weight: .bold)
                                     .foregroundStyle(palette.cyan)
@@ -88,7 +90,7 @@ public struct BranchesView: View {
                                     .font(.system(size: 12, weight: .semibold))
                                     .foregroundStyle(palette.link)
                             }
-                            .anvilCard(palette, highlighted: palette.amber.opacity(0.6))
+                            .anvilCard(palette)
                         }
                         .buttonStyle(.plain)
                     }
@@ -106,12 +108,14 @@ public struct BranchesView: View {
                                                 .anvilMono(13, weight: .bold)
                                                 .foregroundStyle(palette.fg)
                                             if branch.default {
-                                                StatePill("default", tone: .neutral)
+                                                StatePill("default")
                                             }
                                             if isProtectedMergeBase(branch: branch.name) {
                                                 Image(systemName: "shield.lefthalf.filled")
                                                     .font(.system(size: 11))
-                                                    .foregroundStyle(palette.amber)
+                                                    .foregroundStyle(palette.mute)
+                                                    .accessibilityLabel("Protected")
+                                                    .help("Protected")
                                             }
                                         }
                                         HStack(spacing: 5) {
@@ -138,14 +142,14 @@ public struct BranchesView: View {
                                         }
                                         .anvilMono(11, weight: .semibold)
                                     }
-                                    .buttonStyle(.bordered)
+                                    .buttonStyle(.soft)
                                 }
 
                                 Button("Log") {
                                     onNavigate(.commits(repo: repo, gitRef: branch.name))
                                 }
                                 .anvilMono(11, weight: .semibold)
-                                .buttonStyle(.bordered)
+                                .buttonStyle(.soft)
                             }
                             .padding(.vertical, 10)
 
@@ -154,7 +158,7 @@ public struct BranchesView: View {
                             }
                         }
                     }
-                    .anvilCard(palette)
+                    .anvilRows()
                 }
             }
             .padding(Metrics.sheet)
@@ -191,7 +195,6 @@ public struct CompareView: View {
     @State private var cmp: FfiCompare?
     @State private var openPRs: [FfiPullRequest] = []
     @State private var parsedFiles: [FfiDiffFile] = []
-    @State private var headChecks: [FfiCheckRun]?
     @State private var isLoading = false
     @State private var errorMessage: String?
     @State private var showPromoteSheet = false
@@ -224,7 +227,7 @@ public struct CompareView: View {
                 .font(.subheadline.weight(.semibold))
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .anvilPrimary(palette.amber)
+        .anvilPrimary()
         .accessibilityHint("Review checks and confirm the protected branch")
     }
 
@@ -252,7 +255,7 @@ public struct CompareView: View {
                                 onNavigate(.compare(repo: repo, base: head, head: base, threeDot: threeDot))
                             }
                             .anvilMono(12, weight: .semibold)
-                            .buttonStyle(.bordered)
+                            .buttonStyle(.soft)
                         }
                         .anvilMono(15, weight: .bold)
 
@@ -282,14 +285,14 @@ public struct CompareView: View {
                             HStack {
                                 Label("Protected", systemImage: "shield.lefthalf.filled")
                                     .font(.caption.weight(.medium))
-                                    .foregroundStyle(palette.amber)
+                                    .foregroundStyle(palette.mute)
                                     .fixedSize()
                                 Spacer()
                                 promoteButton(to: pair.to).fixedSize()
                             }
                             promoteButton(to: pair.to)
                         }
-                        .anvilCard(palette, highlighted: palette.amber.opacity(0.75))
+                        .anvilCard(palette)
                     }
 
                     if cmp.commits.isEmpty {
@@ -320,7 +323,6 @@ public struct CompareView: View {
                     pair: pair,
                     compare: cmp,
                     existingPR: matchingOpenPR,
-                    runs: headChecks,
                     onOpenPR: { prNumber in
                         showPromoteSheet = false
                         onNavigate(.pullRequest(repo: repo, number: prNumber))
@@ -343,11 +345,9 @@ public struct CompareView: View {
             async let prsTask = try? store.listPullRequests(repo: repo, openOnly: true)
             let (loadedCmp, loadedPRs) = try await (cmpTask, prsTask)
             guard !Task.isCancelled else { return }
-            headChecks = nil
             cmp = loadedCmp
             adopt(loadedPRs)
             parsedFiles = parseUnifiedDiff(rawDiff: loadedCmp.diff)
-            await loadChecks(head: loadedCmp.headSha)
         } catch {
             errorMessage = AnvilFormatter.errorMessage(error)
         }
@@ -362,19 +362,12 @@ public struct CompareView: View {
         guard !Task.isCancelled else { return }
         if movedBase || movedHead { return await load() }
         adopt(loadedPRs)
-        await loadChecks(head: cmp.headSha)
     }
 
     private func adopt(_ loaded: [FfiPullRequest]?) {
         guard let loaded else { return }
         openPRs = loaded
         if matchingOpenPR?.draft == true { showPromoteSheet = false }
-    }
-
-    private func loadChecks(head sha: String) async {
-        guard !sha.isEmpty, let runs = try? await store.listChecks(repo: repo, sha: sha),
-              !Task.isCancelled, cmp?.headSha == sha else { return }
-        headChecks = runs
     }
 }
 
@@ -387,7 +380,6 @@ struct PromoteConfirmationSheet: View {
     let pair: FfiPromotionPair
     let compare: FfiCompare
     let existingPR: FfiPullRequest?
-    let runs: [FfiCheckRun]?
     let onOpenPR: (UInt64) -> Void
     let onCompleted: () -> Void
 
@@ -406,10 +398,10 @@ struct PromoteConfirmationSheet: View {
             VStack(alignment: .leading, spacing: 14) {
                 Label("Promote \(pair.from) → \(pair.to)", systemImage: "lock")
                     .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(palette.amber)
+                    .foregroundStyle(palette.fg)
 
                 if !isDone {
-                    ChecksMetaBanner(runs: runs)
+                    ConfirmChecks(store: store, repo: repo, sha: compare.headSha).id(compare.headSha)
 
                     HStack(spacing: 6) {
                         Text(AnvilFormatter.plural(compare.aheadBy, "commit"))
@@ -451,7 +443,7 @@ struct PromoteConfirmationSheet: View {
                             Task { await runPromote() }
                         }
                         .anvilMono(12, weight: .semibold)
-                        .anvilPrimary(palette.amber)
+                        .anvilPrimary()
                         .disabled(typed != pair.to || isBusy)
                     }
                 }

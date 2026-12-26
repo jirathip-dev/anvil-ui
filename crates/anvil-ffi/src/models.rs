@@ -471,6 +471,17 @@ impl From<ConnectionState> for FfiConnectionState {
     }
 }
 
+impl From<FfiConnectionState> for ConnectionState {
+    fn from(v: FfiConnectionState) -> Self {
+        match v {
+            FfiConnectionState::Off => Self::Off,
+            FfiConnectionState::Live => Self::Live,
+            FfiConnectionState::Reconnecting => Self::Reconnecting,
+            FfiConnectionState::Offline => Self::Offline,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum FfiStreamUpdate {
     Init,
@@ -484,6 +495,16 @@ impl From<StreamUpdate> for FfiStreamUpdate {
             StreamUpdate::Init => Self::Init,
             StreamUpdate::Tick => Self::Tick,
             StreamUpdate::Unknown { event, data } => Self::Unknown { event, data },
+        }
+    }
+}
+
+impl From<FfiStreamUpdate> for StreamUpdate {
+    fn from(v: FfiStreamUpdate) -> Self {
+        match v {
+            FfiStreamUpdate::Init => Self::Init,
+            FfiStreamUpdate::Tick => Self::Tick,
+            FfiStreamUpdate::Unknown { event, data } => Self::Unknown { event, data },
         }
     }
 }

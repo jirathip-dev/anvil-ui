@@ -36,7 +36,7 @@ pub(super) fn serve(router: Router) -> Option<(tokio::runtime::Runtime, std::net
     Some((rt, addr))
 }
 
-fn wait_for(backend: &DesktopBackend, ready: impl Fn(&AppState) -> bool) -> bool {
+pub(super) fn wait_for(backend: &DesktopBackend, ready: impl Fn(&AppState) -> bool) -> bool {
     let wait = async {
         while !backend.read_state(&ready) {
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -55,7 +55,7 @@ fn lists() -> Router {
         .route("/api/v1/events", get(mock_events))
 }
 
-fn url_of(addr: std::net::SocketAddr) -> ClientConfig {
+pub(super) fn url_of(addr: std::net::SocketAddr) -> ClientConfig {
     ClientConfig::new(format!("http://{addr}"))
 }
 

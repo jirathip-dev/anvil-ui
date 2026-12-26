@@ -95,7 +95,7 @@ pub fn IssueNewView(repo: String) -> impl IntoView {
                 <a class="btn" href=cancel_href on:click=on_cancel>"cancel"</a>
                 <button
                     type="button"
-                    data-submit="1"
+                    data-submit="1" class="primary"
                     disabled=move || sig.busy.get() || sig.title.get().trim().is_empty()
                     on:click=submit
                 >

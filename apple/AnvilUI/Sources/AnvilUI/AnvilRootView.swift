@@ -58,6 +58,7 @@ public struct AnvilRootView: View {
         .environment(\.anvilPalette, palette)
         .preferredColorScheme(store.preferences.scheme.preferredColorScheme)
         .tint(palette.link)
+        .softEdges()
         .modifier(HapticFeedback(haptics: store.haptics))
         .background {
             // Command-K stays registered whether or not a search button is in the toolbar.
@@ -115,7 +116,9 @@ public struct AnvilRootView: View {
     private var phoneTabShell: some View {
         TabView(selection: store.haptics.tab($phoneTab)) {
             NavigationStack(path: $reposPath) {
-                ReposView(store: store) { repoName in
+                ReposView(store: store) { pull in
+                    reposPath.append(pull)
+                } onSelectRepo: { repoName in
                     reposPath.append(repoName)
                 }
                 .navigationTitle("Repositories")
@@ -171,6 +174,7 @@ public struct AnvilRootView: View {
                 .tag(PhoneTab.search)
             }
         }
+        .shrinkingTabBar()
     }
 
     // MARK: - iPad / Mac Shell (Regular)
@@ -206,12 +210,12 @@ public struct AnvilRootView: View {
                                 if repo.openPrs > 0, !store.reposAreSaved {
                                     Label("\(repo.openPrs)", systemImage: "arrow.triangle.pull")
                                         .accessibilityLabel("\(repo.openPrs) open pull requests")
-                                        .foregroundStyle(selected ? .white : palette.green)
+                                        .foregroundStyle(selected ? .white : palette.open)
                                 }
                                 if repo.openIssues > 0, !store.reposAreSaved {
                                     Label("\(repo.openIssues)", systemImage: "circle.dotted")
                                         .accessibilityLabel("\(repo.openIssues) open issues")
-                                        .foregroundStyle(selected ? .white : palette.amber)
+                                        .foregroundStyle(selected ? .white : palette.mute)
                                 }
                             }
                             .labelStyle(.titleAndIcon)

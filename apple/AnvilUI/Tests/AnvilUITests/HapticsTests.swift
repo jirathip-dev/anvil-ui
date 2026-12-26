@@ -23,7 +23,7 @@ struct HapticsTests {
     private func target(head: String) -> MergeTarget {
         var pr = mock.samplePR
         pr.headSha = head
-        return MergeTarget(pr: pr, runs: nil)
+        return MergeTarget(pr: pr, checks: .unavailable)
     }
 
     @Test("Each event maps to its feedback", arguments: HapticEvent.allCases)

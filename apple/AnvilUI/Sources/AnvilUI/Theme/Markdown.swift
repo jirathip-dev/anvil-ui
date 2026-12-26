@@ -103,6 +103,7 @@ public struct MarkdownBlockView: View {
                         .anvilMono(12)
                         .fixedSize(horizontal: true, vertical: false)
                 }
+                .sharpEdges()
             }
             .padding(10).frame(maxWidth: .infinity, alignment: .leading)
             .background(palette.card, in: RoundedRectangle(cornerRadius: 8))
@@ -129,6 +130,7 @@ public struct MarkdownBlockView: View {
                     ForEach(rows.indices, id: \.self) { index in cells(rows[index]) }
                 }
             }
+            .sharpEdges()
         case .rule:
             Divider().overlay(palette.line)
         }

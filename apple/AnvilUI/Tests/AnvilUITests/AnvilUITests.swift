@@ -183,7 +183,7 @@ struct AnvilStoreTests {
             clientFactory: { _, _, _ in mock }
         )
         await store.connect(startLiveStream: false)
-        let opened = MergeTarget(pr: mock.samplePR, runs: [])
+        let opened = MergeTarget(pr: mock.samplePR, checks: .ready([]))
         mock.samplePR.headSha = "feedface1234567"
 
         let refresh = store.liveRefreshToken
@@ -192,7 +192,7 @@ struct AnvilStoreTests {
         #expect(mock.lastMergeArgs == nil)
         #expect(store.liveRefreshToken == refresh)
 
-        let reloaded = MergeTarget(pr: mock.samplePR, runs: [])
+        let reloaded = MergeTarget(pr: mock.samplePR, checks: .ready([]))
         #expect(reloaded.id != opened.id)
         guard case let .merged(pr) = await store.merge(reloaded, typedConfirmation: "main") else {
             Issue.record("Expected the reloaded head to merge")
@@ -444,7 +444,7 @@ struct AnvilStoreTests {
 
 @Suite("AnvilFormatter & Schemes")
 struct AnvilFormatterTests {
-    @Test("Relative time, byte sizes, percentages, search highlights, and event descriptions")
+    @Test("Relative time, byte sizes, percentages, and search highlights")
     func formattingAndEvents() {
         let now: Int64 = 1_700_000_000
         #expect(AnvilFormatter.ago(now - 10, now: now) == "now")
@@ -462,28 +462,6 @@ struct AnvilFormatterTests {
         let hits = AnvilFormatter.highlightSegments(text: "Hello Anvil World", query: "anvil")
         #expect(hits.count == 3)
         #expect(hits[1].part == "Anvil" && hits[1].isHit)
-
-        let ev = FfiForgeEvent(
-            seq: 1, ts: now, repo: "demo", kind: "issue.opened", actor: "alice",
-            dataJson: #"{"number":7,"title":"Fix diff"}"#
-        )
-        let desc = AnvilFormatter.describeEvent(ev)
-        #expect(desc.detail == "#7 Fix diff")
-        #expect(desc.sha == nil)
-        #expect(desc.target == .issue(repo: "demo", number: 7))
-
-        let sync = AnvilFormatter.describeEvent(FfiForgeEvent(
-            seq: 2, ts: now, repo: "demo", kind: "pr.synchronize", actor: "bot",
-            dataJson: #"{"number":7,"sha":"abcdef0123456789"}"#
-        ))
-        #expect(sync.detail == "#7")
-        #expect(sync.sha == "abcdef0")
-        let check = AnvilFormatter.describeEvent(FfiForgeEvent(
-            seq: 3, ts: now, repo: "demo", kind: "check.updated", actor: "ci",
-            dataJson: #"{"name":"build","state":"success","sha":"fedcba9876"}"#
-        ))
-        #expect(check.detail == "build success")
-        #expect(check.sha == "fedcba9")
 
         #expect(AnvilSchemeChoice.auto.next() == .cleanLight)
         #expect(AnvilSchemeChoice.cleanLight.next() == .cleanDark)

@@ -3,7 +3,8 @@ use std::future::Future;
 use std::rc::Rc;
 
 use anvil_client::{
-    Branch, Capabilities, ClientError, LiveRefresh, Moved, RepoInfo, RunningLoads, SavedServer,
+    Branch, Capabilities, ClientError, FailingPr, LiveRefresh, Loadable, Moved, RepoInfo,
+    RunningLoads, SavedServer,
 };
 use leptos::prelude::*;
 use leptos::task::{spawn_local, spawn_local_scoped_with_cancellation};
@@ -22,6 +23,7 @@ pub(crate) struct LiveState {
     repos_saved: RwSignal<bool>,
     pub(crate) defaults: RwSignal<BTreeMap<String, String>>,
     activity: RwSignal<BTreeMap<String, i64>>,
+    failing_prs: RwSignal<Loadable<Vec<FailingPr>>>,
 }
 
 impl LiveState {
@@ -33,6 +35,7 @@ impl LiveState {
             repos_saved: RwSignal::new(false),
             defaults: RwSignal::new(BTreeMap::new()),
             activity: RwSignal::new(BTreeMap::new()),
+            failing_prs: RwSignal::new(Loadable::default()),
         }
     }
 }
@@ -67,6 +70,12 @@ impl AppCtx {
     #[must_use]
     pub fn activity(&self) -> RwSignal<BTreeMap<String, i64>> {
         self.live_state(|s| s.activity)
+    }
+
+    /// Pull requests with failed checks, as last loaded, so Repos shows them at once on the way back.
+    #[must_use]
+    pub fn failing_prs(&self) -> RwSignal<Loadable<Vec<FailingPr>>> {
+        self.live_state(|s| s.failing_prs)
     }
 
     /// Loads data now and again on every refresh.

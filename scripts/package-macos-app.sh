@@ -13,7 +13,7 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
-icon_png="$root/apple/AnvilApp/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png"
+icon_png="$root/apple/AnvilApp/Resources/Assets.xcassets/AppIcon.appiconset/light.png"
 binary=""
 tag=""
 version="0.1.0"
@@ -62,7 +62,7 @@ if [[ ! -f "$binary" ]]; then
     exit 1
 fi
 if [[ ! -f "$icon_png" ]]; then
-    echo "package-macos-app.sh: G1 icon source not found: $icon_png" >&2
+    echo "package-macos-app.sh: icon source not found: $icon_png" >&2
     exit 1
 fi
 

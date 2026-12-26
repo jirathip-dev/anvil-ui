@@ -14,7 +14,7 @@ use crate::http::{
     REFUSAL_READ_BUDGET_MS, await_before_deadline, http_error_from_body, is_cancelled,
     timeout_error, wait_for_cancel,
 };
-use crate::sse::{ConnectionState, ReconnectBackoff, StreamUpdate};
+use crate::sse::{ConnectionState, ReconnectBackoff, StateReporter, StreamUpdate};
 
 struct FetchDeadline {
     window: Window,
@@ -335,7 +335,7 @@ enum StreamMsg {
 
 enum AttemptOutcome {
     Cancelled,
-    Closed { was_live: bool },
+    Closed,
 }
 
 pub(crate) async fn run_stream(
@@ -344,16 +344,10 @@ pub(crate) async fn run_stream(
     mut on_state: impl FnMut(ConnectionState),
     mut on_update: impl FnMut(StreamUpdate),
 ) -> Result<(), ClientError> {
-    let mut current: Option<ConnectionState> = None;
-    let mut emit_state = |next: ConnectionState| {
-        if current != Some(next) {
-            current = Some(next);
-            on_state(next);
-        }
-    };
+    let mut states = StateReporter::default();
 
     if is_cancelled(&mut cancel) {
-        emit_state(ConnectionState::Off);
+        states.report(&mut on_state, ConnectionState::Off);
         return Ok(());
     }
 
@@ -362,23 +356,25 @@ pub(crate) async fn run_stream(
 
     loop {
         if is_cancelled(&mut cancel) {
-            emit_state(ConnectionState::Off);
+            states.report(&mut on_state, ConnectionState::Off);
             return Ok(());
         }
-        emit_state(ConnectionState::Reconnecting);
-        match stream_once_wasm(&url, &mut cancel, &mut emit_state, &mut on_update).await? {
+        states.start_attempt();
+        states.report(&mut on_state, ConnectionState::Reconnecting);
+        let mut report = |next| states.report(&mut on_state, next);
+        match stream_once_wasm(&url, &mut cancel, &mut report, &mut on_update).await? {
             AttemptOutcome::Cancelled => {
-                emit_state(ConnectionState::Off);
+                states.report(&mut on_state, ConnectionState::Off);
                 return Ok(());
             }
-            AttemptOutcome::Closed { was_live } => {
-                if was_live {
+            AttemptOutcome::Closed => {
+                if states.was_live() {
                     backoff.reset();
                 }
-                emit_state(ConnectionState::Offline);
+                states.report(&mut on_state, ConnectionState::Offline);
                 let delay_ms = backoff.next_delay_ms();
                 if !sleep_ms_or_cancel(delay_ms, &mut cancel).await {
-                    emit_state(ConnectionState::Off);
+                    states.report(&mut on_state, ConnectionState::Off);
                     return Ok(());
                 }
             }
@@ -389,7 +385,7 @@ pub(crate) async fn run_stream(
 async fn stream_once_wasm(
     url: &str,
     cancel: &mut watch::Receiver<bool>,
-    emit_state: &mut impl FnMut(ConnectionState),
+    report: &mut impl FnMut(ConnectionState),
     on_update: &mut impl FnMut(StreamUpdate),
 ) -> Result<AttemptOutcome, ClientError> {
     let es = EventSource::new(url).map_err(|e| js_local_error(&e))?;
@@ -431,25 +427,16 @@ async fn stream_once_wasm(
     es.add_event_listener_with_callback("update", on_msg.as_ref().unchecked_ref())
         .map_err(|e| js_local_error(&e))?;
 
-    let mut was_live = false;
     let outcome = loop {
         tokio::select! {
             biased;
             () = wait_for_cancel(cancel) => break AttemptOutcome::Cancelled,
             msg = rx.recv() => {
-                let Some(msg) = msg else { break AttemptOutcome::Closed { was_live }; };
+                let Some(msg) = msg else { break AttemptOutcome::Closed; };
                 match msg {
-                    StreamMsg::State(next) => {
-                        if next == ConnectionState::Live {
-                            was_live = true;
-                        }
-                        emit_state(next);
-                    }
-                    StreamMsg::Update(update) => {
-                        was_live = true;
-                        on_update(update);
-                    }
-                    StreamMsg::Closed => break AttemptOutcome::Closed { was_live },
+                    StreamMsg::State(next) => report(next),
+                    StreamMsg::Update(update) => on_update(update),
+                    StreamMsg::Closed => break AttemptOutcome::Closed,
                 }
             }
         }

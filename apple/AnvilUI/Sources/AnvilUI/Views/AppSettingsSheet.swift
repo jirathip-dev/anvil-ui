@@ -1,18 +1,21 @@
 import AnvilFFI
 import SwiftUI
 
-/// Global app settings sheet: Anvil server URL, Bearer token, actor name, colour scheme,
+/// Global app settings sheet: Anvil server URL, Bearer token, actor name, colour scheme, app icon,
 /// diff mode, collapse threshold, and FFI version.
 public struct AppSettingsSheet: View {
     @Environment(\.anvilPalette) private var palette
     @Environment(\.dismiss) private var dismiss
     let store: AnvilAppStore
+    private let appIcon = AppIconSetting.system
 
     @State private var serverURL = ""
     @State private var actor = ""
     @State private var tokenInput = ""
     @State private var clearExistingToken = false
     @State private var scheme: AnvilSchemeChoice = .auto
+    @State private var icon: AppIconChoice = .matchPhone
+    @State private var iconFailed = false
     @State private var diffMode: AnvilDiffMode = .unified
     @State private var collapseLines = AnvilPreferences.defaultCollapseLines
     @State private var testStatus: String?
@@ -87,6 +90,19 @@ public struct AppSettingsSheet: View {
                         }
                     }
 
+                    if appIcon.isAvailable {
+                        Picker("App Icon", selection: $icon) {
+                            ForEach(AppIconChoice.allCases) { choice in
+                                Text(choice.label).tag(choice)
+                            }
+                        }
+                        if iconFailed {
+                            Text("The app icon could not be changed. Try again.")
+                                .font(.subheadline)
+                                .foregroundStyle(palette.red)
+                        }
+                    }
+
                     Picker("Wide Diff Mode", selection: $diffMode) {
                         ForEach(AnvilDiffMode.allCases) { mode in
                             Text(mode.label).tag(mode)
@@ -126,7 +142,8 @@ public struct AppSettingsSheet: View {
             .modifier(SheetEdits(
                 dirty: serverURL != store.preferences.serverURL || actor != store.preferences.actor
                     || !tokenInput.isEmpty || clearExistingToken || scheme != store.preferences.scheme
-                    || diffMode != store.preferences.diffMode || collapseLines != store.preferences.collapseLines,
+                    || icon != appIcon.current || diffMode != store.preferences.diffMode
+                    || collapseLines != store.preferences.collapseLines,
                 pending: isSaving || isTesting
             ))
             .toolbar {
@@ -138,13 +155,18 @@ public struct AppSettingsSheet: View {
                 }
             }
             .onAppear {
-                serverURL = store.preferences.serverURL
-                actor = store.preferences.actor
-                scheme = store.preferences.scheme
-                diffMode = store.preferences.diffMode
-                collapseLines = store.preferences.collapseLines
+                showSavedPreferences()
+                icon = appIcon.current
             }
         }
+    }
+
+    private func showSavedPreferences() {
+        serverURL = store.preferences.serverURL
+        actor = store.preferences.actor
+        scheme = store.preferences.scheme
+        diffMode = store.preferences.diffMode
+        collapseLines = store.preferences.collapseLines
     }
 
     private func effectiveTokenForProbe() -> String? {
@@ -195,6 +217,16 @@ public struct AppSettingsSheet: View {
             prefs.diffMode = diffMode
             prefs.collapseLines = collapseLines
         }, tokenUpdate: tokenUpdate)
-        dismiss()
+        showSavedPreferences()
+        tokenInput = ""
+        clearExistingToken = false
+        do {
+            iconFailed = false
+            try await appIcon.apply(icon)
+            dismiss()
+        } catch {
+            iconFailed = true
+            store.haptics.play(.failed)
+        }
     }
 }

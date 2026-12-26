@@ -251,10 +251,11 @@ fn HeaderBar() -> impl IntoView {
                     }
                 }}
             </div>
+            <span class="tools">
             {move || {
                 let (cls, title) = match ctx.conn.get() {
                     ConnectionState::Live => ("live", "Live"),
-                    ConnectionState::Reconnecting => ("retry", "Reconnecting"),
+                    ConnectionState::Reconnecting => ("", "Reconnecting"),
                     ConnectionState::Offline => ("down", "Offline"),
                     ConnectionState::Off => ("", "Paused"),
                 };
@@ -267,6 +268,7 @@ fn HeaderBar() -> impl IntoView {
             }}
             <button class="tool" type="button" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts" on:click=move |_| ctx.sheet.set(Some(ActiveSheet::Help))>{icon(Icon::Help)}</button>
             <button class="tool" type="button" title="Preferences" aria-label="Preferences" on:click=move |_| ctx.sheet.set(Some(ActiveSheet::Settings))>{icon(Icon::Preferences)}</button>
+            </span>
         </header>
         {move || {
             let wr = ctx.web_route.get();
@@ -374,7 +376,7 @@ fn NavTab(
     badge: Option<u64>,
 ) -> impl IntoView {
     view! {
-        <a href=href class:on=active aria-current=active.then_some("page")>
+        <a href=href title=label class:on=active aria-current=active.then_some("page")>
             {icon(glyph)}
             <span class="t">{label}</span>
             {badge.map(|n| view! { <span class="n">{format!(" {n}")}</span> })}
@@ -425,10 +427,10 @@ fn page_for(wr: WebRoute, caps_ready: bool, caps: &Capabilities) -> Page {
     }
     wr.resolve(caps.supports_browse())
         .map_or(Page::Missing, |route| {
-            let supported = if matches!(route, Route::Stats { .. }) {
-                caps.supports_stats()
-            } else {
-                caps.supports_browse()
+            let supported = match &route {
+                Route::Stats { .. } => caps.supports_stats(),
+                Route::Search { .. } => caps.supports_browse(),
+                other => !other.needs_caps() || caps.supports_browse(),
             };
             Page::Shown { route, supported }
         })
@@ -518,11 +520,24 @@ mod tests {
     }
 
     #[test]
-    fn repos_never_wait_for_support() {
-        let repos = WebRoute::Known(Route::Repos);
-        assert!(matches!(
-            page_for(repos, false, &Capabilities::default()),
-            Page::Shown { .. }
-        ));
+    fn learning_support_mounts_only_pages_that_need_it_again() {
+        let (none, browse) = (
+            Capabilities::default(),
+            Capabilities::new(["browse".to_owned()], true),
+        );
+        let stays = |route: Route| {
+            let page = |ready, caps| page_for(WebRoute::Known(route.clone()), ready, caps);
+            assert!(matches!(page(false, &none), Page::Shown { .. }));
+            page(false, &none) == page(true, &browse)
+        };
+        assert!(stays(Route::Repos));
+        assert!(stays(Route::Events));
+        assert!(stays(Route::IssueNew {
+            repo: "demo".into()
+        }));
+        assert!(!stays(Route::Search {
+            repo: None,
+            query: String::new()
+        }));
     }
 }

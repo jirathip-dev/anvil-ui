@@ -1,7 +1,8 @@
-use crate::components::{Icon, icon};
-use anvil_client::{CheckClass, ago, describe_event};
+use anvil_client::look::{Tone, event_row};
+use anvil_client::{ForgeEvent, ago};
 use leptos::prelude::*;
 
+use crate::marks::{mark_icon, mark_words};
 use crate::state::AppCtx;
 
 /// Renders the live global events feed (`/?view=events`).
@@ -25,42 +26,32 @@ pub fn EventsView() -> impl IntoView {
             }
             Some(Ok(events)) => {
                 let now = ctx.now_secs.get();
-                events
-                    .into_iter()
-                    .map(|ev| {
-                        let desc = describe_event(&ev);
-                        let when = ago(ev.ts, now);
-                        let dot_cls = desc.check_class.map(|c| match c {
-                            CheckClass::Ok => "ok",
-                            CheckClass::Bad => "ba",
-                            CheckClass::Warn => "wa",
-                            CheckClass::Other => "m",
-                        });
-                        let sub = format!("{} · {}", ev.kind, ev.actor);
-                        let inner = view! {
-                            <span class="main">
-                                <span class="rt">
-                                    <b>{icon(if ev.kind.contains("issue") {Icon::Issue} else if ev.kind.contains("merge") {Icon::Merge} else if ev.kind.contains("pr") {Icon::Pull} else if ev.kind.contains("check"){Icon::Check} else {Icon::Activity})}{ev.repo.clone()}</b>
-                                    " "
-                                    {dot_cls.map(|cls| view! { <span class=cls>"● "</span> })}
-                                    {desc.detail}
-                                    {desc.sha.map(|sha| view! { " " <span class="sha">{sha}</span> })}
-                                </span>
-                                <span class="rs">{sub}</span>
-                            </span>
-                            <span class="rv">{when}</span>
-                        };
-                        if let Some(target) = desc.target {
-                            let href = target.to_href();
-                            view! { <a class="row" href=href>{inner}</a> }.into_any()
-                        } else {
-                            view! { <div class="row">{inner}</div> }.into_any()
-                        }
-                    })
-                    .collect_view()
-                    .into_any()
+                let can_browse = ctx.caps.get().supports_browse();
+                let rows = events.iter().map(|ev| render_event(ev, now, can_browse)).collect_view();
+                view! { <div class="soft">{rows}</div> }.into_any()
             }
         }}
     }
     .into_any()
+}
+
+fn render_event(ev: &ForgeEvent, now: i64, can_browse: bool) -> AnyView {
+    let row = event_row(ev, can_browse);
+    let failed = row.mark.tone == Tone::Failed;
+    let inner = view! {
+        <span class="slot">{mark_icon(&row.mark, false.into())}</span>
+        <span class="main">
+            <span class="rt">
+                <b>{ev.repo.clone()}</b>
+                <span class="what" class:st-fail=failed>
+                    {mark_words(&row.mark)}" "{row.text}{row.actor.map(|actor| format!(" · {actor}"))}
+                </span>
+            </span>
+        </span>
+        <span class="rv">{ago(ev.ts, now)}</span>
+    };
+    match row.target.map(|target| target.to_href()) {
+        Some(href) => view! { <a class="row" href=href>{inner}</a> }.into_any(),
+        None => view! { <div class="row">{inner}</div> }.into_any(),
+    }
 }

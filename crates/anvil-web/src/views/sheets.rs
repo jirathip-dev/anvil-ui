@@ -1,8 +1,9 @@
 use crate::components::{Icon, icon};
 use anvil_client::{
-    CheckClass, CheckRun, ClientError, CommitSummary, DiffMode, HELP_ENTRIES, MergeConfirmation,
-    PrTab, PromotionStep, Route, SchemeChoice, classify_check_state, is_protected_base, plural,
-    promotion_pair, sort_checks,
+    CheckRun, ClientError, CommitSummary, DiffMode, HELP_ENTRIES, MergeConfirmation, PrTab,
+    PromotionStep, Route, SchemeChoice, is_protected_base,
+    look::{Tone, state_tone},
+    plural, promotion_pair, sort_checks,
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -18,7 +19,7 @@ struct MergeSheetArgs {
     head_sha: String,
     pr_title: String,
     checks_note: String,
-    checks_warn: bool,
+    checks_tone: Tone,
 }
 
 struct PromoteSheetArgs {
@@ -37,7 +38,7 @@ pub enum HeadChecksSummary {
     Unavailable(String),
     Empty,
     Runs {
-        non_ok: Vec<(bool, String, String)>,
+        non_ok: Vec<(Tone, String, String)>,
         ok_count: u64,
     },
 }
@@ -76,14 +77,12 @@ pub fn summarize_head_checks(checks: &Result<Vec<CheckRun>, ClientError>) -> Hea
         Ok(runs) if runs.is_empty() => return HeadChecksSummary::Empty,
         Ok(runs) => runs,
     };
-    let sorted = sort_checks(runs);
     let mut non_ok = Vec::new();
     let mut ok_count = 0_u64;
-    for run in sorted {
-        match classify_check_state(&run.state) {
-            CheckClass::Ok => ok_count += 1,
-            CheckClass::Bad => non_ok.push((true, run.name, run.state)),
-            CheckClass::Warn | CheckClass::Other => non_ok.push((false, run.name, run.state)),
+    for run in sort_checks(runs) {
+        match state_tone(&run.state) {
+            Tone::Passed => ok_count += 1,
+            tone => non_ok.push((tone, run.name, run.state)),
         }
     }
     HeadChecksSummary::Runs { non_ok, ok_count }
@@ -174,7 +173,7 @@ fn render_active_sheet(ctx: AppCtx, active: ActiveSheet) -> AnyView {
             head_sha,
             pr_title,
             checks_note,
-            checks_warn,
+            checks_tone,
         } => render_merge_sheet(
             ctx,
             MergeSheetArgs {
@@ -185,7 +184,7 @@ fn render_active_sheet(ctx: AppCtx, active: ActiveSheet) -> AnyView {
                 head_sha,
                 pr_title,
                 checks_note,
-                checks_warn,
+                checks_tone,
             },
         ),
         ActiveSheet::Promote {
@@ -365,7 +364,7 @@ fn render_protected_confirm_box(sig: ConfirmSignals, action: &str) -> Option<Any
         let base = sig.base.get_value();
         let prompt = format!("`{base}` is protected. Type `{base}` to confirm {action}:");
         view! {
-            <div class="card warn">
+            <div class="card need">
                 <div class="small">{prompt}</div>
                 <input
                     class="filter"
@@ -397,7 +396,7 @@ fn render_confirm_actions(
             <button
                 type="submit"
                 data-submit="1"
-                class=if sig.protected { "warn" } else { "" }
+                class="primary"
                 disabled=move || !sig.can_submit()
             >
                 {move || if sig.busy.get() { busy_label } else { idle_label }}
@@ -453,7 +452,7 @@ fn render_merge_sheet(ctx: AppCtx, args: MergeSheetArgs) -> AnyView {
         <form on:submit=do_merge>
             <h3>{icon(Icon::Merge)}{heading}</h3>
             <div class="m small">{summary}</div>
-            <div class=if args.checks_warn { "wa small" } else { "m small" } role="status">{args.checks_note}</div>
+            <div class=format!("small {}", args.checks_tone.css_class()) role="status">{args.checks_note}</div>
             {move || if head_moved.get() {
                 render_head_moved(ctx, sig)
             } else {
@@ -477,7 +476,7 @@ fn render_head_moved(ctx: AppCtx, sig: ConfirmSignals) -> AnyView {
         <div class="err" role="alert">{move || sig.err.get()}</div>
         <div class="acts">
             <button type="button" on:click=move |_| ctx.dismiss_sheet()>"cancel"</button>
-            <button type="button" on:click=load>"load new commits"</button>
+            <button type="button" class="primary" on:click=load>"load new commits"</button>
         </div>
     }
     .into_any()
@@ -496,10 +495,9 @@ fn render_head_checks_view(summary: HeadChecksSummary) -> AnyView {
             <div class="meta">
                 {non_ok
                     .into_iter()
-                    .map(|(is_bad, name, state)| {
-                        let cls = if is_bad { "ba" } else { "wa" };
-                        let mark = if is_bad { "✕" } else { "○" };
-                        view! { <span class=cls>{format!("{mark} {name} · {state}")}</span> }
+                    .map(|(tone, name, state)| {
+                        let mark = if tone == Tone::Failed { "✕" } else { "○" };
+                        view! { <span class=tone.css_class()>{format!("{mark} {name} · {state}")}</span> }
                     })
                     .collect_view()}
                 {(ok_count > 0).then(|| view! {
@@ -719,13 +717,15 @@ mod tests {
             sample_check("build", "failure"),
             sample_check("deploy", "pending"),
             sample_check("unit", "pass"),
+            sample_check("docs", "skipped"),
         ];
         assert_eq!(
             summarize_head_checks(&Ok(runs)),
             HeadChecksSummary::Runs {
                 non_ok: vec![
-                    (true, "build".into(), "failure".into()),
-                    (false, "deploy".into(), "pending".into())
+                    (Tone::Failed, "build".into(), "failure".into()),
+                    (Tone::Checking, "deploy".into(), "pending".into()),
+                    (Tone::Quiet, "docs".into(), "skipped".into())
                 ],
                 ok_count: 2,
             }

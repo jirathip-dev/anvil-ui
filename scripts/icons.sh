@@ -1,14 +1,13 @@
 #!/bin/sh
-# Re-render the PWA PNG icons in dist/@/ from assets/logo/anvil.svg, the G1 master (dev-only, not part of the gate).
-# The background (#152336) is G1's sky navy and must match the manifest and the theme-color meta.
-# The PNGs are full-bleed: the tile's rounded corners are removed, because iOS, macOS and Android
-# apply their own mask. The favicon (dist/@/icon.svg) is drawn by hand and is not touched here.
+# Re-render every PNG icon from the two approved logos, assets/logo/anvil-light.svg and anvil-dark.svg
+# (dev-only, not part of the gate). The SVGs are used as they are and are already full-bleed: iOS, macOS and
+# Android apply their own corner mask. dist/@/icon-light.svg and icon-dark.svg are plain copies of them.
 #
 #   scripts/icons.sh            # needs a headless Chrome; set CHROME=/path/to/chrome to choose one
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
-master=$root/assets/logo/anvil.svg
 out=$root/dist/@
+catalog=$root/apple/AnvilApp/Resources/Assets.xcassets
 if [ -z "${CHROME:-}" ]; then
     for c in "$HOME"/Library/Caches/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-*/chrome-headless-shell \
         "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
@@ -19,31 +18,50 @@ fi
 [ -n "${CHROME:-}" ] || { echo "icons.sh: no headless Chrome found; set CHROME" >&2; exit 2; }
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-# Full bleed: square tile, no clip radius.
-sed 's/rx="112"/rx="0"/' "$master" > "$tmp/square.svg"
-for n in 180 192 512; do
-    printf '<!doctype html><style>html,body{margin:0;background:#152336}img{display:block}</style><img src="square.svg" width="%s" height="%s">' "$n" "$n" > "$tmp/$n.html"
+cp "$root/assets/logo/anvil-light.svg" "$tmp/light.svg"
+cp "$root/assets/logo/anvil-dark.svg" "$tmp/dark.svg"
+
+# shot <html file> <width> <height> <output png>
+shot() {
     perl -e 'alarm 50; exec @ARGV' "$CHROME" --headless --hide-scrollbars --force-device-scale-factor=1 \
-        --allow-file-access-from-files --window-size="$n,$n" --virtual-time-budget=2000 \
-        --screenshot="$tmp/$n.png" "file://$tmp/$n.html" >/dev/null 2>&1
-    mv "$tmp/$n.png" "$out/icon-$n.png"
-    echo "wrote dist/@/icon-$n.png"
-done
-apple_iconset=$root/apple/AnvilApp/Resources/Assets.xcassets/AppIcon.appiconset
-if [ -d "$apple_iconset" ]; then
-    printf '<!doctype html><style>html,body{margin:0;background:#152336}img{display:block}</style><img src="square.svg" width="1024" height="1024">' > "$tmp/1024.html"
-    perl -e 'alarm 50; exec @ARGV' "$CHROME" --headless --hide-scrollbars --force-device-scale-factor=1 \
-        --allow-file-access-from-files --window-size=1024,1024 --virtual-time-budget=2000 \
-        --screenshot="$tmp/1024.png" "file://$tmp/1024.html" >/dev/null 2>&1
-    mv "$tmp/1024.png" "$apple_iconset/AppIcon-1024.png"
-    echo "wrote apple/AnvilApp/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png"
-fi
-# Maskable: the art at 80% (offset 51, size 410), so the horn tip and the top merge ring stay inside
-# Android's 80% safe circle. The margin continues the art: sky navy down to the floor line
-# (51 + 424*0.8 = 390.2), the 8px floor edge (#3a4c61), then the floor (#253242), so no frame shows.
-printf '<!doctype html><style>html{height:512px;background:linear-gradient(#152336 0 390.2px,#3a4c61 390.2px 398.2px,#253242 398.2px)}body{margin:0}img{position:absolute;left:51px;top:51px}</style><img src="square.svg" width="410" height="410">' > "$tmp/m.html"
-perl -e 'alarm 50; exec @ARGV' "$CHROME" --headless --hide-scrollbars --force-device-scale-factor=1 \
-    --allow-file-access-from-files --window-size=512,512 --virtual-time-budget=2000 \
-    --screenshot="$tmp/m.png" "file://$tmp/m.html" >/dev/null 2>&1
-mv "$tmp/m.png" "$out/icon-maskable-512.png"
-echo "wrote dist/@/icon-maskable-512.png"
+        --allow-file-access-from-files --window-size="$2,$3" --virtual-time-budget=2000 \
+        --screenshot="$tmp/shot.png" "file://$1" >/dev/null 2>&1
+    mv "$tmp/shot.png" "$4"
+    echo "wrote ${4#"$root"/}"
+}
+
+# icon <svg name> <size> <output png>
+icon() {
+    printf '<!doctype html><style>body{margin:0}img{display:block}</style><img src="%s.svg" width="%s" height="%s">' "$1" "$2" "$2" > "$tmp/icon.html"
+    shot "$tmp/icon.html" "$2" "$2" "$3"
+}
+
+cp "$tmp/light.svg" "$out/icon-light.svg"
+cp "$tmp/dark.svg" "$out/icon-dark.svg"
+for n in 180 192 512; do icon light "$n" "$out/icon-$n.png"; done
+
+# Maskable: the art at 75% over the same full-bleed background, so the horn, the base and the branch mark
+# stay inside Android's 80% safe circle.
+tile='<rect width="100" height="100" fill="url(#g)"\/>'
+sed -e "s/$tile/&<g transform=\"translate(50 50) scale(.75) translate(-50 -53)\">/" -e 's/<\/svg>/<\/g><\/svg>/' \
+    "$tmp/light.svg" > "$tmp/maskable.svg"
+grep -q 'scale(.75)' "$tmp/maskable.svg" || { echo "icons.sh: the logo's background tile changed; fix the maskable render" >&2; exit 1; }
+icon maskable 512 "$out/icon-maskable-512.png"
+
+icon light 1024 "$catalog/AppIcon.appiconset/light.png"
+icon dark 1024 "$catalog/AppIcon.appiconset/dark.png"
+cp "$catalog/AppIcon.appiconset/light.png" "$catalog/AppIconLight.appiconset/light.png"
+cp "$catalog/AppIcon.appiconset/dark.png" "$catalog/AppIconDark.appiconset/dark.png"
+
+# Review sheet: both icons at their real pixel sizes, on a light and a dark background.
+{
+    printf '<!doctype html><style>body{margin:0;display:grid;grid-template-columns:1456px 1456px}div{display:flex;align-items:flex-end;gap:24px;padding:24px;height:1024px}img{border-radius:22.5%%}</style>'
+    for art in light dark; do
+        for page in '#ffffff' '#161616'; do
+            printf '<div style="background:%s">' "$page"
+            for n in 1024 180 60 32 16; do printf '<img src="%s.svg" width="%s" height="%s">' "$art" "$n" "$n"; done
+            printf '</div>'
+        done
+    done
+} > "$tmp/sheet.html"
+shot "$tmp/sheet.html" 2912 2144 "$root/docs/design/app-icon.png"
