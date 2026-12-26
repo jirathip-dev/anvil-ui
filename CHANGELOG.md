@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Web, Mac and iPhone: Repos starts with "Needs a look" while checks are failing: the number of failed checks and a row
+  for each open pull request, in any repository, whose newest commit has one. A row opens the pull request. Five rows
+  show first, then "Show all". Nothing shows when no checks failed, and a failed load says so. The list takes one
+  request and needs a server with `GET /api/v1/prs/failing` (#99).
 - iPhone and iPad: swipe a pull request to open its files, or to merge it. Merge shows only for an open pull request
   whose checks all passed and that cannot conflict with its base, and it opens the usual confirmation. If the pull
   request changed in the meantime, nothing is merged and the row refreshes. VoiceOver lists the same actions (#100).
@@ -38,6 +42,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- iPhone and iPad load each list once at start instead of twice. The Mac app fills Repos by itself when the server
+  answers only after the app started, and it asks once for a list that the server refuses (#99).
 - Repos and activity show as soon as each arrives on iOS, macOS and Web, even if the server's support check is slow or
   fails. The last known repo list shows at once on start, marked as possibly out of date, and only for the same
   server. Code opens without waiting for the support check once its answer is known (#89).

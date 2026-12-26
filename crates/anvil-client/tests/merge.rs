@@ -1,5 +1,5 @@
 use anvil_client::{
-    AnvilClient, AnvilStore, ClientConfig, ClientError, MergeConfirmation, PullRequest,
+    Action, AnvilClient, AnvilStore, ClientConfig, ClientError, MergeConfirmation, PullRequest,
 };
 use axum::http::StatusCode;
 use serde_json::{Value, json};
@@ -133,6 +133,11 @@ async fn refused_merge_marks_the_shown_pull_request_stale() {
     let store = AnvilStore::new(AnvilClient::new(ClientConfig::new(&server.url)).unwrap());
     store.load_pr("demo", 10).await.unwrap();
     store.load_pr_diff("demo", 10).await.unwrap();
+    store.dispatch(Action::FailingPrsLoaded {
+        version: 0,
+        result: Ok(Vec::new()),
+    });
+    assert!(store.read_state(|s| !s.failing_prs.stale));
     server.state.rec.lock().unwrap().live_head = Some(PUSHED);
 
     let confirmation = MergeConfirmation::build("staging", "", None).unwrap();
@@ -140,7 +145,7 @@ async fn refused_merge_marks_the_shown_pull_request_stale() {
     assert_eq!(refused, Err(ClientError::HeadChanged));
     store.read_state(|s| {
         let detail = s.repo("demo").unwrap().pr_details.peek(&10).unwrap();
-        assert!(detail.pr.stale && detail.diff_raw.stale);
+        assert!(detail.pr.stale && detail.diff_raw.stale && s.failing_prs.stale);
         assert_eq!(detail.pr.data.as_ref().unwrap().head_sha, SHOWN);
     });
     assert_eq!(store.load_pr("demo", 10).await.unwrap().head_sha, PUSHED);

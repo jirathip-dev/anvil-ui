@@ -1,3 +1,4 @@
+mod lists;
 mod recheck;
 
 use std::borrow::Cow;
@@ -22,14 +23,14 @@ use crate::image::{ImageCache, SvgImage};
 use crate::markdown::MdImage;
 use crate::models::{
     BASE_CAPABILITIES, Blob, Branch, BranchProtection, Capabilities, CheckRun, CommitDetail,
-    CommitLog, CommitSummary, Compare, CreateIssueRequest, CreatePrRequest, ForgeEvent,
-    GlobalSearch, Health, Issue, IssueComment, LineAnchor, MirrorPushRequest, MirrorPushResult,
-    PrDiffResponse, PullRequest, RepoInfo, RepoSearch, StatsReport, Tree, UpdateIssueRequest,
-    UpdatePrRequest, UpdateProtectionRequest,
+    CommitLog, CommitSummary, Compare, CreateIssueRequest, CreatePrRequest, GlobalSearch, Health,
+    Issue, IssueComment, LineAnchor, MirrorPushRequest, MirrorPushResult, PrDiffResponse,
+    PullRequest, RepoInfo, RepoSearch, StatsReport, Tree, UpdateIssueRequest, UpdatePrRequest,
+    UpdateProtectionRequest,
 };
-#[cfg(not(target_arch = "wasm32"))]
-use crate::sse::SseParser;
 use crate::sse::{ConnectionState, StreamUpdate};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::sse::{SseParser, StateReporter};
 
 pub(crate) const API_PREFIX: &str = "/api/v1";
 const DEFAULT_ACTOR: &str = "ui";
@@ -437,25 +438,6 @@ impl AnvilClient {
             }
         }
         (next_on_404 && !repos.is_empty()).then_some(false)
-    }
-
-    /// `GET /api/v1/repos`.
-    pub async fn list_repos(&self) -> Result<Vec<RepoInfo>, ClientError> {
-        self.get_json("/repos").await
-    }
-
-    /// `GET /api/v1/events?limit={limit}&repo={repo}`.
-    pub async fn list_events(
-        &self,
-        repo: Option<&str>,
-        limit: usize,
-    ) -> Result<Vec<ForgeEvent>, ClientError> {
-        let mut path = format!("/events?limit={limit}");
-        if let Some(name) = repo.filter(|r| !r.is_empty()) {
-            path.push_str("&repo=");
-            path.push_str(&encode_segment(name));
-        }
-        self.get_json(&path).await
     }
 
     /// `GET /api/v1/repos/{repo}/issues?open={open_only}`.
@@ -1028,32 +1010,36 @@ impl AnvilClient {
         mut on_state: impl FnMut(ConnectionState),
         mut on_update: impl FnMut(StreamUpdate),
     ) -> Result<(), ClientError> {
-        let mut session = StreamSession::new();
+        let mut session = StreamSession::default();
         let mut backoff = self.retry_base;
-        session.set_state(&mut on_state, ConnectionState::Reconnecting);
+        session
+            .states
+            .report(&mut on_state, ConnectionState::Reconnecting);
 
         loop {
             if is_cancelled(&mut cancel) {
-                session.set_state(&mut on_state, ConnectionState::Off);
+                session.states.report(&mut on_state, ConnectionState::Off);
                 return Ok(());
             }
-            session.was_live = false;
+            session.states.start_attempt();
             let attempt = self
                 .stream_once(&mut cancel, &mut session, &mut on_state, &mut on_update)
                 .await;
-            if session.was_live {
+            if session.states.was_live() {
                 backoff = self.retry_base;
             }
             match attempt {
                 Ok(StreamExit::Cancelled) => {
-                    session.set_state(&mut on_state, ConnectionState::Off);
+                    session.states.report(&mut on_state, ConnectionState::Off);
                     return Ok(());
                 }
                 Ok(StreamExit::Closed) => {
-                    session.set_state(&mut on_state, ConnectionState::Reconnecting);
+                    session
+                        .states
+                        .report(&mut on_state, ConnectionState::Reconnecting);
                 }
                 Err(err) if stream_gives_up(&err) => {
-                    session.set_state(&mut on_state, ConnectionState::Off);
+                    session.states.report(&mut on_state, ConnectionState::Off);
                     return Err(err);
                 }
                 Err(err) => {
@@ -1061,13 +1047,13 @@ impl AnvilClient {
                         ClientError::Network { offline: true, .. } => ConnectionState::Offline,
                         _ => ConnectionState::Reconnecting,
                     };
-                    session.set_state(&mut on_state, next_state);
+                    session.states.report(&mut on_state, next_state);
                 }
             }
             tokio::select! {
                 biased;
                 () = wait_for_cancel(&mut cancel) => {
-                    session.set_state(&mut on_state, ConnectionState::Off);
+                    session.states.report(&mut on_state, ConnectionState::Off);
                     return Ok(());
                 }
                 () = tokio::time::sleep(backoff) => {}
@@ -1111,8 +1097,7 @@ impl AnvilClient {
             let body = read_error_body(response, REFUSAL_BODY_CAP, Some(REFUSAL_READ_BUDGET)).await;
             return Err(http_error_from_body(status, &body));
         }
-        session.was_live = true;
-        session.set_state(on_state, ConnectionState::Live);
+        session.states.report(on_state, ConnectionState::Live);
         let mut response = response;
         let mut parser = SseParser::new(&session.last_id);
         loop {
@@ -1262,28 +1247,10 @@ enum StreamExit {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+#[derive(Default)]
 struct StreamSession {
-    current: Option<ConnectionState>,
+    states: StateReporter,
     last_id: String,
-    was_live: bool,
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-impl StreamSession {
-    const fn new() -> Self {
-        Self {
-            current: None,
-            last_id: String::new(),
-            was_live: false,
-        }
-    }
-
-    fn set_state(&mut self, on_state: &mut impl FnMut(ConnectionState), next: ConnectionState) {
-        if self.current != Some(next) {
-            self.current = Some(next);
-            on_state(next);
-        }
-    }
 }
 
 pub(crate) fn is_cancelled(cancel: &mut watch::Receiver<bool>) -> bool {

@@ -112,8 +112,12 @@ final class MockAnvilClient: AnvilFfiClientProtocol, @unchecked Sendable {
     var slowPage: (skip: UInt32, gate: RequestGate)?
     /// Keeps the first snapshot back, so only replies fill the lists.
     var snapshotsAreSilent = false
+    /// Leaves the first connection to the test.
+    var streamIsSilent = false
     var version = "0.4.0"
     var listReposError: FfiError?
+    /// Pull requests with failed checks, and why loading them failed.
+    var failing = FfiFailingPrs(pulls: [], problem: nil)
     var stateSubscription: FakeStreamSubscription?
     var streamSubscription: FakeStreamSubscription?
     var caps = FfiCapabilities(
@@ -277,7 +281,9 @@ final class MockAnvilClient: AnvilFfiClientProtocol, @unchecked Sendable {
             _streamListener = listener
             streamSubscription = sub
         }
+        if streamIsSilent { return sub }
         listener.onStateChange(state: .live)
+        listener.onUpdate(update: .`init`)
         return sub
     }
 
@@ -320,6 +326,11 @@ final class MockAnvilClient: AnvilFfiClientProtocol, @unchecked Sendable {
         await gate?.pass()
         if let listReposError { throw listReposError }
         return repos
+    }
+
+    func failingPrs() async -> FfiFailingPrs {
+        countLoad("failing")
+        return failing
     }
 
     func listEvents(repo: String?, limit: UInt32) async throws -> [FfiForgeEvent] {

@@ -179,7 +179,7 @@ fn render_pr_row(
         id: format!("pr-row-{num}"),
         selected,
         mark: pull_mark(pr.display_state()),
-        number: num,
+        name: (None, num),
         title: &pr.title,
         age: ago(pr.updated_at, now_secs),
         checks: checks_mark(checks),

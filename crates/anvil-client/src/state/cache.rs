@@ -77,16 +77,13 @@ impl<T> Loadable<T> {
         }
         self.active_version = None;
         self.loading = false;
+        self.stale = self.version != started_version;
         match result {
             Ok(value) => {
                 self.data = Some(value);
                 self.error = None;
-                self.stale = self.version != started_version;
             }
-            Err(message) => {
-                self.error = Some(message);
-                self.stale = false;
-            }
+            Err(message) => self.error = Some(message),
         }
         true
     }

@@ -5,12 +5,19 @@ import SwiftUI
 public struct ReposView: View {
     @Environment(\.anvilPalette) private var palette
     let store: AnvilAppStore
+    let onOpenPull: (RepoRoute) -> Void
     let onSelectRepo: (String) -> Void
 
     @State private var query = ""
+    @State private var failing: FailingPulls?
 
-    public init(store: AnvilAppStore, onSelectRepo: @escaping (String) -> Void) {
+    public init(
+        store: AnvilAppStore,
+        onOpenPull: @escaping (RepoRoute) -> Void,
+        onSelectRepo: @escaping (String) -> Void
+    ) {
         self.store = store
+        self.onOpenPull = onOpenPull
         self.onSelectRepo = onSelectRepo
     }
 
@@ -28,6 +35,10 @@ public struct ReposView: View {
                     AnvilErrorBanner(error) {
                         Task { await store.refreshLists() }
                     }
+                }
+
+                if let failing, failing.connection == store.connection {
+                    NeedsLookSection(failing: failing.known, retry: { Task { await loadFailing() } }, onOpen: onOpenPull)
                 }
 
                 FilterFieldBar(text: $query, placeholder: "filter repos")
@@ -61,8 +72,15 @@ public struct ReposView: View {
         }
         .background(palette.bg)
         .refreshable {
+            async let pulls: Void = loadFailing()
             await store.refreshLists()
+            await pulls
         }
+        .liveLoad(store, id: "repos", load: loadFailing)
+    }
+
+    private func loadFailing() async {
+        if let loaded = await store.loadFailingPulls() { failing = loaded }
     }
 }
 

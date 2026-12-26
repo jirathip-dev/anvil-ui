@@ -6,6 +6,7 @@ pub mod issue;
 pub mod issue_new;
 pub mod issue_page;
 pub mod issues;
+pub mod needs_look;
 pub mod pr;
 mod pr_new;
 pub mod prs;

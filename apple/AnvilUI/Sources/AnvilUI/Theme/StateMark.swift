@@ -62,20 +62,22 @@ struct WorkRow<Facts: View>: View {
     @Environment(\.anvilPalette) private var palette
     @Environment(\.dynamicTypeSize) private var type
     let mark: FfiMark
-    let number: UInt64
+    let name: String
     let title: String
     let age: String
     var checks: [FfiCheckRun] = []
+    /// Replaces the mark of `checks` when only their result is known.
+    var checksMark: FfiMark?
     var live = false
     @ViewBuilder let facts: () -> Facts
 
     var body: some View {
-        let result = checksMark(runs: checks)
+        let result = checksMark ?? AnvilFFI.checksMark(runs: checks)
         HStack(spacing: Metrics.inline) {
             StateIcon(mark: mark).font(.body).frame(minWidth: Metrics.slot, alignment: .leading)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: Metrics.inline) {
-                    Text("#\(number)").bold().fixedSize()
+                    Text(name).bold().lineLimit(1).truncationMode(.middle).layoutPriority(1)
                     Text(title).lineLimit(type.isAccessibilitySize ? nil : 1)
                 }
                 .foregroundStyle(palette.fg)

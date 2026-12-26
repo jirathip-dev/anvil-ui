@@ -32,15 +32,23 @@
 - Anvil reports a conflict only when it merges, so `MergeOffers` compares both sides since their merge base. A base with
   no new commits is safe. Otherwise the two sides must change different files, without renames or a cut-off comparison.
   Anything unproven is a no; the detail page can still request the merge, and the server decides.
+- `needs_look` decides what Repos starts with: nothing for an empty list, otherwise the number of failed checks in all
+  pull requests and the first `NEEDS_LOOK_ROWS` rows until "Show all". The server leaves out drafts and older commits.
+- The failing pull requests of all repositories are one request, `GET /prs/failing`. Clients never ask per repository.
+  A failed load keeps the last rows and sets `error` beside them, with the text of `look_problem`. A `404` means an
+  older server, and the text says so. This error does not change `last_error`, so it shows once.
+  Creating, editing or merging a pull request marks the list stale, and so does a merge refused because the head moved.
 - A comparison carries the full diff, so its answer is kept for that pair of base and head commits, and a refresh
   compares again only when one of them moved. One call reads the protection rules once and the tip of each base once. A
   request that failed is not kept.
 - Keep merge eligibility, check classification and settings parsing in the
   shared client. Swift receives these decisions through UniFFI so a change to
   protection applies to every native view.
-- The first stream initialization follows the initial page load. On reconnect
+- The first stream initialization follows the initial page load and needs no refresh. On reconnect
   invalidate cached state even if the server sends no tick. Changes can occur
-  during the gap.
+  during the gap. A start that failed at first counts as a gap, so `run_stream` reports every attempt
+  that fails before the stream is up, also those the browser repeats by itself. `StreamRefreshTracker` holds this rule for the reducer, Web and Mac, and
+  Swift asks it through `FfiLiveRefresh::request`.
 - Stream ticks go through `LiveRefresh`: ticks within `TICK_GROUP_MS` share one refresh, refreshes run one
   at a time, and a tick that arrives meanwhile leads to one more. A tick never cancels a running load.
 - After a tick an open code screen asks `AnvilClient::has_moved` (one commit of the log) and loads again only
@@ -222,6 +230,7 @@ Applies a completed fetch result started at `started_version`.
 
 Returns `true` if the result belonged to the active fetch (or initialized an untouched slot
 directly at version 0 without `begin_load`), and `false` if it was superseded or cancelled.
+After success or failure, `stale` says whether the slot was invalidated while the fetch ran, so the next refresh asks again.
 
 **`BoundedCache`**
 

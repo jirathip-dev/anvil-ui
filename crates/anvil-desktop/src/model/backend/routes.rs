@@ -1,7 +1,9 @@
 use anvil_client::{
-    Action, AnvilStore, CommitLogKey, EventsKey, FetchTarget, Loadable, Moved, SearchKey,
+    Action, AnvilStore, CommitLogKey, EventsKey, FetchTarget, Loadable, Moved, RunningLoads,
+    SearchKey,
 };
 
+use super::DesktopBackend;
 use crate::model::route::{PrTab, Route};
 
 const EVENTS_DASHBOARD_LIMIT: usize = 200;
@@ -17,29 +19,57 @@ fn needs_initial<T>(slot: &Loadable<T>) -> bool {
     slot.data.is_none() && !slot.loading
 }
 
-pub(super) async fn bootstrap_and_fetch(store: &AnvilStore, route: &Route) {
-    let route_data = async {
-        let known = store.read_state(|s| s.capabilities.clone());
-        let support = async {
-            store.detect_capabilities().await;
-            if store.read_state(|s| s.capabilities != known) {
-                fetch_route_after_repos(store, route).await;
-            }
-        };
-        tokio::join!(fetch_route(store, route), support);
-    };
-    if matches!(route, Route::Repos) {
-        tokio::join!(
-            route_data,
-            ensure_events(store, None, EVENTS_DASHBOARD_LIMIT)
-        );
-    } else {
-        route_data.await;
+const fn needs_capabilities(route: &Route) -> bool {
+    !matches!(route, Route::Repos | Route::Events)
+}
+
+impl DesktopBackend {
+    pub(crate) fn capabilities_known(&self, route: &Route) {
+        if needs_capabilities(route) {
+            self.ensure_route_data(route);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn loads_idle(&self) {
+        self.shown.loads.idle().await;
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn bootstrap_route(&self, route: &Route) {
+        let store = self.store();
+        bootstrap_and_fetch(&store, route, &self.shown.loads).await;
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn fetch_route_now(&self, route: &Route) {
+        let store = self.store();
+        fetch_route(&store, route).await;
     }
 }
 
+pub(super) async fn bootstrap_and_fetch(store: &AnvilStore, route: &Route, loads: &RunningLoads) {
+    let known = store.read_state(|s| s.capabilities.clone());
+    let page = async {
+        let _load = loads.begin();
+        fetch_route(store, route).await;
+    };
+    let support = async {
+        store.detect_capabilities().await;
+        if needs_capabilities(route) && store.read_state(|s| s.capabilities != known) {
+            let _load = loads.begin();
+            fetch_route_after_repos(store, route).await;
+        }
+    };
+    tokio::join!(page, support);
+}
+
 pub(super) async fn fetch_route(store: &AnvilStore, route: &Route) {
-    ensure_repos_loaded(store).await;
+    if matches!(route, Route::Repos) {
+        tokio::join!(ensure_repos_loaded(store), ensure_dashboard(store));
+    } else {
+        ensure_repos_loaded(store).await;
+    }
     fetch_route_after_repos(store, route).await;
 }
 
@@ -51,7 +81,6 @@ async fn fetch_route_after_repos(store: &AnvilStore, route: &Route) {
         store.dispatch(Action::SelectRepo(None));
     }
     match route {
-        Route::Repos => ensure_events(store, None, EVENTS_DASHBOARD_LIMIT).await,
         Route::Events => ensure_events(store, None, EVENTS_FEED_LIMIT).await,
         Route::Tree { repo, rest } => fetch_tree(store, repo, rest.as_deref()).await,
         Route::Blob { repo, rest, .. } => fetch_blob(store, repo, rest).await,
@@ -73,7 +102,7 @@ async fn fetch_route_after_repos(store: &AnvilStore, route: &Route) {
             repo, number, tab, ..
         } => fetch_pr_detail(store, repo, *number, *tab).await,
         Route::Issues { repo, all } => fetch_issues(store, repo, !*all).await,
-        Route::IssueNew { .. } => {}
+        Route::Repos | Route::IssueNew { .. } => {}
         Route::IssueDetail { repo, number } => {
             fetch_issue_detail(store, repo, *number).await;
             ensure_events(store, Some(repo), anvil_client::PR_TIMELINE_EVENT_LIMIT).await;
@@ -88,6 +117,15 @@ async fn ensure_repos_loaded(store: &AnvilStore) {
     if store.read_state(|s| needs_fetch(&s.repos)) {
         store.refresh_repos().await.ok();
     }
+}
+
+async fn ensure_dashboard(store: &AnvilStore) {
+    let failing = async {
+        if store.read_state(|s| needs_fetch(&s.failing_prs)) {
+            store.refresh_failing_prs().await;
+        }
+    };
+    tokio::join!(ensure_events(store, None, EVENTS_DASHBOARD_LIMIT), failing);
 }
 
 async fn ensure_repo_stats_strip(store: &AnvilStore, repo: &str) {

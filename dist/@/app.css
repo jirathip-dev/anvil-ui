@@ -285,11 +285,17 @@ button.primary:hover,.btn.primary:hover{background:color-mix(in srgb,var(--fg) 8
 .work-title,.work .facts,.check-fact{display:flex;align-items:center;gap:var(--s2);flex-wrap:nowrap}
 .work-title{line-height:1.4}
 .work-title b,.work .age{flex:none;font-variant-numeric:tabular-nums}
+.work-title b{display:flex;max-width:75%;white-space:nowrap}
+.work-title b>:not(.clip){flex:none}
 .work .age{color:var(--mute);font-size:var(--fs-meta);line-height:1.7}
 .work .clip{white-space:nowrap;min-width:0;text-overflow:ellipsis;overflow:hidden}
 .work .facts{gap:var(--s3);overflow:hidden;margin-top:3px;white-space:nowrap}
 .work .facts>:not(.clip){flex:none}
 .check-fact{gap:5px;font-weight:550}
+.look{text-align:center;margin-bottom:var(--s4)}
+.look h2{margin:22px 0 0;font-size:1.75rem;font-weight:620;letter-spacing:-.03em;line-height:1.2}
+.look p{margin:.25rem 0 1.4rem;color:var(--mute);font-size:15px}
+.look .soft{text-align:start}
 @media(min-width:760px){.work .facts{gap:var(--s4)}.work-bar{padding-top:var(--s3)}}
 
 .pr-form{min-width:0}

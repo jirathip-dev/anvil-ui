@@ -58,6 +58,17 @@ struct LiveLoadTests {
         #expect(store.liveRefreshToken == before.token + 2)
     }
 
+    @Test("A start that the server refused at first refreshes once the stream is up", .timeLimit(.minutes(1)))
+    func refusedStart() async {
+        let mock = MockAnvilClient()
+        mock.streamIsSilent = true
+        let store = store(mock)
+        await store.connect()
+        for state in [FfiConnectionState.reconnecting, .reconnecting, .live] { mock.emitConnectionState(state) }
+        mock.emitStreamUpdate(.`init`)
+        #expect(await waitUntil { mock.loads("repos") == 2 })
+    }
+
     @Test("The last known list shows until fresh data, and never for another server", .timeLimit(.minutes(1)))
     func savedList() async {
         let saved = #"{"server":"http://127.0.0.1:9","repos":[{"name":"kept","path":"/kept.git","default_branch":"main"}],"#

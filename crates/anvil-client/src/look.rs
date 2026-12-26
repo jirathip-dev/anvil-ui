@@ -143,11 +143,21 @@ pub fn checks_mark(runs: &[CheckRun]) -> Option<Mark> {
     }
     let caption = crate::presentation::check_caption(runs);
     Some(match crate::presentation::check_tone(Some(runs)) {
-        CheckClass::Bad => Mark::with_words(Icon::Failed, Tone::Failed, "Checks failed", &caption),
+        CheckClass::Bad => failed_mark(&caption),
         CheckClass::Warn => Mark::icon_only(Icon::Checking, Tone::Checking, "Checks running"),
         CheckClass::Ok => Mark::icon_only(Icon::Passed, Tone::Passed, "Checks passed"),
         CheckClass::Other => unknown_checks(runs, &caption),
     })
+}
+
+fn failed_mark(caption: &str) -> Mark {
+    Mark::with_words(Icon::Failed, Tone::Failed, "Checks failed", caption)
+}
+
+/// Mark for `count` failed checks on a head commit.
+#[must_use]
+pub fn failed_checks_mark(count: u64) -> Mark {
+    failed_mark(&format!("{count} failed"))
 }
 
 fn unknown_checks(runs: &[CheckRun], caption: &str) -> Mark {

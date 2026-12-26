@@ -5,6 +5,7 @@ use anvil_client::{RepoInfo, Route, SAVED_LIST_NOTE, ago, filter_matches, last_a
 use leptos::prelude::*;
 
 use crate::state::AppCtx;
+use crate::views::needs_look::NeedsLookView;
 
 /// Renders the `/` repositories list sorted by most recent activity, with live filtering.
 #[component]
@@ -34,6 +35,7 @@ pub fn ReposView() -> impl IntoView {
     let failed = Memo::new(move |_| failure.get().flatten().map(|err| err.to_string()));
 
     view! {
+        <NeedsLookView />
         <input
             class="filter"
             type="search"

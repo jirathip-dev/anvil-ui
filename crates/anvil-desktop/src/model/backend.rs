@@ -8,7 +8,7 @@ use anvil_client::{
     Action, AnvilClient, AnvilStore, AppState, BranchProtection, Capabilities, ClientConfig,
     ClientError, CommitSummary, CreateIssueRequest, CreatePrRequest, Issue, IssueComment,
     LineAnchor, LiveRefresh, MdImage, MergeConfirmation, MirrorPushRequest, MirrorPushResult,
-    PromotionPair, PromotionStep, PullRequest, RunningLoads, StreamUpdate, SvgImage,
+    PromotionPair, PromotionStep, PullRequest, RunningLoads, StreamRefreshTracker, SvgImage,
     UpdateIssueRequest, UpdatePrRequest, UpdateProtectionRequest,
 };
 use tokio::runtime::{Builder, Runtime};
@@ -216,17 +216,20 @@ impl DesktopBackend {
         let shown = self.shown.clone();
         let store = self.store();
         let route = route.clone();
-        let cancel_rx = self
+        let mut cancel_rx = self
             .stream_cancel
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .subscribe();
         let event_tx = self.event_tx.clone();
         self.spawn(async move {
-            bootstrap_and_fetch(&store, &route).await;
-            if !*cancel_rx.borrow() {
-                shown.keep(&store);
-                event_tx.send(BackendEvent::CapabilitiesReady).ok();
+            tokio::select! {
+                biased;
+                _ = cancel_rx.wait_for(|stopped| *stopped) => {}
+                () = bootstrap_and_fetch(&store, &route, &shown.loads) => {
+                    shown.keep(&store);
+                    event_tx.send(BackendEvent::CapabilitiesReady).ok();
+                }
             }
         });
     }
@@ -458,18 +461,6 @@ impl DesktopBackend {
     pub(crate) fn block_on<F: std::future::Future>(&self, fut: F) -> F::Output {
         self.runtime.block_on(fut)
     }
-
-    #[cfg(test)]
-    pub(crate) async fn bootstrap_route(&self, route: &Route) {
-        let store = self.store();
-        bootstrap_and_fetch(&store, route).await;
-    }
-
-    #[cfg(test)]
-    pub(crate) async fn fetch_route_now(&self, route: &Route) {
-        let store = self.store();
-        fetch_route(&store, route).await;
-    }
 }
 
 impl Drop for DesktopBackend {
@@ -561,26 +552,22 @@ fn spawn_sse_loop(
     let live = LiveRefresh::default();
     let (handle, event_tx, shown) = (runtime.handle().clone(), event_tx.clone(), shown.clone());
     runtime.spawn(async move {
-        let mut saw_connect = false;
-        let refresh_store = store.clone();
+        let tracker = Mutex::new(StreamRefreshTracker::default());
+        let track = || tracker.lock().unwrap_or_else(PoisonError::into_inner);
         let cancelled = cancel_rx.clone();
-        let on_update = move |update| {
-            let refresh = match update {
-                StreamUpdate::Init => std::mem::replace(&mut saw_connect, true),
-                StreamUpdate::Tick => true,
-                StreamUpdate::Unknown { .. } => false,
-            };
-            if !refresh {
+        let on_update = |update| {
+            if !track().should_refresh(&update) {
                 return;
             }
-            let (live, store, cancelled) = (live.clone(), refresh_store.clone(), cancelled.clone());
+            let (live, store, cancelled) = (live.clone(), store.clone(), cancelled.clone());
             let (event_tx, shown) = (event_tx.clone(), shown.clone());
             handle.spawn(async move {
                 live.run(|| refresh_shown(&store, &cancelled, &event_tx, &shown))
                     .await;
             });
         };
-        drop(store.run_stream(cancel_rx, |_| {}, on_update).await);
+        let on_state = |state| track().on_state(state);
+        drop(store.run_stream(cancel_rx, on_state, on_update).await);
     });
 }
 

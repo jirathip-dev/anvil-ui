@@ -160,7 +160,7 @@ fn render_issue_row(
         id: format!("iss-row-{}", issue.number),
         selected,
         mark: issue_mark(&issue.state),
-        number: issue.number,
+        name: (None, issue.number),
         title: &issue.title,
         age: ago(issue.updated_at, now_secs),
         checks: None,

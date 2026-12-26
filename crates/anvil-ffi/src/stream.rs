@@ -2,7 +2,7 @@ use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use anvil_client::LiveRefresh;
+use anvil_client::{LiveRefresh, StreamRefreshTracker};
 use tokio::sync::watch;
 use tokio::task::AbortHandle;
 
@@ -30,10 +30,11 @@ pub trait PromoteListener: Send + Sync {
     fn on_step(&self, step: FfiPromotionStep);
 }
 
-/// Groups stream ticks into refreshes that run one at a time and always finish.
+/// Decides which stream updates need a refresh, and groups those into refreshes that run one at a time and always finish.
 #[derive(Default, uniffi::Object)]
 pub struct FfiLiveRefresh {
     inner: LiveRefresh,
+    tracker: Mutex<StreamRefreshTracker>,
 }
 
 #[uniffi::export]
@@ -45,10 +46,23 @@ impl FfiLiveRefresh {
         Arc::new(Self::default())
     }
 
-    /// Records a tick; true if the caller must now settle, refresh and finish.
+    /// Records a connection state, so the first update after an outage leads to a refresh.
+    pub fn on_state(&self, state: FfiConnectionState) {
+        self.tracker
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .on_state(state.into());
+    }
+
+    /// Records an update; true if the caller must now settle, refresh and finish. The first `Init` follows the initial load, so it needs none.
     #[must_use]
-    pub fn request(&self) -> bool {
-        self.inner.request()
+    pub fn request(&self, update: FfiStreamUpdate) -> bool {
+        let refresh = self
+            .tracker
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .should_refresh(&update.into());
+        refresh && self.inner.request()
     }
 
     /// Waits for the ticks that belong together, then starts the refresh.

@@ -1,5 +1,6 @@
 mod live;
 mod merge;
+pub mod needs_look;
 
 use std::sync::Arc;
 

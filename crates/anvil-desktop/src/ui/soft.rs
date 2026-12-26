@@ -2,7 +2,7 @@ use anvil_client::look::{self, Mark, Shadow};
 use gpui::prelude::*;
 use gpui::{
     Animation, AnimationExt, BoxShadow, Div, FontWeight, Role, SharedString, Stateful, div,
-    linear_color_stop, linear_gradient, px,
+    linear_color_stop, linear_gradient, px, relative,
 };
 
 use crate::model::theme::{Palette, RgbaColor};
@@ -136,11 +136,21 @@ pub(crate) struct WorkRow<'a> {
     pub(crate) id: String,
     pub(crate) selected: bool,
     pub(crate) mark: Mark,
-    pub(crate) number: u64,
+    pub(crate) name: (Option<&'a str>, u64),
     pub(crate) title: &'a str,
     pub(crate) age: String,
     pub(crate) checks: Option<Mark>,
     pub(crate) running: bool,
+}
+
+fn work_name((repo, number): (Option<&str>, u64)) -> Div {
+    div()
+        .flex()
+        .flex_shrink_0()
+        .max_w(relative(0.75))
+        .font_weight(FontWeight::BOLD)
+        .children(repo.map(|repo| div().min_w(px(0.0)).truncate().child(repo.to_owned())))
+        .child(div().flex_shrink_0().child(format!("#{number}")))
 }
 
 impl WorkRow<'_> {
@@ -153,12 +163,7 @@ impl WorkRow<'_> {
             .flex()
             .gap(px(8.0))
             .text_size(px(14.0))
-            .child(
-                div()
-                    .font_weight(FontWeight::BOLD)
-                    .flex_shrink_0()
-                    .child(format!("#{}", self.number)),
-            )
+            .child(work_name(self.name))
             .child(
                 div()
                     .min_w(px(0.0))

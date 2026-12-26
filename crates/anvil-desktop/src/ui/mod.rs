@@ -7,6 +7,7 @@ mod input;
 mod issues;
 mod markdown;
 mod meta;
+mod needs_look;
 mod pr_editor;
 mod prs;
 mod repos;
@@ -43,6 +44,7 @@ use crate::model::fmt::{filter_matches, parse_labels};
 use crate::model::keys::{
     GO_CHORD_TIMEOUT_MS, KeyAction, KeyInput, SearchTarget, step as step_key,
 };
+use crate::model::needs_look::repo_page_target;
 use crate::model::route::{PrTab, Route};
 use crate::model::theme::Palette;
 
@@ -189,12 +191,12 @@ impl AnvilApp {
             BackendEvent::StateChanged(_) => cx.notify(),
             BackendEvent::CapabilitiesReady => {
                 self.bootstrapping = false;
-                self.backend.ensure_route_data(self.ui.route());
+                self.backend.capabilities_known(self.ui.route());
                 cx.notify();
             }
             BackendEvent::CapabilitiesChanged => {
                 if !self.bootstrapping {
-                    self.backend.ensure_route_data(self.ui.route());
+                    self.backend.capabilities_known(self.ui.route());
                 }
             }
             BackendEvent::StreamTick => {
@@ -1204,16 +1206,7 @@ impl AnvilApp {
         let idx = self.ui.selected_row;
         let query = self.ui.filter_query.trim().to_owned();
         let target = self.backend.read_state(|s| match self.ui.route() {
-            Route::Repos => s
-                .repos
-                .data
-                .as_deref()
-                .and_then(|rs| {
-                    rs.iter()
-                        .filter(|r| filter_matches(&r.name, &query))
-                        .nth(idx)
-                })
-                .map(|r| Route::repo_home(&r.name, s.capabilities.supports_browse())),
+            Route::Repos => repo_page_target(s, &query, self.ui.failing_rows, idx),
             Route::Prs { repo, all } => s
                 .repo(repo)
                 .and_then(|r| r.prs.get(!all).data.as_deref())

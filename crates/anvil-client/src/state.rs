@@ -1,5 +1,8 @@
 mod cache;
+mod cancel;
 mod code;
+mod pulls;
+mod server;
 mod store;
 
 use std::collections::BTreeMap;
@@ -10,6 +13,9 @@ pub use cache::{
 };
 pub use store::AnvilStore;
 
+use cancel::cancel_fetch;
+use pulls::{reduce_pr_comment_added, reduce_pr_head_changed, reduce_pr_merged, reduce_pr_mutated};
+
 use crate::diff::{DiffFile, parse_diff};
 use crate::fmt::last_activity;
 use crate::models::{
@@ -17,8 +23,9 @@ use crate::models::{
     ForgeEvent, GlobalSearch, Issue, IssueComment, PullRequest, RepoInfo, RepoSearch, StatsReport,
     Tree,
 };
+use crate::needs_look::FailingPr;
 use crate::saved::SavedServer;
-use crate::sse::{ConnectionState, StreamUpdate};
+use crate::sse::{ConnectionState, StreamRefreshTracker, StreamUpdate};
 
 /// Cached detail state for one issue.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -153,9 +160,11 @@ pub struct AppState {
     pub connection: ConnectionState,
     pub capabilities: Capabilities,
     pub stream_ticks: u64,
-    pub has_connected_stream: bool,
+    pub stream_refresh: StreamRefreshTracker,
     pub selected_repo: Option<String>,
     pub repos: Loadable<Vec<RepoInfo>>,
+    /// Open pull requests in any repository with a failed check on their newest commit.
+    pub failing_prs: Loadable<Vec<FailingPr>>,
     /// True while `repos` is the list saved by an earlier start.
     pub repos_saved: bool,
     /// Newest event per repository, as saved by an earlier start.
@@ -177,9 +186,10 @@ impl Default for AppState {
             connection: ConnectionState::Off,
             capabilities: Capabilities::default(),
             stream_ticks: 0,
-            has_connected_stream: false,
+            stream_refresh: StreamRefreshTracker::default(),
             selected_repo: None,
             repos: Loadable::default(),
+            failing_prs: Loadable::default(),
             repos_saved: false,
             saved_activity: BTreeMap::new(),
             known_capabilities: None,
@@ -204,6 +214,7 @@ impl AppState {
     /// Marks every non-immutable cached entry stale across the entire state tree.
     pub fn mark_all_mutable_stale(&mut self) {
         self.repos.mark_stale();
+        self.failing_prs.mark_stale();
         self.mark_events_stale();
         for entry in self.searches.values_mut() {
             entry.mark_stale();
@@ -274,6 +285,7 @@ impl AppState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FetchTarget {
     Repos,
+    FailingPrs,
     Events { key: EventsKey },
     Branches { repo: String },
     Issues { repo: String, open_only: bool },
@@ -324,6 +336,10 @@ pub enum Action {
     ReposLoaded {
         version: u64,
         result: Result<Vec<RepoInfo>, String>,
+    },
+    FailingPrsLoaded {
+        version: u64,
+        result: Result<Vec<FailingPr>, String>,
     },
     EventsLoaded {
         key: EventsKey,
@@ -489,14 +505,8 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
 
 fn apply_action(s: &mut AppState, action: Action, fx: &mut Vec<Effect>) -> bool {
     match action {
-        Action::ConnectionChanged(next) => replace_if_changed(&mut s.connection, next),
-        Action::CapabilitiesDetected(caps) => {
-            let next = caps.or_known(&s.capabilities);
-            if next.is_settled() {
-                s.known_capabilities = Some(next.clone());
-            }
-            replace_if_changed(&mut s.capabilities, next)
-        }
+        Action::ConnectionChanged(next) => server::connection_changed(s, next),
+        Action::CapabilitiesDetected(caps) => server::capabilities_detected(s, caps),
         Action::SavedRestored(saved) => restore_saved(s, saved),
         Action::CodeConfirmed { target, version } => code::confirm(s, &target, version),
         Action::StreamUpdateReceived(u) => reduce_stream_update(s, &u, fx),
@@ -519,6 +529,7 @@ fn apply_core_load(s: &mut AppState, action: Action, fx: &mut Vec<Effect>) -> bo
             s.repos_saved &= !(applied && answered);
             applied
         }
+        Action::FailingPrsLoaded { version, result } => s.failing_prs.apply_result(version, result),
         Action::EventsLoaded {
             key,
             version,
@@ -740,25 +751,14 @@ fn reduce_protection_updated(
 }
 
 fn reduce_stream_update(state: &mut AppState, update: &StreamUpdate, fx: &mut Vec<Effect>) -> bool {
-    match update {
-        StreamUpdate::Init => {
-            if state.has_connected_stream {
-                state.mark_all_mutable_stale();
-                fx.push(Effect::RefreshActive);
-            } else {
-                state.has_connected_stream = true;
-            }
-            true
-        }
-        StreamUpdate::Tick => {
-            state.has_connected_stream = true;
-            state.stream_ticks = state.stream_ticks.saturating_add(1);
-            state.mark_all_mutable_stale();
-            fx.push(Effect::RefreshActive);
-            true
-        }
-        StreamUpdate::Unknown { .. } => false,
+    if *update == StreamUpdate::Tick {
+        state.stream_ticks = state.stream_ticks.saturating_add(1);
     }
+    if state.stream_refresh.should_refresh(update) {
+        state.mark_all_mutable_stale();
+        fx.push(Effect::RefreshActive);
+    }
+    !matches!(update, StreamUpdate::Unknown { .. })
 }
 
 const fn is_loadable_loading<T>(slot: &Loadable<T>) -> bool {
@@ -1021,86 +1021,6 @@ fn reduce_issue_comment_added(
     true
 }
 
-fn reduce_pr_mutated(
-    state: &mut AppState,
-    repo: String,
-    pr: PullRequest,
-    fx: &mut Vec<Effect>,
-) -> bool {
-    let number = pr.number;
-    let repo_state = repo_mut(state, repo.clone());
-    pr_detail_entry(repo_state, number).pr.set_fresh(pr);
-    repo_state
-        .pr_details
-        .evict_unpinned(PrDetailState::is_loading);
-    repo_state.prs.mark_stale();
-    let open_only = repo_state.prs_open_only;
-    state.repos.mark_stale();
-    state.mark_events_stale();
-    fx.push(Effect::RefreshPrs { repo, open_only });
-    fx.push(Effect::RefreshRepos);
-    true
-}
-
-fn reduce_pr_comment_added(
-    state: &mut AppState,
-    repo: String,
-    number: u64,
-    comment: IssueComment,
-    fx: &mut Vec<Effect>,
-) -> bool {
-    let repo_state = repo_mut(state, repo.clone());
-    let detail = pr_detail_entry(repo_state, number);
-    if let Some(list) = detail.comments.data.as_mut() {
-        upsert_comment(list, comment);
-    }
-    detail.comments.mark_stale();
-    detail.pr.mark_stale();
-    state.mark_events_stale();
-    fx.push(Effect::RefreshEvents { repo: Some(repo) });
-    true
-}
-
-fn reduce_pr_head_changed(state: &mut AppState, repo: String, number: u64) -> bool {
-    let repo_state = repo_mut(state, repo);
-    repo_state.prs.mark_stale();
-    let detail = pr_detail_entry(repo_state, number);
-    detail.pr.mark_stale();
-    detail.diff_raw.mark_stale();
-    detail.comments.mark_stale();
-    true
-}
-
-fn reduce_pr_merged(
-    state: &mut AppState,
-    repo: String,
-    pr: PullRequest,
-    fx: &mut Vec<Effect>,
-) -> bool {
-    let number = pr.number;
-    let repo_state = repo_mut(state, repo.clone());
-    repo_state.mark_mutable_stale();
-    pr_detail_entry(repo_state, number).pr.set_fresh(pr);
-    repo_state
-        .pr_details
-        .evict_unpinned(PrDetailState::is_loading);
-    let open_only = repo_state.prs_open_only;
-    state.repos.mark_stale();
-    state.mark_events_stale();
-    for (key, entry) in state.searches.iter_mut() {
-        if key.repo.is_none() || key.repo.as_deref() == Some(repo.as_str()) {
-            entry.mark_stale();
-        }
-    }
-    fx.push(Effect::RefreshPrs {
-        repo: repo.clone(),
-        open_only,
-    });
-    fx.push(Effect::RefreshRepos);
-    fx.push(Effect::RefreshEvents { repo: Some(repo) });
-    true
-}
-
 fn begin_cached_load<K, T>(
     cache: &mut BoundedCache<K, Loadable<T>>,
     key: K,
@@ -1197,6 +1117,7 @@ pub(crate) fn begin_fetch(s: &mut AppState, target: &FetchTarget) -> u64 {
     use FetchTarget as F;
     match target {
         F::Repos => s.repos.begin_load(),
+        F::FailingPrs => s.failing_prs.begin_load(),
         F::Events { key } => begin_events_load(s, key),
         F::Search { key } => begin_search_load(s, key),
         F::Branches { repo } => repo_mut(s, repo.clone()).branches.begin_load(),
@@ -1221,117 +1142,6 @@ pub(crate) fn begin_fetch(s: &mut AppState, target: &FetchTarget) -> u64 {
         F::CommitDetail { repo, sha } => begin_commit_detail(s, repo, sha),
         F::Compare { repo, key } => begin_repo_default(s, repo, key, |r| &mut r.compares),
         F::Stats { repo, git_ref } => begin_repo_default(s, repo, git_ref, |r| &mut r.stats),
-    }
-}
-
-fn cancel_cached<K, T>(cache: &mut BoundedCache<K, Loadable<T>>, key: &K, version: u64) -> bool
-where
-    K: Ord + Clone,
-{
-    let cancelled = cache
-        .peek_mut(key)
-        .is_some_and(|slot| slot.cancel_load(version));
-    if cancelled {
-        cache.evict_unpinned(is_loadable_loading);
-    }
-    cancelled
-}
-
-fn cancel_repo(state: &mut AppState, repo: &str, f: impl FnOnce(&mut RepoState) -> bool) -> bool {
-    state.repo_states.get_mut(repo).is_some_and(f)
-}
-
-fn cancel_issue_detail<T>(
-    state: &mut AppState,
-    repo: &str,
-    number: u64,
-    version: u64,
-    pick: impl FnOnce(&mut IssueDetailState) -> &mut Loadable<T>,
-) -> bool {
-    cancel_repo(state, repo, |r| {
-        let cancelled = r
-            .issue_details
-            .peek_mut(&number)
-            .is_some_and(|d| pick(d).cancel_load(version));
-        if cancelled {
-            r.issue_details.evict_unpinned(IssueDetailState::is_loading);
-        }
-        cancelled
-    })
-}
-
-fn cancel_pr_detail<T>(
-    state: &mut AppState,
-    repo: &str,
-    number: u64,
-    version: u64,
-    pick: impl FnOnce(&mut PrDetailState) -> &mut Loadable<T>,
-) -> bool {
-    cancel_repo(state, repo, |r| {
-        let cancelled = r
-            .pr_details
-            .peek_mut(&number)
-            .is_some_and(|d| pick(d).cancel_load(version));
-        if cancelled {
-            r.pr_details.evict_unpinned(PrDetailState::is_loading);
-        }
-        cancelled
-    })
-}
-
-fn cancel_fetch(state: &mut AppState, target: &FetchTarget, version: u64) -> bool {
-    match target {
-        FetchTarget::Repos => state.repos.cancel_load(version),
-        FetchTarget::Events { key } => cancel_cached(&mut state.events, key, version),
-        FetchTarget::Search { key } => cancel_cached(&mut state.searches, key, version),
-        FetchTarget::Branches { repo } => {
-            cancel_repo(state, repo, |r| r.branches.cancel_load(version))
-        }
-        FetchTarget::Issues { repo, open_only } => cancel_repo(state, repo, |r| {
-            r.issues.get_mut(*open_only).cancel_load(version)
-        }),
-        FetchTarget::IssueDetail { repo, number } => {
-            cancel_issue_detail(state, repo, *number, version, |d| &mut d.issue)
-        }
-        FetchTarget::IssueComments { repo, number } => {
-            cancel_issue_detail(state, repo, *number, version, |d| &mut d.comments)
-        }
-        FetchTarget::Prs { repo, open_only } => cancel_repo(state, repo, |r| {
-            r.prs.get_mut(*open_only).cancel_load(version)
-        }),
-        FetchTarget::PrDetail { repo, number } => {
-            cancel_pr_detail(state, repo, *number, version, |d| &mut d.pr)
-        }
-        FetchTarget::PrDiff { repo, number } => {
-            cancel_pr_detail(state, repo, *number, version, |d| &mut d.diff_raw)
-        }
-        FetchTarget::PrComments { repo, number } => {
-            cancel_pr_detail(state, repo, *number, version, |d| &mut d.comments)
-        }
-        FetchTarget::Checks { repo, sha } => {
-            cancel_repo(state, repo, |r| cancel_cached(&mut r.checks, sha, version))
-        }
-        FetchTarget::Protection { repo } => {
-            cancel_repo(state, repo, |r| r.protection.cancel_load(version))
-        }
-        FetchTarget::Tree { repo, key } => {
-            cancel_repo(state, repo, |r| cancel_cached(&mut r.trees, key, version))
-        }
-        FetchTarget::Blob { repo, key } => {
-            cancel_repo(state, repo, |r| cancel_cached(&mut r.blobs, key, version))
-        }
-        FetchTarget::Commits { repo, key } => {
-            cancel_repo(state, repo, |r| cancel_cached(&mut r.commits, key, version))
-        }
-        FetchTarget::CommitDetail { repo, sha } => cancel_repo(state, repo, |r| {
-            cancel_cached(&mut r.commit_details, sha, version)
-        }),
-        FetchTarget::Compare { repo, key } => cancel_repo(state, repo, |r| {
-            cancel_cached(&mut r.compares, key, version)
-        }),
-        FetchTarget::Stats { repo, git_ref } => cancel_repo(state, repo, |r| {
-            cancel_cached(&mut r.stats, git_ref, version)
-        }),
     }
 }
 

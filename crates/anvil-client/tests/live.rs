@@ -1,11 +1,12 @@
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anvil_client::{
-    Action, AnvilClient, AnvilStore, Capabilities, ClientConfig, FetchTarget, LiveRefresh, Moved,
-    RunningLoads, StreamUpdate,
+    Action, AnvilClient, AnvilStore, Capabilities, ClientConfig, ConnectionState, FetchTarget,
+    LiveRefresh, Moved, RunningLoads, StreamRefreshTracker, StreamUpdate,
 };
+use axum::http::StatusCode;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
 
@@ -97,7 +98,7 @@ async fn a_burst_on_the_stream_asks_the_server_only_a_few_times() {
         }
     });
     let mut revisions = store.subscribe();
-    while !store.read_state(|s| s.has_connected_stream) {
+    while !store.read_state(|s| s.connection == ConnectionState::Live) {
         revisions.changed().await.unwrap();
     }
 
@@ -332,4 +333,39 @@ async fn support_is_saved_only_after_a_check_settled() {
         assert_eq!(s.known_capabilities, None);
         assert_eq!(s.capabilities, Capabilities::default());
     });
+}
+
+#[tokio::test]
+async fn a_refused_start_is_reported_so_the_first_init_refreshes() {
+    let server = FakeServer::start().await;
+    let stream_status = |status| server.state.rec.lock().unwrap().stream_status = status;
+    stream_status(Some(StatusCode::SERVICE_UNAVAILABLE));
+    let mut config = ClientConfig::new(&server.url);
+    config.retry_base_ms = 20;
+    let client = AnvilClient::new(config).unwrap();
+
+    let tracker = Mutex::new(StreamRefreshTracker::default());
+    let (_cancel, cancelled) = watch::channel(false);
+    let (states, mut state) = mpsc::unbounded_channel();
+    let (inits, mut init) = mpsc::unbounded_channel();
+    let on_state = |next| {
+        tracker.lock().unwrap().on_state(next);
+        states.send(next).unwrap();
+    };
+    let on_update = |update| {
+        let refresh = tracker.lock().unwrap().should_refresh(&update);
+        inits.send(refresh).unwrap();
+    };
+    let watched = async {
+        for _ in 0..2 {
+            assert_eq!(state.recv().await, Some(ConnectionState::Reconnecting));
+        }
+        stream_status(None);
+        init.recv().await
+    };
+    let refreshed = tokio::select! {
+        _ = client.run_stream(cancelled, on_state, on_update) => None,
+        refreshed = tokio::time::timeout(Duration::from_secs(5), watched) => refreshed.unwrap(),
+    };
+    assert_eq!(refreshed, Some(true));
 }

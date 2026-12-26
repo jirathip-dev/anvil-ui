@@ -70,13 +70,19 @@ export function checkAdapters(source=read) {
   for(const [view,times] of [["code",1],["commits",1],["stats",2]]){
     assert.equal(src(web+"views/"+view+".rs").match(/\.follow_default\(/g)?.length,times,"web "+view+" must follow the live default branch");
   }
-  needs(web+"views/repos.rs",/SAVED_LIST_NOTE/);
+  needs(web+"views/repos.rs",/SAVED_LIST_NOTE/,/<NeedsLookView \/>/);
+  needs(web+"views/needs_look.rs",/\.list_failing_prs\(/,/look_problem\(/,/\bneeds_look\(/,/NEEDS_LOOK_TITLE/,/SHOW_ALL_LABEL/,/<WorkRow /);
+  needs(gpui+"needs_look.rs",/\bneeds_look\(/,/failing_prs\.error/,/NEEDS_LOOK_TITLE/,/SHOW_ALL_LABEL/,/WorkRow \{/);
+  needs("crates/anvil-desktop/src/model/needs_look.rs",/anvil_client::needs_look\(/);
+  needs("crates/anvil-desktop/src/model/backend/routes.rs",/\.refresh_failing_prs\(/,/loads\.begin\(\)/);
+  needs(ffi+"client/needs_look.rs",/anvil_client::needs_look\(/,/\.refresh_failing_prs\(/,/failing_prs\.error/);
+  needs(swift+"Views/NeedsLookSection.swift",/needsLook\(pulls:/,/failing\.problem/,/WorkRow\(/);
   needs(web+"views/stats.rs",/\.stats_changed\(/);
   needs("crates/anvil-desktop/src/model/backend.rs",/live\.run\(/,/loads\.idle\(\)/,/store\.restore\(/,/\.open_checks\(\)/,/\.recheck_pause\(/);
-  needs(gpui+"repos.rs",/SAVED_LIST_NOTE/);
+  needs(gpui+"repos.rs",/SAVED_LIST_NOTE/,/render_needs_look\(/);
   needs(ffi+"lib.rs",/SAVED_LIST_NOTE/);
-  needs(swift+"Store/AnvilAppStore.swift",/liveRefresh\.request\(\)/,/liveRefresh\.finish\(\)/,/\.restore\(saved:/,/case \.unknown: await client\.recheckPause\(/);
-  needs(swift+"Views/ReposView.swift",/savedListNote\(\)/);
+  needs(swift+"Store/AnvilAppStore.swift",/liveRefresh\.request\(update: update\)/,/liveRefresh\.finish\(\)/,/\.restore\(saved:/,/case \.unknown: await client\.recheckPause\(/);
+  needs(swift+"Views/ReposView.swift",/savedListNote\(\)/,/NeedsLookSection\(/);
   needs(swift+"Views/StatsView.swift",/\.statsChanged\(/);
   for(const [view,times] of [["CodeBrowserView",2],["CommitsView",1],["BranchesCompareView",2]]){
     assert.equal(src(swift+"Views/"+view+".swift").match(/\.hasMoved\(/g)?.length,times,view+" must reload only when its branch moved");
@@ -140,7 +146,7 @@ export function checkAdapters(source=read) {
   needs(web+"views/issue_page.rs",/issue_opener\(/);
   needs(gpui+"issues.rs",/issue_opener\(/);
   needs(swift+"Views/IssueDetailView.swift",/issueOpener\(/,/StatePill\.forIssue\(/);
-  for(const view of ["commits","sheets","issues","meta","prs","pr_editor","diffview","markdown","code","shell"]){
+  for(const view of ["commits","sheets","issues","meta","prs","pr_editor","diffview","markdown","code","shell","needs_look"]){
     const buttons=[...src(gpui+view+".rs").matchAll(/palette,\s*([^,;{}]+),\s*(true|false|can_\w+),\s*([^,;{}]+?),?\s*\)/g)];
     assert(buttons.length,view+".rs has no buttons to check");
     for(const [,on,,disabled] of buttons)

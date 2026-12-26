@@ -14,6 +14,7 @@ pub mod look;
 pub mod markdown;
 mod merge_offer;
 pub mod models;
+mod needs_look;
 pub mod presentation;
 pub mod route;
 pub mod saved;
@@ -62,6 +63,10 @@ pub use models::{
     LanguageStat, LineAnchor, LineMatch, LocSummary, MirrorPushRequest, MirrorPushResult,
     PrDiffResponse, PullRequest, Ratchet, Readme, RepoFailure, RepoInfo, RepoSearch, RepoStats,
     StatsReport, Tree, TreeEntry, UpdateIssueRequest, UpdatePrRequest, UpdateProtectionRequest,
+};
+pub use needs_look::{
+    FailingPr, NEEDS_LOOK_ROWS, NEEDS_LOOK_TITLE, NeedsLook, SHOW_ALL_LABEL, look_problem,
+    needs_look,
 };
 pub use route::{
     NavHistory, PrTab, Route, Section, WebRoute, hash_id, parse_url, query_param, valid_repo,

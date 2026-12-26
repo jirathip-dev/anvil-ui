@@ -4,6 +4,8 @@ import {readFileSync, mkdirSync} from "node:fs";
 import assert from "node:assert/strict";
 import {reply,fixture} from "./mock-forge.mjs";
 import {checkLook} from "./browser-look.mjs";
+import {checkNeedsLook} from "./browser-needs-look.mjs";
+import {checkLateSupport} from "./browser-late-support.mjs";
 const playwright=createRequire(import.meta.url)(process.env.PLAYWRIGHT_CORE||"playwright-core");
 const [engine="chromium",w="390",colorScheme="dark"]=process.argv.slice(2);
 const width=Number(w);
@@ -25,7 +27,14 @@ await page.addInitScript(()=>{
     return hung&&new RegExp(hung).test(path)?new Promise(()=>{}):send.call(window,request,options);
   };
   window.EventSource=class extends EventTarget {
-    constructor(url){super();this.url=url;window.stream=this;this.readyState=1;queueMicrotask(()=>{this.onopen?.(new Event("open"));});}
+    constructor(url){
+      super();this.url=url;window.stream=this;this.readyState=0;
+      queueMicrotask(()=>sessionStorage.getItem("test.refuse")?this.onerror?.(new Event("error")):this.connect());
+    }
+    connect(){
+      this.readyState=1;this.onopen?.(new Event("open"));
+      this.dispatchEvent(new MessageEvent("update",{data:"init"}));
+    }
     close(){this.readyState=2;}
   };
 });
@@ -34,7 +43,14 @@ await page.route("**/*",async route=>{
   if(url.origin!==domain){state.errors.push("Unexpected origin "+url.origin);return route.abort();}
   if(p.startsWith("/api/v1/")){
     state.gets?.push(p+url.search);
-    if(state.fail.has(p))return route.fulfill({status:503,json:{error:"Temporarily unavailable"}});
+    if(p==="/api/v1/health")await state.health;
+    if(state.fail.has(p)){
+      const {rounds}=state;
+      await rounds?.join();
+      await route.fulfill({status:503,json:{error:"Temporarily unavailable"}});
+      if(rounds)rounds.refused++;
+      return;
+    }
     if(req.method()!=="GET"){
       state.writes.push({method:req.method(),path:p,data:req.postDataJSON()});
       if(state.pending)await state.pending;
@@ -466,7 +482,7 @@ async function checkLists(){
   const lists=count(/\/repos$/);
   assert(lists>=1&&lists<=4,"50 ticks caused "+lists+" list requests");
   assert.equal(count(/\/events/),lists);
-  await hang(/health|repos$|events$/);
+  await hang(/health|repos$|events$|failing$/);
   await page.goto(domain+pages.repos);
   await page.getByText("Last known list",{exact:false}).waitFor();
   assert.match(await main(),/atlas/);
@@ -585,18 +601,28 @@ async function checkSlowBranches(){
   }
   for(const key of ["default","pushed","slowBranches","gets","now"])delete state[key];
 }
+// Refuses the checks of one round together, so no check starts its next round before the others end this one.
+const refuseInRounds=size=>{
+  const waiting=[];
+  return {refused:0,join:()=>new Promise(ok=>{
+    waiting.push(ok);
+    if(waiting.length===size)for(const go of waiting.splice(0))go();
+  })};
+};
 async function checkOutage(){
   state.now=Math.floor(Date.now()/1000);
   const asked=/\/commits\/.*limit=1&/,tip="/api/v1/repos/atlas/commits/staging";
-  for(const [name,load] of [["code",/\/tree\//],["compare",/\/compare\//]]){
+  for(const [name,load,checks] of [["code",/\/tree\//,2],["compare",/\/compare\//,1]]){
     await visit(name);
     state.gets=[];
+    state.rounds=refuseInRounds(checks);
     state.head="e".repeat(40);
     state.fail.add(tip);
     await ticks(1,0);
-    await until(()=>count(asked)>=3,name+" must ask again after a failed branch check");
+    await until(()=>state.rounds.refused===2*checks,name+" must repeat every failed branch check");
     assert.equal(count(load),0,name+" loaded without knowing that its branch moved");
     state.fail.clear();
+    delete state.rounds;
     await until(()=>count(load)>0,name+" must find the push once the server recovers, without another write");
     await quiet();
     const answered=count(asked);
@@ -642,6 +668,8 @@ try{
   assert.deepEqual(state.writes,[]);
   if(!process.env.VIEWS || process.env.TEST_SHEETS) {
     await checkLook({page,visit,settle,mobile,state,running:fixture.prs[0].head_sha});
+    await checkNeedsLook({page,visit,snapshot,button,ticks,until,state,width});
+    await checkLateSupport({page,url:name=>domain+pages[name],button,state});
     await checkImages();
     await checkSheets();
     await checkMergeHead();

@@ -57,17 +57,16 @@ pub fn StatsBar(segments: Vec<BarSegment>, #[prop(into)] aria_label: String) -> 
     }
 }
 
-/// Safe pure-DOM Markdown renderer using `anvil_client::markdown::display::parse_markdown` (zero `inner_html`).
+/// Safe pure-DOM Markdown renderer using `anvil_client::markdown::display::parse_markdown` (zero `inner_html`); links commits as soon as the server is known to support browsing.
 #[component]
 pub fn MarkdownView(#[prop(into)] text: String, ctx: MdContext) -> impl IntoView {
-    let blocks = parse_markdown(&text, &ctx);
+    let app = use_context::<AppCtx>();
+    let browse = Memo::new(move |_| app.is_some_and(|app| app.caps.get().supports_browse()));
     view! {
-        <div class="md">
-            {blocks
-                .into_iter()
-                .map(render_md_block)
-                .collect_view()}
-        </div>
+        <div class="md">{move || {
+            let ctx = MdContext { commits_enabled: browse.get(), ..ctx.clone() };
+            parse_markdown(&text, &ctx).into_iter().map(render_md_block).collect_view()
+        }}</div>
     }
 }
 

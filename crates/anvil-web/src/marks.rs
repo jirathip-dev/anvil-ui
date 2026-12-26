@@ -56,25 +56,27 @@ pub fn Working(runs: Vec<CheckRun>) -> impl IntoView {
     }
 }
 
-/// A pull request or issue in a list: its state on the left, its checks and age on the right.
+/// A pull request or issue in a list: its state on the left, its checks and age on the right. A long `repo` is cut, the number never is.
 #[component]
 pub fn WorkRow(
     href: String,
     mark: Mark,
+    #[prop(optional, into)] repo: Option<String>,
     number: u64,
     title: String,
     age: String,
     #[prop(default = Vec::new())] checks: Vec<CheckRun>,
+    #[prop(optional)] checks_mark: Option<Mark>,
     #[prop(optional)] open: bool,
     children: Children,
 ) -> impl IntoView {
-    let checks_mark = look::checks_mark(&checks);
+    let checks_mark = checks_mark.or_else(|| look::checks_mark(&checks));
     let moving = if open { running(&checks) } else { false.into() };
     view! {
         <a class="row work" href=href title=title.clone()>
             <span class="slot">{mark_icon(&mark, false.into())}</span>
             <span class="main">
-                <span class="work-title"><b>{format!("#{number}")}</b><span class="clip">{title.clone()}</span></span>
+                <span class="work-title"><b>{repo.map(|repo| view! { <span class="clip" title=repo.clone()>{repo.clone()}</span> })}<span>{format!("#{number}")}</span></b><span class="clip">{title.clone()}</span></span>
                 <span class="facts">
                     {mark_words(&mark)}
                     {checks_mark.as_ref().and_then(mark_words)}

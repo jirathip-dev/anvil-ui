@@ -427,10 +427,10 @@ fn page_for(wr: WebRoute, caps_ready: bool, caps: &Capabilities) -> Page {
     }
     wr.resolve(caps.supports_browse())
         .map_or(Page::Missing, |route| {
-            let supported = if matches!(route, Route::Stats { .. }) {
-                caps.supports_stats()
-            } else {
-                caps.supports_browse()
+            let supported = match &route {
+                Route::Stats { .. } => caps.supports_stats(),
+                Route::Search { .. } => caps.supports_browse(),
+                other => !other.needs_caps() || caps.supports_browse(),
             };
             Page::Shown { route, supported }
         })
@@ -520,11 +520,24 @@ mod tests {
     }
 
     #[test]
-    fn repos_never_wait_for_support() {
-        let repos = WebRoute::Known(Route::Repos);
-        assert!(matches!(
-            page_for(repos, false, &Capabilities::default()),
-            Page::Shown { .. }
-        ));
+    fn learning_support_mounts_only_pages_that_need_it_again() {
+        let (none, browse) = (
+            Capabilities::default(),
+            Capabilities::new(["browse".to_owned()], true),
+        );
+        let stays = |route: Route| {
+            let page = |ready, caps| page_for(WebRoute::Known(route.clone()), ready, caps);
+            assert!(matches!(page(false, &none), Page::Shown { .. }));
+            page(false, &none) == page(true, &browse)
+        };
+        assert!(stays(Route::Repos));
+        assert!(stays(Route::Events));
+        assert!(stays(Route::IssueNew {
+            repo: "demo".into()
+        }));
+        assert!(!stays(Route::Search {
+            repo: None,
+            query: String::new()
+        }));
     }
 }

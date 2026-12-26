@@ -4,33 +4,15 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Context, Div, FontWeight, div, px};
 
 use crate::model::fmt::{ago, filter_matches, plural};
+use crate::model::needs_look::{selectable_pulls, sorted_repos};
 use crate::model::route::Route;
 use crate::model::theme::Palette;
 
 use super::AnvilApp;
 use super::input::{InputTarget, text_field_box};
+use super::needs_look::render_needs_look;
 use super::soft::{mark_slot, mark_words, soft_list};
 use super::style::{Icon, empty_line, error_line, fact, hsla, list_row, load_gate};
-
-fn sorted_repos(
-    state: &AppState,
-) -> (
-    Vec<anvil_client::RepoInfo>,
-    std::collections::BTreeMap<String, i64>,
-) {
-    let repos = state.repos.data.as_deref().unwrap_or(&[]);
-    let activity = state.repo_activity();
-    let mut sorted = repos.to_vec();
-    sorted.sort_by(|a, b| {
-        activity
-            .get(&b.name)
-            .copied()
-            .unwrap_or(0)
-            .cmp(&activity.get(&a.name).copied().unwrap_or(0))
-            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-    });
-    (sorted, activity)
-}
 
 #[must_use]
 pub(crate) fn render_repos(
@@ -40,14 +22,19 @@ pub(crate) fn render_repos(
     now_secs: i64,
     cx: &mut Context<AnvilApp>,
 ) -> AnyElement {
+    let mut root = div()
+        .flex()
+        .flex_col()
+        .gap(px(6.0))
+        .children(render_needs_look(app, state, palette, now_secs, cx));
     if let Some(gate) = load_gate(Some(&state.repos), palette) {
-        return gate;
+        return root.child(gate).into_any_element();
     }
     let (sorted, activity) = sorted_repos(state);
     let q = app.ui.filter_query.as_str();
     let has_browse = state.capabilities.supports_browse();
     let focused = app.active_input == Some(InputTarget::Filter);
-    let mut root = div().flex().flex_col().gap(px(6.0)).child(
+    root = root.child(
         text_field_box(
             "repos-filter",
             q,
@@ -79,9 +66,10 @@ pub(crate) fn render_repos(
             .child(empty_line("no repos", palette))
             .into_any_element();
     }
+    let first = selectable_pulls(state, q, app.ui.failing_rows).len();
     let rows = filtered.iter().enumerate().map(|(idx, repo)| {
         let ts = activity.get(&repo.name).copied();
-        let selected = idx == app.ui.selected_row;
+        let selected = first + idx == app.ui.selected_row;
         render_repo_row(repo, selected, idx, has_browse, ts, palette, now_secs, cx)
     });
     root.child(soft_list(palette, rows.collect()))

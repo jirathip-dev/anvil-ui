@@ -95,7 +95,7 @@ public struct IssuesView: View {
     }
 
     private func row(_ issue: FfiIssue) -> some View {
-        WorkRow(mark: issueMark(state: issue.state), number: issue.number, title: issue.title,
+        WorkRow(mark: issueMark(state: issue.state), name: "#\(issue.number)", title: issue.title,
                 age: AnvilFormatter.ago(issue.updatedAt)) {
             let labels = labelCaption(labels: issue.labels)
             Text(labels.names)

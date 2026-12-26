@@ -14,6 +14,8 @@ spacing, freshness and motion. System appearance is the default. Light and Dark 
 - **Marks**: `pull_mark`, `issue_mark`, `checks_mark` and `event_row` give an icon, a tone and a label. The label is
   always spoken and shown as a tooltip. `words` is set only for failed checks, closed PRs and states that the core does
   not know, and it stays on screen.
+- **Needs a look**: `needs_look` picks the rows and the count, `FailingPr` names a row, and `look_problem` words a failed
+  load. A long repo name is shortened, its PR number never. The block sits above the repo filter and does not react to it. iPad lists repos in its sidebar, without this block.
 - **Rows**: an Activity row leaves out its actor only when the page that it opens names them. An edited, closed or reopened
   PR, an updated issue and a check keep the actor on the row. The page shows the commit.
 - **Depth**: `raised` for cards, buttons and floating bars, `sunk` for fields. `CARD_RADIUS` and `CONTROL_RADIUS` round them.
@@ -44,6 +46,10 @@ spacing, freshness and motion. System appearance is the default. Light and Dark 
    using `design/forge.json`. All write tests must stay on this synthetic forge. Set `CAPTURES`
    to a private directory outside the checkout for screenshots. `browser-look.mjs` checks that every
    state icon has a label, that line numbers and pressed buttons have 4.5:1 contrast as drawn, that the tab bar shrinks and grows back and that the last row clears it.
+   `browser-needs-look.mjs` checks 0, 1, 5 and 12 failing pull requests, a failed load, a stream that is refused at first, a slow capability check,
+   and that a first and a later visit ask once and requests do not grow with the repos.
+   `browser-late-support.mjs` checks that an open issue, its comments and a preview link commits once a slow capability check
+   answers, without another load and without touching a comment being written.
 
 ## Layout review
 

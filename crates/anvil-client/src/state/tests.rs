@@ -31,6 +31,21 @@ fn stale_while_revalidate_keeps_entry_stale_when_tick_bumps_version_mid_flight()
 }
 
 #[test]
+fn a_failed_load_stays_stale_only_when_a_tick_arrived_meanwhile() {
+    let mut state = AppState::default();
+    for ticks in [0, 1] {
+        let version = begin_fetch(&mut state, &FetchTarget::FailingPrs);
+        for _ in 0..ticks {
+            let _ = reduce(&mut state, Action::StreamUpdateReceived(StreamUpdate::Tick));
+        }
+        let result = Err("offline".to_owned());
+        let _ = reduce(&mut state, Action::FailingPrsLoaded { version, result });
+        assert!(state.failing_prs.error.is_some() && !state.failing_prs.loading);
+        assert_eq!(state.failing_prs.stale, ticks > 0);
+    }
+}
+
+#[test]
 fn reconnect_init_marks_mutable_state_stale_but_keeps_immutable_commits_fresh() {
     let mut state = AppState::default();
     assert_eq!(

@@ -214,9 +214,38 @@ impl ReconnectBackoff {
     }
 }
 
-/// Tracks SSE lifecycle transitions to decide when an incoming [`StreamUpdate`] should trigger a UI data refresh.  - The initial `StreamUpdate::Init` on a healthy first connection does not need a redundant refresh because views have just fetched fresh data. - Every `StreamUpdate::Tick` refreshes data. - Any `StreamUpdate::Init` after a disconnect (`Offline`, `Reconnecting` after being live, or a subsequent `Init` after already connecting) refreshes data so mutations missed during the outage are never left stale.
+#[derive(Debug, Default)]
+pub(crate) struct StateReporter {
+    current: Option<ConnectionState>,
+    was_live: bool,
+}
+
+impl StateReporter {
+    pub(crate) const fn start_attempt(&mut self) {
+        self.was_live = false;
+    }
+
+    pub(crate) const fn was_live(&self) -> bool {
+        self.was_live
+    }
+
+    pub(crate) fn report(
+        &mut self,
+        on_state: &mut impl FnMut(ConnectionState),
+        next: ConnectionState,
+    ) {
+        self.was_live |= next == ConnectionState::Live;
+        if !self.was_live || self.current != Some(next) {
+            self.current = Some(next);
+            on_state(next);
+        }
+    }
+}
+
+/// Tracks SSE lifecycle transitions to decide when an incoming [`StreamUpdate`] should trigger a UI data refresh.  - The initial `StreamUpdate::Init` on a healthy first connection does not need a redundant refresh because views have just fetched fresh data. - Every `StreamUpdate::Tick` refreshes data. - Any `StreamUpdate::Init` after a disconnect (`Offline`, a second `Reconnecting`, or a subsequent `Init` after already connecting) refreshes data so mutations missed during the outage are never left stale.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct StreamRefreshTracker {
+    connecting: bool,
     connected_once: bool,
     saw_disconnect: bool,
 }
@@ -226,8 +255,11 @@ impl StreamRefreshTracker {
     pub const fn on_state(&mut self, state: ConnectionState) {
         match state {
             ConnectionState::Offline => self.saw_disconnect = true,
-            ConnectionState::Reconnecting if self.connected_once => self.saw_disconnect = true,
-            ConnectionState::Live | ConnectionState::Reconnecting | ConnectionState::Off => {}
+            ConnectionState::Reconnecting => {
+                self.saw_disconnect |= self.connecting || self.connected_once;
+                self.connecting = true;
+            }
+            ConnectionState::Live | ConnectionState::Off => {}
         }
     }
 
@@ -435,6 +467,45 @@ mod tests {
         cold_outage.on_state(ConnectionState::Offline);
         cold_outage.on_state(ConnectionState::Live);
         assert!(cold_outage.should_refresh(&StreamUpdate::Init));
+
+        let mut refused_start = StreamRefreshTracker::default();
+        refused_start.on_state(ConnectionState::Reconnecting);
+        refused_start.on_state(ConnectionState::Reconnecting);
+        refused_start.on_state(ConnectionState::Live);
+        assert!(refused_start.should_refresh(&StreamUpdate::Init));
+    }
+
+    #[test]
+    fn every_failure_before_the_stream_is_up_reaches_the_tracker() {
+        use ConnectionState::{Live, Reconnecting};
+        let refreshes_after = |states: &[ConnectionState]| {
+            let mut tracker = StreamRefreshTracker::default();
+            let mut transport = StateReporter::default();
+            let mut seen = Vec::new();
+            transport.start_attempt();
+            for state in states {
+                transport.report(
+                    &mut |next| {
+                        seen.push(next);
+                        tracker.on_state(next);
+                    },
+                    *state,
+                );
+            }
+            (seen, tracker.should_refresh(&StreamUpdate::Init))
+        };
+        assert_eq!(
+            refreshes_after(&[Reconnecting, Live, Live]),
+            (vec![Reconnecting, Live], false)
+        );
+        assert_eq!(
+            refreshes_after(&[Reconnecting, Reconnecting, Live]),
+            (vec![Reconnecting, Reconnecting, Live], true)
+        );
+        assert_eq!(
+            refreshes_after(&[Reconnecting, Live, Reconnecting, Reconnecting, Live]),
+            (vec![Reconnecting, Live, Reconnecting, Live], true)
+        );
     }
 
     #[test]

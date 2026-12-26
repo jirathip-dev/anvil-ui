@@ -106,7 +106,7 @@ public struct PullRequestsView: View {
     }
 
     private func row(_ pr: FfiPullRequest) -> some View {
-        WorkRow(mark: pullMark(state: pr.displayState), number: pr.number, title: pr.title,
+        WorkRow(mark: pullMark(state: pr.displayState), name: "#\(pr.number)", title: pr.title,
                 age: AnvilFormatter.ago(pr.updatedAt), checks: checksBySha[pr.headSha] ?? [],
                 live: store.connectionState == .live && pr.state == "open") {
             if let issue = pr.issue {

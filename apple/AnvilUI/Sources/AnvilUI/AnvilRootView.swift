@@ -116,7 +116,9 @@ public struct AnvilRootView: View {
     private var phoneTabShell: some View {
         TabView(selection: store.haptics.tab($phoneTab)) {
             NavigationStack(path: $reposPath) {
-                ReposView(store: store) { repoName in
+                ReposView(store: store) { pull in
+                    reposPath.append(pull)
+                } onSelectRepo: { repoName in
                     reposPath.append(repoName)
                 }
                 .navigationTitle("Repositories")

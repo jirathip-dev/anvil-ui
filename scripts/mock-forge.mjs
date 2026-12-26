@@ -20,11 +20,19 @@ const now = () => Math.floor(Date.now()/1000);
 
 export function reply(url,state={}){
   const time=state.now??now(), path=decodeURIComponent(url.pathname.slice('/api/v1'.length));
-  if(path==='/health')return {ok:true,service:"anvil",version:"dev",features:state.features??["repos","issues","prs","checks","stream","events","stats","browse","protection"]};
-  if(path==='/repos')return state.empty ? [] : fixture.repos.map(r=>r.name===repo&&state.default?{...r,default_branch:state.default}:r);
+  if(path==='/health')return {ok:true,service:"anvil",version:"dev",features:state.features??["repos","issues","prs","checks","stream","events","stats","browse","protection","failing_prs"]};
+  if(path==='/repos')return state.empty ? [] : [...fixture.repos.map(r=>r.name===repo&&state.default?{...r,default_branch:state.default}:r),
+    ...Array.from({length:state.moreRepos??0},(_,i)=>({...fixture.repos[1],name:'more-'+i}))];
   const prs=fixture.prs.map((p,i)=>({...p,head_sha:(i===0&&state.head)||(p.state!=="open"&&state.closedHead)||p.head_sha,created_at:time-9000-i*2100,updated_at:time-220-i*600}));
-  const issues=fixture.issues.map((p,i)=>({...p,labels:(i===0&&state.issueLabels)||p.labels,created_at:time-9000-i*12000,updated_at:time-430-i*800}));
+  const issues=fixture.issues.map((p,i)=>({...p,labels:(i===0&&state.issueLabels)||p.labels,body:(i===0&&state.issueBody)||p.body,created_at:time-9000-i*12000,updated_at:time-430-i*800}));
   const checks=sha=>(state.checks??fixture.checks[sha]??[]).map(c=>({...c,repo,sha,updated_at:time-(state.age??7)}));
+  if(path==='/prs/failing'){
+    const failed=sha=>checks(sha).filter(c=>c.state==='fail').length;
+    const found=prs.filter(p=>p.state==='open'&&!p.draft&&failed(p.head_sha)).map(p=>({repo,number:p.number,title:p.title,
+      head_branch:p.head_branch,base_branch:p.base_branch,head_sha:p.head_sha,updated_at:p.updated_at,failed_checks:failed(p.head_sha)}));
+    if(state.failing===undefined)return state.empty?[]:found;
+    return Array.from({length:state.failing},(_,i)=>({...found[0],repo:state.failingRepo??fixture.repos[i%fixture.repos.length].name,number:13+i,updated_at:found[0].updated_at-i*600}));
+  }
   if(path==='/events')return state.empty?[]:fixture.events.map((e,i)=>({...e,repo,actor:'dev',ts:time-i*117-10,seq:80-i}));
   const [, ,name,kind,id,extra]=path.split('/');
   const sha=prs[0].head_sha, base=prs[1].head_sha;
