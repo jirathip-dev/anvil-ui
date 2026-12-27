@@ -42,6 +42,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Build the TestFlight app with Xcode 27 on GitHub, so the iPhone swipes compile there (#110).
 - iPhone and iPad load each list once at start instead of twice. The Mac app fills Repos by itself when the server
   answers only after the app started, and it asks once for a list that the server refuses (#99).
 - Repos and activity show as soon as each arrives on iOS, macOS and Web, even if the server's support check is slow or

@@ -178,3 +178,36 @@ testflightTest("the certificate limit gets its own hint, not the API key one", (
   assert.match(key.stderr, /Admin role/);
   assert.doesNotMatch(key.stderr, /no room for another certificate/);
 });
+
+test("TestFlight builds with the newest released Xcode 27, never a prerelease behind a plain link", (t) => {
+  const file = fileURLToPath(new URL("../.github/workflows/testflight.yml", import.meta.url));
+  const workflow = fs.readFileSync(file, "utf8");
+  assert.match(workflow, /^    runs-on: xcode-27$/m);
+  const [, block] = workflow.match(/- name: Select Xcode\n        run: \|\n([\s\S]*?)\n      - name:/);
+  const step = block.replace(/^ {10}/gm, "");
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "anvil-xcode-")));
+  t.after(() => fs.rmSync(root, { recursive: true }));
+  const pick = (apps) => {
+    const dir = fs.mkdtempSync(path.join(root, "apps-"));
+    const env = path.join(dir, "env");
+    for (const [name, target] of apps) {
+      if (target) fs.symlinkSync(target, path.join(dir, name));
+      else fs.mkdirSync(path.join(dir, name, "Contents/Developer"), { recursive: true });
+    }
+    const script = `xcodebuild() { :; }\n${step.replaceAll("/Applications", dir)}`;
+    const run = spawnSync("bash", ["-e", "-c", script], {
+      encoding: "utf8",
+      env: { ...process.env, GITHUB_ENV: env },
+    });
+    return run.status === 0
+      ? fs.readFileSync(env, "utf8").trim().replace(`DEVELOPER_DIR=${dir}/`, "")
+      : run.stdout;
+  };
+  const prerelease = [
+    ["Xcode_27.3_Release_Candidate.app"],
+    ["Xcode_27.3.app", "Xcode_27.3_Release_Candidate.app"],
+  ];
+  const released = [["Xcode_27.app"], ["Xcode_27.1.app"], ["Xcode.app", "Xcode_27.1.app"], ["Xcode_27.2.app"]];
+  assert.equal(pick([...released, ...prerelease]), "Xcode_27.2.app/Contents/Developer");
+  assert.match(pick(prerelease), /only prerelease Xcodes installed/);
+});
