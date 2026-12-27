@@ -27,7 +27,8 @@ env:
 
 jobs:
   testflight:
-    runs-on: macos-latest
+    # The app uses iOS 27 APIs, and macos-latest still has Xcode 26.
+    runs-on: xcode-27
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
@@ -36,13 +37,20 @@ jobs:
           persist-credentials: false
       - name: Select Xcode
         run: |
-          shopt -s nullglob
-          candidates=(/Applications/Xcode_*.app /Applications/Xcode.app)
+          candidates=()
+          for app in /Applications/Xcode_*.app /Applications/Xcode.app; do
+            if [ -d "$app" ]; then candidates+=("$app"); fi
+          done
           if [ "${#candidates[@]}" -eq 0 ]; then
             echo "::error::no Xcode installed on ${RUNNER_NAME:-runner}"
             exit 1
           fi
-          xcode=$(printf '%s\n' "${candidates[@]}" | sort -V | tail -1)
+          # Links such as Xcode_27.3.app can point at a prerelease, so judge the real name.
+          xcode=$(for app in "${candidates[@]}"; do realpath "$app"; done | grep -viE 'beta|candidate' | sort -uV | tail -1)
+          if [ -z "$xcode" ]; then
+            echo "::error::only prerelease Xcodes installed on ${RUNNER_NAME:-runner}"
+            exit 1
+          fi
           echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"
           DEVELOPER_DIR="$xcode/Contents/Developer" xcodebuild -version
       - name: Setup Rust iOS target
